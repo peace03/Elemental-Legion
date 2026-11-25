@@ -52,10 +52,10 @@ Material:
     - _TwinkleSpeed: 1
     - _TwinkleStrength: 0.32
     - _TravelDustAngle: 23
-    - _TravelDustBase: 0.0038
+    - _TravelDustBase: 0.0033
     - _TravelDustHalfHeight: 64
     - _TravelDustMaxOpacity: 0.76
-    - _TravelDustPatches: 0.016
+    - _TravelDustPatches: 0.0135
     - _TravelDustSpeed: 5.3
     - _TravelDustWidth: 104
     - _VeilDensity: 5.6
