@@ -30,6 +30,7 @@ Shader "ElementalLegion/SpaceFacilityAccents"
             #pragma vertex FacilityVert
             #pragma fragment AccentFrag
             #include "SpaceFacilityCommon.hlsl"
+            #include "MapTestTravelDust.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             float _AccentStrength;
@@ -222,8 +223,10 @@ Shader "ElementalLegion/SpaceFacilityAccents"
                 float3 emission = min(light.radiance * opacity, 6.5);
                 clip(max(emission.r,max(emission.g,emission.b)) - .002);
                 FacilityOutput output;
-                output.depth = FacilityDepth(ray.origin + ray.direction * light.distance);
-                output.color = float4(emission,0.0);
+                float3 surface = ray.origin + ray.direction * light.distance;
+                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + surface * _FacilityCenterRadius.w);
+                output.depth = FacilityDepth(surface);
+                output.color = float4(emission * (1.0 - dustOpacity), 0.0);
                 return output;
             }
             ENDHLSL

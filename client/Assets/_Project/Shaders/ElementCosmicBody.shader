@@ -28,6 +28,7 @@ Shader "ElementalLegion/ElementCosmicBody"
             #pragma multi_compile_instancing
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "MapTestTravelDust.hlsl"
             #include "ElementCosmicRiftField.hlsl"
             #include "ElementCosmicLightDark.hlsl"
             #include "ElementCosmicGravity.hlsl"
@@ -56,6 +57,7 @@ Shader "ElementalLegion/ElementCosmicBody"
                 float2 local : TEXCOORD0;
                 nointerpolation float4 action : TEXCOORD1;
                 nointerpolation float seed : TEXCOORD2;
+                nointerpolation float dustOpacity : TEXCOORD3;
             };
 
             Varyings Vert(Attributes input)
@@ -76,6 +78,7 @@ Shader "ElementalLegion/ElementCosmicBody"
                 // 프레임마다 보간되는 위치의 영향을 받지 않고 개체별로 다른 위상을 쓴다.
                 output.seed = action.w;
                 output.action.w = 0.0;
+                output.dustOpacity = MapTestDustAtSurface(centerWS);
                 return output;
             }
 
@@ -100,7 +103,8 @@ Shader "ElementalLegion/ElementCosmicBody"
                 float edge = 1.0 - smoothstep(0.91, 1.0, max(abs(p.x), abs(p.y)));
                 // 1 이하의 재질 색(예: 굴절된 바닥)은 유지하고 강한 HDR 광량만 추가로 조절한다.
                 body.rgb = min(body.rgb, body.a) + max(body.rgb - body.a, 0.0) * _CosmicGlow;
-                return float4(body.rgb, saturate(body.a)) * edge;
+                float alpha = saturate(body.a);
+                return float4(MapTestDustPremultiplied(body.rgb, alpha, input.dustOpacity), alpha) * edge;
             }
             ENDHLSL
         }
