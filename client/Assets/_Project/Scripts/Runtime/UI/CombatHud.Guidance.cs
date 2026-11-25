@@ -57,17 +57,21 @@ namespace ElementalLegion.Client.UI
 
         private void RefreshBaseHealth()
         {
-            baseHealthText = "본진 HP 확인 중";
+            baseHealthText = useElementalHudFrame ? "확인 중" : "본진 HP 확인 중";
             float healthRatio = 0;
             if (observation.SpatialReady)
                 foreach (BuildingView building in observation.Buildings)
                     if (building.OwnerId == observation.PlayerId && building.Kind == BuildingKind.Base && building.MaxHealth > 0)
                     {
-                        baseHealthText = $"본진 HP {building.Health:N0}/{building.MaxHealth:N0}";
+                        baseHealthText = useElementalHudFrame
+                            ? $"{building.Health:N0} / {building.MaxHealth:N0}"
+                            : $"본진 HP {building.Health:N0}/{building.MaxHealth:N0}";
                         healthRatio = Mathf.Clamp01(building.Health / building.MaxHealth);
                         break;
                     }
             RefreshMapStatus();
+            if (tacticalBaseLevel != null)
+                tacticalBaseLevel.text = observation.BaseLevel > 0 ? $"Lv. {observation.BaseLevel}" : string.Empty;
             if (baseHealthFill != null) baseHealthFill.anchorMax = new Vector2(healthRatio, 1);
         }
 
@@ -80,13 +84,15 @@ namespace ElementalLegion.Client.UI
         {
             if (guidance == null) return;
             float top = feedback != null && !string.IsNullOrEmpty(feedback.text) ? Mathf.Max(guidanceTop, 110) : guidanceTop;
-            if (defenseAlert != null && defenseAlert.gameObject.activeSelf) top = Mathf.Max(top, 150);
+            if (useElementalHudFrame)
+                top = Mathf.Max(top, tacticalMargin + tacticalEmblemSize.y + (string.IsNullOrEmpty(feedback?.text) ? 8 : 38));
+            if (defenseAlert != null && defenseAlert.transform.parent.gameObject.activeSelf) top = Mathf.Max(top, 150);
             guidance.rectTransform.anchoredPosition = new Vector2(0, -top);
             if (worldTimerSummary != null) worldTimerSummary.rectTransform.anchoredPosition = new Vector2(0, -top - guidanceHeight);
             guidance.gameObject.SetActive(guidanceEnabled && observation != null && observation.Tick >= 0 &&
                 CurrentPanel == HudPanelKind.None && (interaction == null || interaction.interactable));
             if (!guidance.gameObject.activeSelf) return;
-            if (defenseAlert != null && defenseAlert.gameObject.activeSelf)
+            if (defenseAlert != null && defenseAlert.transform.parent.gameObject.activeSelf)
             {
                 guidance.text = $"실제 경보 · [{baseFocusKey}]로 본진을 확인하세요. 야전 분대를 선택하고 [{recallKey}]로 귀환을 요청할 수 있습니다.";
                 return;
@@ -107,7 +113,7 @@ namespace ElementalLegion.Client.UI
                 foreach (SquadView squad in observation.Squads)
                     if (squad.ReinforcingCount > 0)
                     {
-                        guidance.text = $"목적 분대 {squad.Id} · 증원 {squad.ReinforcingCount}기가 이동 중입니다. 병력 창에서 합류·증원·예약을 확인하세요.";
+                        guidance.text = $"목적 분대 {squad.Id} · 증원 {squad.ReinforcingCount}기가 이동 중입니다. 현황판에서 합류·증원·예약을 확인하세요.";
                         return;
                     }
                 guidance.text = $"본진 방어 연습 · [{baseFocusKey}]로 본진을 확인하세요. 야전 분대 하나를 선택하고 [{recallKey}]로 귀환을 요청하세요. 시전·대기 시간은 귀환 표시를 확인하세요.";
@@ -116,7 +122,7 @@ namespace ElementalLegion.Client.UI
             bool forge = false;
             long forgeEndTick = 0;
             foreach (BuildingView building in observation.Buildings)
-                if (building.OwnerId == observation.PlayerId && building.Kind == BuildingKind.NatureForge)
+                if (building.OwnerId == observation.PlayerId && building.Kind == BuildingKind.NatureForge && !building.Abandoned)
                 {
                     if (building.IsUnderConstruction)
                     {
@@ -128,7 +134,9 @@ namespace ElementalLegion.Client.UI
             if (forge)
             {
                 TryGetForgePrice(rules, observation, element, out int price);
-                guidance.text = $"자연 원소 양성 · {names[element]} 1기당 {price:N0}핵 · {rules.TrainingSeconds(element, observation.MainElement):0.#}초. 양성 패널에서 수량과 목적 분대를 고르세요.";
+                string action = useElementalHudFrame ? "양성창에서 원소를 클릭하면 수비대 1기를 양성합니다." :
+                    "양성 패널에서 수량과 목적 분대를 고르세요.";
+                guidance.text = $"자연 원소 양성 · {names[element]} 1기당 {price:N0}핵 · {rules.TrainingSeconds(element, observation.MainElement):0.#}초. {action}";
             }
             else if (forgeEndTick != 0)
                 guidance.text = $"자연 양성소 건설 중 · 남은 {System.Math.Max(0, forgeEndTick - observation.Tick) * rules.DeltaTime:0.0}초를 기다리세요.";

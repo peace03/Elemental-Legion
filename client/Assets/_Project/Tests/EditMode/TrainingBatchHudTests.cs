@@ -29,10 +29,13 @@ namespace ElementalLegion.Client.Tests
         private GameplayFrame frame;
 
         [SetUp]
-        public void SetUp()
+        public void SetUp() => BuildHud(tactical: false);
+
+        private void BuildHud(bool tactical)
         {
             root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
             hud = root.GetComponentInChildren<CombatHud>(true);
+            typeof(CombatHud).GetField("useElementalHudFrame", Hidden).SetValue(hud, tactical);
             document = new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
                 "Packages/com.elementallegion.shared/Data/gamedata.json").text);
             rules = new GameRules(document);
@@ -142,6 +145,34 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void FireAndLifeUseTheirActualCombatValuesAndIgnoreAbandonedForges()
+        {
+            int fire = rules.ElementIndex("fire");
+            int life = rules.ElementIndex("life");
+            Field<Button[]>("train")[fire].onClick.Invoke();
+            var detail = Field<TMP_Text>("trainingDetail");
+            Assert.That(detail.text, Does.Contain("사거리 2m · 공격력 11"));
+
+            var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
+            buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1, 100, 100,
+                -1, 0, 0, FacilityUpgradeBranch.A, 3, abandoned: true);
+            hud.Apply(frame);
+            Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
+            buildings[2] = new BuildingView(3, 1, BuildingKind.NatureForge, default, 1, 100, 100,
+                -1, 0, 0, FacilityUpgradeBranch.B, 2);
+            typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 3);
+            hud.Apply(frame);
+            Assert.That(rules.TryGetFacilityUpgrade(BuildingKind.NatureForge, FacilityUpgradeBranch.B, 2, out var upgrade), Is.True);
+            Assert.That(detail.text, Does.Contain($"사거리 2m · 공격력 {11 * (1 + upgrade.Effect / 100):0.##}"));
+            Assert.That(Field<Button>("trainingConfirm").interactable, Is.True);
+
+            Field<Button[]>("trainingTabs")[(int)ElementGroup.Energy].onClick.Invoke();
+            Field<Button[]>("train")[life].onClick.Invoke();
+            var healer = rules.Elements[life];
+            Assert.That(detail.text, Does.Contain($"회복 거리 {healer.Range:0.##}m · 회복량 {healer.Heal:0.##}"));
+        }
+
+        [Test]
         public void QuantityDestinationAndSelectedElementSurviveClosingAndSquadSelection()
         {
             Field<Button[]>("train")[0].onClick.Invoke();
@@ -167,9 +198,6 @@ namespace ElementalLegion.Client.Tests
             hud.Apply(frame);
             hud.SelectSquad(1);
             Assert.That(Field<TMP_Text>("composition").text, Does.Contain("2번"));
-            hud.SetPanel(HudPanelKind.Forces);
-            Assert.That(Field<TMP_Text[]>("forceRows")[0].text, Does.Contain("합류 8기").And.Contain("증원 2기").And.Contain("예약 1기"));
-            hud.SetPanel(HudPanelKind.Training);
             var rows = Field<Dictionary<ulong, (Button Button, TMP_Text Label)>>("trainingOrders");
             Assert.That(rows.Count, Is.EqualTo(2));
             Assert.That(rows[91].Label.text, Does.Contain("1번"));
@@ -199,6 +227,86 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity).y,
                     Is.LessThanOrEqualTo(label.rectTransform.rect.height), label.text);
             Assert.That(((RectTransform)Field<ScrollRect>("trainingQueueScroll").transform).rect.height, Is.GreaterThan(28));
+        }
+
+        [Test]
+        public void TacticalWindowShowsQueueEmblemsAndRequestsOneGarrisonUnitPerClick()
+        {
+            Object.DestroyImmediate(root);
+            BuildHud(tactical: true);
+            int water = rules.ElementIndex("water");
+            int wind = rules.ElementIndex("wind");
+            Set("TrainingElement", water);
+            Set("TrainingTargetSquad", (byte)4);
+            Set("TrainingEndTick", 120L);
+            var orders = (List<TrainingOrderView>)typeof(GameplayFrame).GetField("TrainingQueueBuffer", Hidden).GetValue(frame);
+            for (ulong id = 91; id < 99; id++) orders.Add(new TrainingOrderView(id, wind, 4));
+            int reserved = orders.Count + 1;
+            Set("ReservedPopulation", reserved);
+            var squads = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", Hidden).GetValue(frame);
+            var garrison = new SquadView(4, default, default, default, default, SquadOrderKind.Hold, 0, 0, 0, reserved);
+            squads[3] = garrison;
+            hud.Apply(frame);
+
+            var panel = Field<RectTransform>("trainingPanel");
+            Assert.That(panel.Find("Training design/Training options"), Is.Null);
+            Assert.That(panel.Find("Quantity"), Is.Null);
+            Assert.That(panel.Find("Destination"), Is.Null);
+            Assert.That(Field<Button[]>("trainingQuantities"), Is.Null);
+            Assert.That(Field<Button[]>("trainingDestinations"), Is.All.Null);
+            Assert.That(Field<Button>("trainingConfirm"), Is.Null);
+
+            var requests = new List<(int Element, int Quantity, byte Squad)>();
+            hud.TrainRequested += (element, quantity, squad) => requests.Add((element, quantity, squad));
+            var buttons = Field<Button[]>("train");
+            Assert.That(buttons[water].IsInteractable(), Is.True);
+            buttons[water].onClick.Invoke();
+            Assert.That(requests, Is.EqualTo(new[] { (water, 1, (byte)4) }));
+            Assert.That(buttons[wind].IsInteractable(), Is.True);
+            buttons[wind].onClick.Invoke();
+            Assert.That(requests, Is.EqualTo(new[] { (water, 1, (byte)4), (wind, 1, (byte)4) }));
+            Assert.That(frame.CoreBalance, Is.EqualTo(999));
+            Assert.That(frame.Population, Is.EqualTo(12));
+            Assert.That(frame.ReservedPopulation, Is.EqualTo(reserved));
+            Assert.That(frame.Squads[3].ReservedPopulation, Is.EqualTo(reserved));
+            Assert.That(frame.TrainingElement, Is.EqualTo(water));
+            Assert.That(frame.TrainingTargetSquad, Is.EqualTo((byte)4));
+            Assert.That(frame.TrainingEndTick, Is.EqualTo(120));
+
+            squads[3] = new SquadView(4, default, default, default, default, SquadOrderKind.Hold, 0,
+                rules.GarrisonCap(frame.BaseLevel) - reserved, 0, reserved);
+            hud.Apply(frame);
+            buttons[water].onClick.Invoke();
+            Assert.That(requests, Has.Count.EqualTo(2), "수비대가 가득 차면 새 주문을 보내지 않습니다.");
+
+            squads[3] = garrison;
+            Set("CoreBalance", (long)rules.TrainingCost(water, frame.MainElement) - 1);
+            hud.Apply(frame);
+            buttons[water].onClick.Invoke();
+            Assert.That(requests, Has.Count.EqualTo(2), "핵이 부족하면 새 주문을 보내지 않습니다.");
+
+            Set("CoreBalance", 999);
+            var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
+            buildings[0] = default;
+            hud.Apply(frame);
+            buttons[water].onClick.Invoke();
+            Assert.That(requests, Has.Count.EqualTo(2), "해당 원소의 양성소가 없으면 새 주문을 보내지 않습니다.");
+
+            Assert.That(Field<TMP_Text>("trainingQueue").text, Is.EqualTo("예약 8기"));
+            var rows = Field<Dictionary<ulong, (Button Button, TMP_Text Label)>>("trainingOrders");
+            var first = rows[91];
+            Assert.That(first.Label.enabled, Is.False);
+            Assert.That(((Image)first.Button.targetGraphic).sprite.name, Is.EqualTo("wind"));
+            Assert.That(((RectTransform)rows[98].Button.transform).anchoredPosition.y,
+                Is.LessThan(((RectTransform)first.Button.transform).anchoredPosition.y));
+            var canceled = new List<ulong>();
+            hud.TrainingCancelRequested += canceled.Add;
+            rows[98].Button.onClick.Invoke();
+            Assert.That(canceled, Is.EqualTo(new[] { 98UL }));
+            Assert.That(orders, Has.Count.EqualTo(8));
+            orders.RemoveAt(7);
+            hud.Apply(frame);
+            Assert.That(rows.ContainsKey(98), Is.False);
         }
 
         private T Field<T>(string name) => (T)typeof(CombatHud).GetField(name, Hidden).GetValue(hud);

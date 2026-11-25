@@ -94,10 +94,9 @@ namespace ElementalLegion.Client.Editor
             TMP_Text composition=Text("Composition",top.transform,15,new Vector2(16,-48),new Vector2(720,56));
             var bottom=PanelObject("Training",content.transform,new Vector2(0.5f,0),new Vector2(0,20),new Vector2(1232,166));
             TMP_Text feedback=Text("Feedback",bottom.transform,15,new Vector2(14,-8),new Vector2(650,24));
-            var rally=Button("Rally","G · 야전 집결",bottom.transform,new Vector2(1014,-5),new Vector2(200,28),out _);
             var buttons=new UnityEngine.UI.Button[14];var labels=new TMP_Text[14];
             for(int index=0;index<14;index++)buttons[index]=Button("Train"+index,"",bottom.transform,new Vector2(14+index%7*173,-42-index/7*58),new Vector2(164,50),out labels[index]);
-            var hud=go.GetComponent<CombatHud>();Set(hud,"content",content);Set(hud,"economy",economy);Set(hud,"composition",composition);Set(hud,"feedback",feedback);Set(hud,"rally",rally);SetArray(hud,"train",buttons);SetArray(hud,"labels",labels);
+            var hud=go.GetComponent<CombatHud>();Set(hud,"content",content);Set(hud,"economy",economy);Set(hud,"composition",composition);Set(hud,"feedback",feedback);SetArray(hud,"train",buttons);SetArray(hud,"labels",labels);
             var volume=PanelObject("AudioControls",content.transform,new Vector2(1,0),new Vector2(-24,200),new Vector2(280,146));
             var controls=volume.AddComponent<CombatAudioControls>();Set(controls,"audioPool",audio);
             var sliders=new UnityEngine.UI.Slider[3];var mutes=new UnityEngine.UI.Toggle[3];string[] names={"전체","효과음","UI"};

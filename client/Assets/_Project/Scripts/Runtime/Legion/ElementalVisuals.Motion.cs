@@ -10,14 +10,22 @@ namespace ElementalLegion.Client.Legion
         private struct MotionState
         {
             internal Vector3 Position, Velocity;
+            internal Vector3 AttackDirection, HitDirection, ActionDirection;
+            internal ObservedEntityId AttackTarget, HitSource;
             internal float LastTime, AttackAt, HitAt, ConversionAt, FacingYaw;
+            internal float ActionTrailAt;
+            internal long ShieldSnapshotTick;
+            internal uint ActionMovementRevision;
             internal int Seen;
-            internal bool HasPosition;
+            internal byte ActionMovement;
+            internal bool HasPosition, ShieldPresent, PreviousShield;
         }
 
         private const float FacingMovementSpeed = .05f / .18f;
         [SerializeField, Min(1), Tooltip("전장 원소 몸체가 이동 방향을 따라 도는 최대 속도(도/초)입니다.")]
         private float facingTurnDegreesPerSecond = 360;
+        [SerializeField, Range(0, 1.5f), Tooltip("공격과 피격 때 원소 재질별 몸체 변형을 더하는 강도입니다.")]
+        private float actionBodyDeformation = 1;
         private readonly Dictionary<int, MotionState> motions = new Dictionary<int, MotionState>(Protocol.MaxUnits * 2);
         private readonly List<int> unseenMotion = new List<int>(Protocol.MaxUnits);
         private int motionVersion;
@@ -33,11 +41,18 @@ namespace ElementalLegion.Client.Legion
             sheet.frameOverTime=new ParticleSystem.MinMaxCurve(1,particleFrames);
         }
 
-        private MotionState TrackMotion(int id, int element, Vector3 position, float seconds)
+        private MotionState TrackMotion(NetworkUnit unit, Vector3 position, float seconds, long snapshotTick)
         {
+            int id = unit.Id;
             motions.TryGetValue(id, out MotionState state);
             float elapsed = seconds - state.LastTime;
-            float spin = profiles[element].SpinSpeed;
+            float spin = profiles[unit.Element].SpinSpeed;
+            if (!state.HasPosition || state.ShieldSnapshotTick != snapshotTick)
+            {
+                state.PreviousShield = state.HasPosition && state.ShieldPresent;
+                state.ShieldPresent = unit.Shield > 0;
+                state.ShieldSnapshotTick = snapshotTick;
+            }
             if (!state.HasPosition) state.FacingYaw = Mathf.Repeat(id * 137.508f + seconds * spin, 360);
             if (state.HasPosition && elapsed > .0001f)
             {
@@ -69,19 +84,51 @@ namespace ElementalLegion.Client.Legion
             foreach (int id in unseenMotion) motions.Remove(id);
         }
 
-        private void ReactBody(SimEvent data)
+        private void ReactBody(SimEvent data, bool deferPrimaryHit)
         {
-            bool attack = data.Kind == SimEventKind.Attack && data.SourceKind == ObservedEntityKind.Unit;
-            bool hit = (data.Kind == SimEventKind.Impact || data.Kind == SimEventKind.Converted) && data.EntityKind == ObservedEntityKind.Unit;
-            if (data.Kind == SimEventKind.Death && data.EntityKind == ObservedEntityKind.Unit) motions.Remove(data.EntityId);
-            if (!attack && !hit) return;
-            int id = attack ? data.SourceId : data.EntityId;
-            if (id <= 0) return;
-            motions.TryGetValue(id, out MotionState state);
-            if (attack) state.AttackAt = Now;
-            else if (data.Kind == SimEventKind.Converted) state.ConversionAt = Now;
-            else state.HitAt = Now;
-            motions[id] = state;
+            if (data.Kind == SimEventKind.Death && data.EntityKind == ObservedEntityKind.Unit)
+            {
+                motions.Remove(data.EntityId);
+                return;
+            }
+
+            bool attack = data.Kind == SimEventKind.Attack;
+            bool healthHit = (attack && !deferPrimaryHit || data.Kind == SimEventKind.Impact) && data.Amount > 0;
+            Vector3 direction = Vector3.zero;
+            if ((attack || healthHit) && data.HasSourcePosition && data.SourceId > 0 &&
+                (data.TargetId > 0 || data.EntityId > 0))
+            {
+                var offset = data.Position - data.SourcePosition;
+                direction = new Vector3(offset.X, 0, offset.Y).normalized;
+            }
+
+            if (attack && data.SourceKind == ObservedEntityKind.Unit && data.SourceId > 0)
+            {
+                motions.TryGetValue(data.SourceId, out MotionState source);
+                source.AttackAt = Now;
+                source.AttackDirection = direction;
+                source.AttackTarget = ActionTarget(data);
+                motions[data.SourceId] = source;
+            }
+
+            bool converted = data.Kind == SimEventKind.Converted;
+            if (data.EntityKind != ObservedEntityKind.Unit || data.EntityId <= 0 || (!healthHit && !converted)) return;
+            if (converted)
+            {
+                motions.TryGetValue(data.EntityId, out MotionState target);
+                target.ConversionAt = Now;
+                motions[data.EntityId] = target;
+            }
+            else MarkBodyHit(data.EntityId, Now, direction, new ObservedEntityId(data.SourceKind, data.SourceId));
+        }
+
+        private void MarkBodyHit(int id, float at, Vector3 direction, ObservedEntityId source)
+        {
+            motions.TryGetValue(id, out MotionState target);
+            target.HitAt = at;
+            target.HitDirection = direction;
+            target.HitSource = source;
+            motions[id] = target;
         }
 
         private static float Pulse(float seconds, float at, float duration)
@@ -91,25 +138,32 @@ namespace ElementalLegion.Client.Legion
         }
 
         private Matrix4x4 BodyPose(int element, int identity, Vector3 position, Vector3 velocity, float seconds,
-            float footprint, float attack = 0, float hit = 0, float conversion = 0)
+            float footprint, float attack = 0, float hit = 0, float conversion = 0, Quaternion? terrainTilt = null)
         {
             float movement = Mathf.Clamp01(velocity.magnitude * .18f);
             float yaw = identity * 137.508f + seconds * profiles[element].SpinSpeed;
             if (movement > .05f)
                 yaw = Mathf.LerpAngle(yaw, Mathf.Atan2(velocity.x, velocity.z) * Mathf.Rad2Deg, Mathf.SmoothStep(0,1,movement*2));
-            return BodyPoseFacing(element, identity, position, movement, seconds, yaw, footprint, attack, hit, conversion);
+            return BodyPoseFacing(element, identity, position, movement, seconds, yaw, footprint, attack, hit, conversion, terrainTilt);
         }
 
         private Matrix4x4 RuntimeBodyPose(int element, int identity, Vector3 position, MotionState motion, float seconds,
-            float footprint, float attack = 0, float hit = 0, float conversion = 0)
+            float footprint, float attack = 0, float hit = 0, float conversion = 0, Quaternion? terrainTilt = null)
         {
             float movement = Mathf.Clamp01(motion.Velocity.magnitude * .18f);
             float yaw = motion.HasPosition ? motion.FacingYaw : identity * 137.508f + seconds * profiles[element].SpinSpeed;
-            return BodyPoseFacing(element, identity, position, movement, seconds, yaw, footprint, attack, hit, conversion);
+            if (attack > 0 && motion.AttackDirection != Vector3.zero && CanDrawActionEntity(motion.AttackTarget))
+                yaw = ActionYaw(yaw, motion.AttackDirection, attack * .85f);
+            if (hit > 0 && motion.HitDirection != Vector3.zero && CanDrawActionEntity(motion.HitSource))
+                yaw = ActionYaw(yaw, motion.HitDirection, hit * .65f);
+            return BodyPoseFacing(element, identity, position, movement, seconds, yaw, footprint, attack, hit, conversion, terrainTilt);
         }
 
+        private static float ActionYaw(float yaw, Vector3 direction, float weight) =>
+            Mathf.LerpAngle(yaw, Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg, weight);
+
         private Matrix4x4 BodyPoseFacing(int element, int identity, Vector3 position, float movement, float seconds, float yaw,
-            float footprint, float attack, float hit, float conversion)
+            float footprint, float attack, float hit, float conversion, Quaternion? terrainTilt)
         {
             var profile = profiles[element];
             float phase = identity * 2.399963f + profile.Style * .37f;
@@ -119,8 +173,60 @@ namespace ElementalLegion.Client.Legion
             float scale = bodySize * profile.Size;
             float stretch=1+movement*Mathf.Clamp(profile.MovementStretch,0,1.6f);
             float width = Mathf.Min(scale * (1 - attack * .18f - movement * .08f), footprint / (bodyRadii[element]*stretch));
-            position.y += profile.HoverAmplitude * breath + attack * .08f - hit * .05f;
-            return Matrix4x4.TRS(position, Quaternion.Euler(0, yaw, 0), new Vector3(width, scale * height, width*stretch));
+            float recoil = attack * .08f - hit * .05f;
+            float depth = width * stretch;
+            if (attack > 0 || hit > 0)
+            {
+                Vector3 deformation = ActionDeformation(profile.Style, attack, hit) * actionBodyDeformation;
+                height = Mathf.Max(.5f, height + deformation.y);
+                width *= Mathf.Max(.55f, 1 + deformation.x);
+                depth *= Mathf.Max(.55f, 1 + deformation.z);
+                // 가로와 깊이 중 큰 값에 반경 제한을 적용해 피격 중에도 인접 병력의 자리를 덮지 않는다.
+                float fit = Mathf.Min(1, footprint / (bodyRadii[element] * Mathf.Max(width, depth)));
+                width *= fit;
+                depth *= fit;
+            }
+            var rotation = Quaternion.Euler(0, yaw, 0);
+            var size = new Vector3(width, scale * height, depth);
+            if (terrainTilt.HasValue)
+            {
+                var pose = Matrix4x4.TRS(position, terrainTilt.Value * rotation, size);
+                float lift = float.NegativeInfinity;
+                foreach (Vector3 support in bodySupports[element])
+                {
+                    Vector3 p = pose.MultiplyPoint3x4(support);
+                    float ground = SamplePreviewGround(Mathf.Clamp(p.x, previewGroundBounds.xMin, previewGroundBounds.xMax),
+                        Mathf.Clamp(p.z, previewGroundBounds.yMin, previewGroundBounds.yMax));
+                    lift = Mathf.Max(lift, ground - p.y);
+                }
+                pose.m13 += lift + recoil;
+                return pose;
+            }
+            position.y += profile.HoverAmplitude * breath + recoil;
+            return Matrix4x4.TRS(position, rotation, size);
+        }
+
+        private static Vector3 ActionDeformation(int style, float attack, float hit)
+        {
+            // 같은 타격에도 액체는 옆으로 밀리고, 고체는 형태를 거의 유지하는 식으로 차이를 준다.
+            switch (style)
+            {
+                case 0: return new Vector3(.31f * hit, -.14f * hit, .34f * attack - .30f * hit); // 물
+                case 1: return new Vector3(.29f * hit, .60f * attack - .10f * hit, .24f * attack); // 불
+                case 2: return new Vector3(.20f * hit, -.10f * attack, .38f * attack - .18f * hit); // 바람
+                case 3: return new Vector3(.34f * hit, -.18f * attack - .12f * hit, .23f * attack - .25f * hit); // 연기
+                case 4: return new Vector3(.04f * hit, .11f * hit, .13f * attack); // 얼음
+                case 5: return new Vector3(.07f * attack, -.32f * attack + .10f * hit, .18f * attack); // 흙
+                case 6: return new Vector3(-.22f * hit, .16f * attack, .38f * attack - .24f * hit); // 번개
+                case 7: return new Vector3(-.18f * attack, .17f * hit, .41f * attack); // 빛
+                case 8: return new Vector3(.07f * hit, .15f * attack + .16f * hit, .09f * attack); // 결정
+                case 9: return new Vector3(-.13f * hit, -.09f * hit, .18f * attack); // 붕괴
+                case 10: return new Vector3(-.19f * hit, -.16f * hit, .29f * attack - .23f * hit); // 암흑 물질
+                case 11: return new Vector3(.32f * hit - .17f * attack, -.18f * attack, .24f * hit); // 중력
+                case 12: return new Vector3(.20f * attack, .16f * hit, .13f * attack - .10f * hit); // 자기장
+                case 13: return new Vector3(-.21f * hit, .20f * attack - .08f * hit, .15f * attack); // 생명
+                default: return Vector3.zero;
+            }
         }
 
         private void BodyParticle(int style, int index, float seconds, float phase, float angle,

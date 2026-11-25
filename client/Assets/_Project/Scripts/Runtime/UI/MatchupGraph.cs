@@ -19,10 +19,15 @@ namespace ElementalLegion.Client.UI
         private string[] names;
         private TMP_Text heading, strong, weak, cross;
         private int selected = -1;
+        private bool celestial;
+        private int pinned = -1;
+        private static readonly Vector2 NatureCenter = new(280, 195), EnergyCenter = new(840, 195);
 
-        internal void Build(ObservatoryUi ui, GameRules gameRules, GameDataDocument document, string[] elementNames)
+        internal void Build(ObservatoryUi ui, GameRules gameRules, GameDataDocument document, string[] elementNames,
+            bool celestialMenu = false)
         {
             raycastTarget = false;
+            celestial = celestialMenu;
             rules = gameRules;
             names = elementNames;
             positions = new Vector2[names.Length];
@@ -36,19 +41,35 @@ namespace ElementalLegion.Client.UI
                 counters[index] = counter == null ? -1 : rules.ElementIndex(counter);
             }
 
-            BuildRing(ui, document, "nature", "자연 원소", new Vector2(280, 195));
-            BuildRing(ui, document, "energy", "에너지 원소", new Vector2(840, 195));
-            RectTransform details = ObservatoryUi.Panel(transform, "Selected matchup", 0, 378, 1120, 128, ObservatoryUi.Surface);
-            heading = ui.Label(details, "Selection", "", 20, 20, 10, 1080, 30);
+            BuildRing(ui, document, "nature", "자연 원소", NatureCenter);
+            BuildRing(ui, document, "energy", "에너지 원소", EnergyCenter);
+            RectTransform details = celestial
+                ? ObservatoryUi.Rect(transform, "Selected matchup", 0, 378, 1120, 128)
+                : ObservatoryUi.Panel(transform, "Selected matchup", 0, 378, 1120, 128, ObservatoryUi.Surface);
+            if (celestial)
+            {
+                ObservatoryUi.Panel(transform, "Ring divider", 560, 30, 1, 330, MenuUiArt.Rule);
+                ObservatoryUi.Panel(details, "Selection divider", 0, 0, 1120, 1, MenuUiArt.Rule);
+            }
+            heading = ui.Label(details, "Selection", "", 20, 20, 10, 1080, 30,
+                celestial ? (Color)MenuUiArt.Gold : ObservatoryUi.TextColor);
             strong = ui.Label(details, "Strong against", "", 17, 20, 44, 530, 29, ObservatoryUi.Accent);
             weak = ui.Label(details, "Weak against", "", 17, 570, 44, 530, 29, ObservatoryUi.Danger);
             cross = ui.Label(details, "Cross counters", "", 17, 20, 83, 1080, 30, ObservatoryUi.Gold);
             Select(-1);
         }
 
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            // 다른 탭에서 돌아오면 마지막으로 클릭한 원소의 정보를 복원한다.
+            if (celestial && heading != null && selected != pinned) Select(pinned);
+        }
+
         private void BuildRing(ObservatoryUi ui, GameDataDocument document, string id, string title, Vector2 center)
         {
-            ui.Label(transform, title, title, 21, center.x - 80, 0, 160, 23, ObservatoryUi.Accent)
+            ui.Label(transform, title, title, 21, center.x - 80, 0, 160, 23,
+                celestial ? (Color)MenuUiArt.Gold : ObservatoryUi.Accent)
                 .alignment = TextAlignmentOptions.Center;
             var ring = document.Root["rings"][id];
             var indices = new List<int>();
@@ -58,6 +79,11 @@ namespace ElementalLegion.Client.UI
                 int element = indices[index];
                 float angle = index * (2 * Mathf.PI / indices.Count);
                 Vector2 point = positions[element] = center + new Vector2(Mathf.Sin(angle), -Mathf.Cos(angle)) * 135;
+                if (celestial)
+                {
+                    BuildMenuNode(ui, element, point);
+                    continue;
+                }
                 var button = ui.Button(transform, names[element], point.x - NodeRadius, point.y - NodeRadius,
                     NodeRadius * 2, NodeRadius * 2, () => Select(selected == element ? -1 : element));
                 var label = button.GetComponentInChildren<TMP_Text>();
@@ -82,10 +108,37 @@ namespace ElementalLegion.Client.UI
                 }
         }
 
+        private void BuildMenuNode(ObservatoryUi ui, int element, Vector2 point)
+        {
+            var button = ui.PointerButton(transform, names[element], point.x - NodeRadius, point.y - NodeRadius,
+                NodeRadius * 2, NodeRadius * 2, _ =>
+                {
+                    pinned = pinned == element ? -1 : element;
+                    Select(pinned);
+                });
+            button.Hovered = hovering => Select(hovering ? element : pinned);
+            var frame = (LegionUiFrame)button.targetGraphic;
+            frame.Style(0, 0, Color.clear);
+            frame.color = Color.clear;
+            var icon = ui.Icon(button.transform, "Element icon", ui.Art.Element(rules.Elements[element].Id),
+                12, 2, 38, 38);
+            button.targetGraphic = icon;
+            var label = button.GetComponentInChildren<TMP_Text>();
+            ObservatoryUi.Place(label.rectTransform, Vector2.up, new Vector2(0, -35), new Vector2(62, 20));
+            label.fontSize = names[element].Length > 4 ? 12 : 14;
+            label.color = MenuUiArt.Text;
+        }
+
         private void Select(int element)
         {
             selected = element;
             heading.text = element < 0 ? "원소를 선택하면 공격 방향과 교차 상성이 표시됩니다." : names[element];
+            if (celestial)
+            {
+                heading.alignment = element < 0 ? TextAlignmentOptions.Center : TextAlignmentOptions.MidlineLeft;
+                heading.fontSize = element < 0 ? 16 : 20;
+                heading.color = element < 0 ? MenuUiArt.Muted : MenuUiArt.Gold;
+            }
             strong.text = weak.text = cross.text = string.Empty;
             if (element >= 0)
             {
@@ -116,11 +169,17 @@ namespace ElementalLegion.Client.UI
         {
             mesh.Clear();
             if (positions == null) return;
+            if (celestial)
+            {
+                DrawOrbit(mesh, NatureCenter);
+                DrawOrbit(mesh, EnergyCenter);
+            }
             foreach (var edge in edges)
             {
                 bool activeGroup = selected >= 0 && rules.Elements[edge.From].Group == rules.Elements[selected].Group;
                 DrawArrow(mesh, edge.From, edge.To, edge.Control,
-                    new Color(0.53f, 0.65f, 0.69f, activeGroup ? 0.10f : 0.38f), 1.5f);
+                    celestial ? new Color(.76f, .65f, .43f, activeGroup ? .09f : .18f)
+                        : new Color(0.53f, 0.65f, 0.69f, activeGroup ? 0.10f : 0.38f), celestial ? 1 : 1.5f);
             }
             foreach (var edge in edges)
             {
@@ -132,10 +191,40 @@ namespace ElementalLegion.Client.UI
                 bool counter = selected >= 0 && (counters[selected] == index || counters[index] == selected);
                 if (index == selected || counter)
                     Disc(mesh, positions[index], NodeRadius + 6, counter ? ObservatoryUi.Gold : ObservatoryUi.Accent);
-                Disc(mesh, positions[index], NodeRadius + 1, colors[index]);
-                Disc(mesh, positions[index], NodeRadius - 1.5f, Color.Lerp(ObservatoryUi.Surface, colors[index], 0.20f));
+                Disc(mesh, positions[index], NodeRadius + 1, celestial ? (Color)MenuUiArt.Gold : colors[index]);
+                Disc(mesh, positions[index], NodeRadius - 1.5f, celestial
+                    ? Color.Lerp(MenuUiArt.Surface, colors[index], .10f) : Color.Lerp(ObservatoryUi.Surface, colors[index], 0.20f));
             }
         }
+
+        private static void DrawOrbit(VertexHelper mesh, Vector2 center)
+        {
+            Color gold = MenuUiArt.Gold;
+            gold.a = .34f;
+            const int segments = 96;
+            foreach (float radius in OrbitRadii)
+            {
+                int first = mesh.currentVertCount;
+                for (int i = 0; i < segments; i++)
+                {
+                    float angle = i * (2 * Mathf.PI / segments);
+                    Vector2 direction = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                    Vertex(mesh, center + direction * radius, gold);
+                    Vertex(mesh, center + direction * (radius - .9f), gold);
+                    int a = first + 2 * i, b = first + 2 * ((i + 1) % segments);
+                    mesh.AddTriangle(a, b, b + 1);
+                    mesh.AddTriangle(a, b + 1, a + 1);
+                }
+            }
+            for (int i = 0; i < 12; i++)
+            {
+                float angle = i * Mathf.PI / 6 + .12f;
+                Disc(mesh, center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 169, 1.5f, MenuUiArt.Gold);
+            }
+            Disc(mesh, center, 3, MenuUiArt.Gold);
+        }
+
+        private static readonly float[] OrbitRadii = { 135, 169 };
 
         private void DrawArrow(VertexHelper mesh, int from, int to, Vector2 control, Color tint, float width)
         {

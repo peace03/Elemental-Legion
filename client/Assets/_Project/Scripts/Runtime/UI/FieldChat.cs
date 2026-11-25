@@ -13,6 +13,10 @@ namespace ElementalLegion.Client.UI
     internal sealed class FieldChat
     {
         private const int HistoryLimit = 40;
+        private const float FrameTopInset = 78;
+        private const float HintTop = 218;
+        private const float HintHeight = 22;
+        internal const float BottomInset = FrameTopInset + HintTop + HintHeight;
         private readonly List<ChatMessage> messages = new List<ChatMessage>(HistoryLimit);
         private readonly HashSet<int> blocked = new HashSet<int>();
         private readonly Row[] rows = new Row[4];
@@ -22,6 +26,7 @@ namespace ElementalLegion.Client.UI
         private readonly Button older, newer, unblock;
         private readonly NetworkSettings settings;
         private readonly float visibleSeconds;
+        private readonly Action onMessageReceived;
         private ClientConnection connection;
         private ChatMessage floating;
         private float bubbleUntil, feedUntil, reportNoticeUntil;
@@ -30,18 +35,20 @@ namespace ElementalLegion.Client.UI
         private bool global;
         internal bool Composing => composer.gameObject.activeSelf;
 
-        internal FieldChat(Transform parent, ObservatoryUi ui, NetworkSettings settings, float visibleSeconds, float backgroundAlpha)
+        internal FieldChat(Transform parent, ObservatoryUi ui, NetworkSettings settings, float visibleSeconds, float backgroundAlpha,
+            Action onMessageReceived = null)
         {
             this.settings = settings;
             this.visibleSeconds = visibleSeconds;
+            this.onMessageReceived = onMessageReceived;
             canvas = ObservatoryUi.Canvas(parent, "Field chat", 32);
             var frame = ObservatoryUi.Rect(canvas, "Chat", 0, 0, 450, 240);
-            ObservatoryUi.Place(frame, Vector2.up, new Vector2(16, -78), new Vector2(450, 240));
+            ObservatoryUi.Place(frame, Vector2.up, new Vector2(16, -FrameTopInset), new Vector2(450, 240));
             Color background = ObservatoryUi.Background;
             background.a = backgroundAlpha;
             Color surface = ObservatoryUi.Surface;
             surface.a = backgroundAlpha;
-            hint = ui.Label(frame, "Chat hint", "", 12, 8, 218, 434, 22, ObservatoryUi.Muted);
+            hint = ui.Label(frame, "Chat hint", "", 12, 8, HintTop, 434, HintHeight, ObservatoryUi.Muted);
             log = ObservatoryUi.Panel(frame, "Chat log", 0, 42, 450, 129, background);
             for (int index = 0; index < rows.Length; index++)
             {
@@ -151,6 +158,7 @@ namespace ElementalLegion.Client.UI
         private void Receive(ChatMessage message)
         {
             if (blocked.Contains(message.OwnerId)) return;
+            if (message.OwnerId != connection?.PlayerId) onMessageReceived?.Invoke();
             if (messages.Count == HistoryLimit) messages.RemoveAt(0);
             messages.Add(message);
             feedUntil = Time.unscaledTime + visibleSeconds;

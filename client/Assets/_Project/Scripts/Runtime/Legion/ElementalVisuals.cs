@@ -43,12 +43,15 @@ namespace ElementalLegion.Client.Legion
         private static readonly int CoreOpacity=Shader.PropertyToID("_CoreOpacity");
         private static readonly int BaseColor=Shader.PropertyToID("_BaseColor"), SecondColor=Shader.PropertyToID("_SecondColor");
         private static readonly int OrbitSpeed=Shader.PropertyToID("_OrbitSpeed");
+        private static readonly int UnitBodyAction=Shader.PropertyToID("_UnitBodyAction");
         private static readonly List<ParticleSystemVertexStream> effectStreams=new List<ParticleSystemVertexStream>
         {ParticleSystemVertexStream.Position,ParticleSystemVertexStream.Normal,ParticleSystemVertexStream.Tangent,ParticleSystemVertexStream.Color,ParticleSystemVertexStream.UV};
         private Matrix4x4[][] matrices;
         private int[][] bodyUnitIds;
         private byte[][] bodySquadIds;
         private float[][] bodyFootprints;
+        private Vector4[][] bodyActionStates;
+        private readonly int[] liveBodyCounts = new int[14];
         private readonly Bounds[] squadScreenBounds = new Bounds[4];
         private readonly bool[] squadHasBounds = new bool[4];
         private readonly Vector3[] squadBadgeAnchors = new Vector3[4];
@@ -57,10 +60,14 @@ namespace ElementalLegion.Client.Legion
         private const int UnitShadows = Candidates + 1;
         private readonly int[] counts=new int[UnitShadows+1];
         private readonly Matrix4x4[] draw=new Matrix4x4[1023];
+        private readonly Vector4[] drawBodyActions=new Vector4[1023];
+        private MaterialPropertyBlock unitBodyProperties;
         private Effect[] pool;
         private GameObject poolRoot;
         private ParticleSystem[] bodyLayers;
         private ParticleSystemRenderer[] bodyRenderers;
+        private ParticleSystem[] facilityBodyLayers;
+        private ParticleSystemRenderer[] facilityBodyRenderers;
         private readonly ParticleSystem.Particle[] bodyParticles=new ParticleSystem.Particle[Protocol.MaxUnits*8];
         private int bodyParticleCount;
         private GameplayFrame observation;
@@ -126,6 +133,8 @@ namespace ElementalLegion.Client.Legion
             if(lightIndex<0||crystalIndex<0)throw new InvalidOperationException("빛·결정 프로필이 없습니다.");
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
+            audioElements = rules.Elements;
+            InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
             waterIndex=rules.ElementIndex("water");fireIndex=rules.ElementIndex("fire");smokeIndex=rules.ElementIndex("smoke");windIndex=rules.ElementIndex("wind");earthIndex=rules.ElementIndex("earth");decayIndex=rules.ElementIndex("decay");magnetismIndex=rules.ElementIndex("magnetism");
             unitFootprint = Mathf.Max(0.1f, unitFootprintRadius);
             // 몸체가 커져도 바닥의 소유자 링은 인접 유닛과 구분돼야 한다.
@@ -153,6 +162,8 @@ namespace ElementalLegion.Client.Legion
             bodyUnitIds = new int[profiles.Length][];
             bodySquadIds = new byte[profiles.Length][];
             bodyFootprints = new float[profiles.Length][];
+            bodyActionStates = new Vector4[profiles.Length][];
+            unitBodyProperties = new MaterialPropertyBlock();
             for (int index = 0; index < matrices.Length; index++)
             {
                 int capacity = index < 14 ? Protocol.MaxUnits * 2 : Protocol.MaxUnits;
@@ -170,10 +181,12 @@ namespace ElementalLegion.Client.Legion
                     bodyUnitIds[index] = new int[capacity];
                     bodySquadIds[index] = new byte[capacity];
                     bodyFootprints[index] = new float[capacity];
+                    bodyActionStates[index] = new Vector4[capacity];
                 }
             }
             InitializeOwnership();
             InitializeFacilities();
+            InitializeSpaceFacilities();
             maxEffects=Mathf.Clamp(maxEffects,1,1024);maxParticles=Mathf.Max(64,maxParticles);
             poolRoot=new GameObject("Combat VFX Pool");poolRoot.transform.SetParent(transform,false);pool=new Effect[maxEffects];
             InitializeFacilityEffects();
@@ -189,19 +202,9 @@ namespace ElementalLegion.Client.Legion
                 pool[index]=new Effect{System=ps,Renderer=renderer};
             }
             InitializeGlow();
+            InitializeCosmicBodies();
             audioPool.Initialize();
-            bodyLayers=new ParticleSystem[profiles.Length];bodyRenderers=new ParticleSystemRenderer[profiles.Length];
-            for(int index=0;index<profiles.Length;index++)
-            {
-                var go=new GameObject(profiles[index].ElementId+" Body Particles");go.transform.SetParent(poolRoot.transform,false);var ps=go.AddComponent<ParticleSystem>();ps.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
-                var main=ps.main;main.playOnAwake=false;main.loop=false;main.simulationSpace=ParticleSystemSimulationSpace.World;main.maxParticles=bodyParticles.Length;main.startSpeed=0;var emission=ps.emission;emission.enabled=false;
-                var profile = profiles[index];
-                main.startSize3D = profile.ParticleBody || Mathf.Abs(profile.ParticleAspect - 1) > .001f;
-                var renderer=ps.GetComponent<ParticleSystemRenderer>();renderer.sharedMaterial=profiles[index].Particles;renderer.shadowCastingMode=ShadowCastingMode.Off;renderer.receiveShadows=false;
-                ConfigureParticleSheet(ps,profiles[index],profiles[index].ParticleColumns>1&&profiles[index].ParticleRows>1);
-                ConfigureBodyParticleRenderer(renderer, profiles[index]);
-                bodyLayers[index]=ps;bodyRenderers[index]=renderer;
-            }
+            InitializeBodyParticleLayers();
             InitializeLocalLights();
             if(!renderingSubscribed){RenderPipelineManager.beginCameraRendering+=BeginCamera;renderingSubscribed=true;}
         }
@@ -212,6 +215,7 @@ namespace ElementalLegion.Client.Legion
         {
             observation=frame;
             ObserveFacilityEffects(frame);
+            ObserveUnitActions(frame);
             if (frame == null) { ResetRecall(); return; }
             ownerColors.Observe(frame);
             if (frame.PlayerId != recallPlayer || frame.Tick < recallTick) ResetRecall();
@@ -234,30 +238,35 @@ namespace ElementalLegion.Client.Legion
             RefreshSceneViewCameras();
 #endif
             Array.Clear(counts,0,counts.Length);MeasurePool();
+            Array.Clear(liveBodyCounts, 0, liveBodyCounts.Length);
+            ClearActionInstances();
             int columns=unitCount<=14?7:38;float spacing=unitCount<=14?6:1.45f;
             float footprint = unitCount <= 14 ? 1.4f : unitFootprint;
+            float cycle = Mathf.Repeat(seconds, 12);
             for(int index=0;index<unitCount;index++)
             {
                 int element=index%profiles.Length;var profile=profiles[element];Vector3 position=transform.position+new Vector3((index%columns-(columns-1)*0.5f)*spacing,bodyHeight,8-index/columns*spacing);
-                float cycle = Mathf.Repeat(seconds, 12);
                 Vector3 velocity = unitCount <= 14 && cycle >= 2 && cycle < 4 ? Vector3.right * 3 : Vector3.zero;
                 if (velocity != Vector3.zero) position.x += Mathf.Sin(seconds * 3 + index) * .35f;
-                float attack = unitCount <= 14 && cycle >= 4 && cycle < 6 ? Mathf.Max(0, Mathf.Sin(seconds * 9)) : 0;
-                float hit = unitCount <= 14 && cycle >= 6 && cycle < 8 ? Mathf.Max(0, Mathf.Sin(seconds * 8)) : 0;
+                float posePulse = Mathf.Max(0, Mathf.Sin(Mathf.Clamp01(GalleryActionElapsed(cycle) / profile.AttackDuration) * Mathf.PI));
+                float attack = unitCount <= 14 && cycle >= 4 && cycle < 6 ? posePulse : 0;
+                float hit = unitCount <= 14 && cycle >= 6 && cycle < 8 ? posePulse : 0;
                 float conversion = unitCount <= 14 && cycle >= 8 && cycle < 10 ? Mathf.Max(0, Mathf.Sin(seconds * 6)) : 0;
                 AddBodyPose(element, index + 1, BodyPose(element, index + 1, position, velocity, seconds,
-                    footprint, attack, hit, conversion), footprint);
+                    footprint, attack, hit, conversion), footprint,
+                    action: new Vector4(attack, hit, Mathf.Clamp01(velocity.magnitude * .18f), 0));
+                if (unitCount <= 14) AddGalleryUnitActions(element, index, position, seconds, cycle, footprint);
                 matrices[14+index%3][counts[14+index%3]++]=Matrix4x4.TRS(position-Vector3.up*(bodyHeight-0.1f),Quaternion.identity,Vector3.one*1.15f);
                 if(emit)
                 {
                     var entity = new ObservedEntityId(ObservedEntityKind.Unit,index+1);
                     Emit(profile,position,24,false,entity,Vector3.up*0.6f,profile.Lifetime);
-                    if (attack > 0) Emit(profile, position + Vector3.right * 2, 14, false, entity, Vector3.zero, .2f,
+                    if (attack > 0 && unitActionMaterial == null) Emit(profile, position + Vector3.right * 2, 14, false, entity, Vector3.zero, .2f,
                         lineOrigin:position, cue:SimEventKind.Attack, source:entity);
                 }
             }
             DrawBodyParticles(seconds);
-            DrawBodyMeshes();
+            DrawBodyMeshes(seconds);
             for(int relation=0;relation<3;relation++)DrawBatch(ring,ownership[relation],14+relation);
             if(unitCount<=14)for(int reaction=0;reaction<6;reaction++)
             {
@@ -266,6 +275,7 @@ namespace ElementalLegion.Client.Legion
                 if(emit)Emit(profiles[lightIndex],point,72,false,default,Vector3.up*(reaction==5?2:0.5f),1.5f,reactions[reaction],reaction:reaction);
             }
             DrawEffects();
+            DrawUnitActions(seconds, gallery: true);
         }
         public void GalleryOutcome(int element,bool conversion)
         {
@@ -281,14 +291,20 @@ namespace ElementalLegion.Client.Legion
             RefreshSceneViewCameras();
 #endif
             Array.Clear(counts,0,counts.Length);MeasurePool();
+            Array.Clear(liveBodyCounts, 0, liveBodyCounts.Length);
             facilityGroundCount = 0;
             squadBadgeMask = 0;
             Array.Clear(squadHasBounds, 0, squadHasBounds.Length);
             motionVersion++;
             float seconds = Now;
+            ExpireUnitActions(seconds);
             var offset=predicted-timeline.SampleSquadAnchor(selectedSquad,tick);bool trail=Now>=nextTrail;if(trail)nextTrail=Now+trailInterval;
             int displayCount = CollectDisplayUnits(timeline, owner, offset, tick, selectedSquad);
+            IndexActionUnits(displayCount);
+            long latestUnitTick = timeline.LatestTick;
             renderedUnitCount = displayCount;
+            bool groundBodies = PreviewGroundActive && !previewHasSurroundingPlane;
+            if (groundBodies && bodySupports == null) PrepareBodySupports();
             float minimumFootprint = unitFootprint * Mathf.Clamp(crowdedFootprintMinimum, .2f, 1f);
             for (int index = 0; index < displayCount; index++)
             {
@@ -296,32 +312,41 @@ namespace ElementalLegion.Client.Legion
                 NetworkUnit unit = item.Unit;
                 var location = item.Position;
                 float footprint = FitDisplayFootprint(index, minimumFootprint);
-                Vector3 position=new Vector3(location.X,bodyHeight,location.Y);ElementArtProfile profile=profiles[unit.Element];
-                MotionState motion = unit.Ghost ? default : TrackMotion(unit.Id, unit.Element, position, seconds);
-                Matrix4x4 pose = unit.Ghost ? BodyPose(unit.Element, unit.Id, position, Vector3.zero, 0, footprint) :
+                float ground = GroundHeight(location.X, location.Y);
+                Quaternion groundRotation = GroundRotation(location.X, location.Y, footprint * .5f);
+                Vector3 position=new Vector3(location.X,ground + bodyHeight,location.Y);ElementArtProfile profile=profiles[unit.Element];
+                MotionState motion = unit.Ghost ? default : TrackMotion(unit, position, seconds, latestUnitTick);
+                float attack = Pulse(seconds, motion.AttackAt, profile.AttackDuration);
+                float hit = Pulse(seconds, motion.HitAt, profile.AttackDuration);
+                Quaternion? terrainTilt = groundBodies ? groundRotation : (Quaternion?)null;
+                Matrix4x4 pose = unit.Ghost ? BodyPose(unit.Element, unit.Id, position, Vector3.zero, 0, footprint, terrainTilt: terrainTilt) :
                     RuntimeBodyPose(unit.Element, unit.Id, position, motion, seconds, footprint,
-                        Pulse(seconds, motion.AttackAt, profile.AttackDuration), Pulse(seconds, motion.HitAt, profile.AttackDuration),
-                        Pulse(seconds, motion.ConversionAt, .55f));
+                        attack, hit,
+                        Pulse(seconds, motion.ConversionAt, .55f), terrainTilt);
+                if (groundBodies) position = pose.GetColumn(3);
                 renderedUnitBounds[index] = new Bounds(pose.GetColumn(3), Vector3.one * (2 * footprint));
                 AddBodyPose(unit.Element, unit.Id, pose, footprint, unit.Ghost,
-                    unit.OwnerId == owner && !unit.IsReinforcing ? unit.SquadId : (byte)0);
+                    unit.OwnerId == owner && !unit.IsReinforcing ? unit.SquadId : (byte)0,
+                    new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0));
                 AddUnitOwnership(unit.OwnerId, unit.Ghost,
-                    Matrix4x4.TRS(new Vector3(location.X, .12f, location.Y), Quaternion.identity, Vector3.one * Mathf.Min(unitRingRadius, footprint)));
+                    Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y), groundRotation, Vector3.one * Mathf.Min(unitRingRadius, footprint)));
                 if (!unit.Ghost && groundShadow != null)
-                    matrices[UnitShadows][counts[UnitShadows]++] = Matrix4x4.TRS(new Vector3(location.X, .025f, location.Y), Quaternion.identity, Vector3.one * (footprint * .85f));
+                    matrices[UnitShadows][counts[UnitShadows]++] = Matrix4x4.TRS(new Vector3(location.X, ground + .025f, location.Y), groundRotation, Vector3.one * (footprint * .85f));
                 if(unit.Health<maxHealth[unit.Element])
                 {
                     float ratio=Mathf.Clamp01(unit.Health/maxHealth[unit.Element]);
                     matrices[19][counts[19]++]=Matrix4x4.TRS(position+new Vector3((ratio-1)*0.6f,1,-0.8f),Quaternion.identity,new Vector3(ratio*1.2f,0.055f,0.11f));
                 }
                 if (unit.Ghost) continue;
+                RecordUnitActionMotion(unit, position, footprint, seconds, ref motion);
                 if((unit.StatusMask&(1<<4))!=0)matrices[StatusIce][counts[StatusIce]++]=StatusShellPose(unit.Element,pose,footprint);
                 if(unit.Shield>0)matrices[StatusShield][counts[StatusShield]++]=StatusShellPose(unit.Element,pose,footprint);
                 if(trail&&(unit.StatusMask!=0||profile.Emission>0&&motion.Velocity.sqrMagnitude>.04f))
-                    Emit(unit.StatusMask!=0?profiles[StatusProfile(unit.StatusMask)]:profile,position,unit.StatusMask!=0?10:3,false,
+                    Emit(unit.StatusMask!=0?profiles[StatusProfile(unit.StatusMask)]:profile,position,unit.StatusMask!=0?10:unitActionMaterial!=null?1:3,false,
                         new ObservedEntityId(ObservedEntityKind.Unit,unit.Id),-motion.Velocity*.15f+Vector3.up*.2f,.4f);
             }
             CullMotion();
+            PlayUnitActions(seconds, latestUnitTick);
             UpdateLocalLights(displayCount);
             RenderCollectorBursts(seconds);
             if(observation!=null&&observation.SpatialReady)
@@ -329,14 +354,14 @@ namespace ElementalLegion.Client.Legion
                 foreach(BuildingView building in observation.Buildings) RenderBuilding(building, owner, seconds);
                 foreach (CoreView core in observation.Cores)
                     matrices[17][counts[17]++] = Matrix4x4.TRS(
-                        new Vector3(core.Position.X, 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
+                        new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
                         Quaternion.Euler(0, Time.time * 40, 15), Vector3.one * coreSize);
                 foreach (ConversionCandidateView candidate in observation.Candidates)
                 {
                     if (candidate.EndTick <= observation.Tick) continue;
                     float size = Mathf.Clamp(candidateSize, .1f, 2);
                     matrices[Candidates][counts[Candidates]++] = Matrix4x4.TRS(
-                        new Vector3(candidate.Position.X, size * .5f, candidate.Position.Y),
+                        new Vector3(candidate.Position.X, GroundHeight(candidate.Position.X, candidate.Position.Y) + size * .5f, candidate.Position.Y),
                         Quaternion.Euler(0, 45, 0), new Vector3(size, size * .35f, size));
                 }
                 foreach(AreaView area in observation.Areas)
@@ -349,7 +374,7 @@ namespace ElementalLegion.Client.Legion
             DrawFacilityGroundGlows();
             DrawBodyParticles(seconds);
             if (groundShadow != null) DrawBatch(constructionRangeFill, groundShadow, UnitShadows);
-            DrawBodyMeshes();
+            DrawBodyMeshes(seconds, groundBodies);
             // 전체 얼음·자기장 본체를 재사용하면 한 유닛이 여러 원소처럼 보인다.
             DrawBatch(domeMesh,statusShell,StatusIce,frozenShellProperties);
             DrawBatch(domeMesh,statusShell,StatusShield);
@@ -359,24 +384,29 @@ namespace ElementalLegion.Client.Legion
             DrawSquads(owner);
             DrawBatch(healthBar,ownership[0],19);
             DrawEffects();
+            DrawUnitActions(seconds);
             DrawMoveDestination();
         }
 
-        private void AddBodyPose(int element, int unitId, Matrix4x4 pose, float footprint, bool ghost = false, byte squadId = 0)
+        private void AddBodyPose(int element, int unitId, Matrix4x4 pose, float footprint, bool ghost = false,
+            byte squadId = 0, Vector4 action = default, bool facility = false)
         {
             int group = ghost ? GhostUnits + element : element;
             int slot = counts[group]++;
             matrices[group][slot] = pose;
             if (!ghost)
             {
+                if (!facility) liveBodyCounts[element]++;
                 bodyUnitIds[element][slot] = unitId;
                 bodySquadIds[element][slot] = squadId;
                 bodyFootprints[element][slot] = footprint;
+                bodyActionStates[element][slot] = action;
             }
         }
 
-        private void DrawBodyMeshes()
+        private void DrawBodyMeshes(float seconds, bool groundBodies = false)
         {
+            cosmicBodyProperties?.SetFloat(CosmicTime, seconds);
             for (int element = 0; element < profiles.Length; element++)
             {
                 var profile = profiles[element];
@@ -384,26 +414,53 @@ namespace ElementalLegion.Client.Legion
                 // 바람의 가는 흐름이 먼지 입자에 묻히지 않도록 소용돌이 면도 함께 그린다.
                 if (!profile.ParticleBody || particleFallback || element == windIndex)
                 {
-                    DrawBatch(profile.Mesh, profile.UnitBody, element, particleFallback ? particleFallbackProperties : null);
+                    var properties = particleFallback ? particleFallbackProperties : null;
+                    int unitCount = liveBodyCounts[element];
+                    Material cosmic = cosmicBodyMaterials?[element];
+                    if (cosmic != null)
+                        DrawBatch(cosmicBodyMesh, cosmic, element, cosmicBodyProperties, end: unitCount);
+                    else
+                        DrawBodyBatch(profile.Mesh, profile.UnitBody, element, properties, element, groundBodies, end: unitCount);
+                    DrawBodyBatch(profile.Mesh, profile.FacilityBody, element, properties, element, groundBodies, start: unitCount);
+                    float cosmeticScale = cosmic != null ? cosmic.GetFloat(CosmicScale) : 1f;
                     for (int unit = 0; unit < counts[element]; unit++)
                     {
                         byte squad = bodySquadIds[element][unit];
                         if (squad >= 1 && squad <= 4)
-                            IncludeSquadBounds(squad, ProjectedMeshBounds(profile.Mesh, matrices[element][unit]));
+                            IncludeSquadBounds(squad, cosmic != null && unit < unitCount
+                                ? ProjectedCosmicBodyBounds(element, unit, cosmeticScale)
+                                : ProjectedMeshBounds(profile.Mesh, matrices[element][unit]));
                     }
                 }
                 var ghost = profile.ParticleBody ? particleGhostProperties : ghostProperties;
-                DrawBatch(profile.Mesh, profile.Body, GhostUnits + element, ghost);
+                DrawBodyBatch(profile.Mesh, profile.Body, GhostUnits + element, ghost, element, groundBodies);
             }
         }
 
         private void RenderBuilding(BuildingView building, int owner, float seconds)
         {
             bool ghost = building.GhostEndTick > 0;
-            Vector3 center = new Vector3(building.Position.X, 0.08f, building.Position.Y);
+            Vector3 center = new Vector3(building.Position.X, GroundHeight(building.Position.X, building.Position.Y) + .08f, building.Position.Y);
             Matrix4x4 footprint = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * building.Radius);
-            MaterialPropertyBlock translucent = ghost ? ghostProperties : building.IsUnderConstruction ? unfinishedProperties : null;
             int slot = ownerColors.Slot(building.OwnerId);
+            if (UseSpaceFacilities)
+            {
+                bool active = !ghost && !building.IsUnderConstruction && building.Health > 0;
+                float opacity = ghost ? ghostOpacity : building.IsUnderConstruction ? unfinishedOpacity : 1;
+                float pulse = active && building.Kind == BuildingKind.Collector ? CollectorGlow(building.Id, seconds) : 0;
+                DrawSpaceFacility(building.Kind, center, building.Radius, seconds,
+                    PlayerColors.Get(slot) * facilityTeamBrightness, opacity, active, building.TowerElement, pulse);
+                if (building.IsUnderConstruction && !ghost)
+                    DrawOne(ring, profiles[lightIndex].Body, footprint, ownershipProperties[slot][OwnerUnfinished]);
+                center.y = SpaceFacilityVisualY(center.x, center.z, seconds);
+                // 뒤로 솟은 결정이나 기울어진 프레임은 체력 막대를 화면에서 더 위에 둔다.
+                float spaceBarOffset = building.Kind is BuildingKind.NatureForge or BuildingKind.EnergyForge ? .80f : .34f;
+                float visualRadius = SpaceFacilityVisualRadius(building.Kind, building.Radius);
+                SpaceFacilityVerticalExtents(building.Kind, visualRadius, out float top, out _);
+                AddFacilityHealthBar(building, center, top, spaceBarOffset);
+                return;
+            }
+            MaterialPropertyBlock translucent = ghost ? ghostProperties : building.IsUnderConstruction ? unfinishedProperties : null;
             float ornamentTop = 0;
             MaterialPropertyBlock tint = ownershipProperties[slot][ghost ? OwnerGhostBuilding : building.IsUnderConstruction ? OwnerUnfinished : OwnerBuilding];
             if (building.IsUnderConstruction && !ghost) DrawOne(ring, profiles[lightIndex].Body, footprint, ownershipProperties[slot][OwnerUnfinished]);
@@ -421,13 +478,18 @@ namespace ElementalLegion.Client.Legion
                 RenderTower(building.TowerElement, center, building.Radius, translucent, tint);
             else if (building.IsUnderConstruction && !ghost) DrawOne(crystal, profiles[crystalIndex].Body, model, tint);
             else AddOwnership(building.OwnerId, ghost ? OwnerGhostBuilding : OwnerBuilding, model);
+            float height = Mathf.Max(FacilityHeight(building.Kind, building.Radius), ornamentTop);
+            float depthOffset = facilityModels != null && facilityModels.TryGet(building.Kind, out _) ? .34f : -.55f;
+            AddFacilityHealthBar(building, center, height, depthOffset);
+        }
+
+        private void AddFacilityHealthBar(BuildingView building, Vector3 center, float height, float depthOffset)
+        {
             if (building.MaxHealth <= 0) return;
             float ratio = Mathf.Clamp01(building.Health / building.MaxHealth);
             float width = Mathf.Clamp(building.Radius, 1.8f, 5);
-            float height = Mathf.Max(FacilityHeight(building.Kind, building.Radius), ornamentTop) + .35f;
             // 위에서 비추는 카메라에서 시설 중심의 결정과 원소를 가리지 않는다.
-            float depthOffset = facilityModels != null && facilityModels.TryGet(building.Kind, out _) ? .34f : -.55f;
-            Vector3 offset = new Vector3((ratio-1)*width*0.5f, height, building.Radius * depthOffset);
+            Vector3 offset = new Vector3((ratio-1)*width*0.5f, height + .35f, building.Radius * depthOffset);
             matrices[19][counts[19]++] = Matrix4x4.TRS(center+offset, Quaternion.identity, new Vector3(ratio*width, 0.12f, 0.16f));
         }
 
@@ -438,8 +500,14 @@ namespace ElementalLegion.Client.Legion
             Color tint = available ? new Color(0.35f, 1, 0.2f) : new Color(1, 0.4f, 0.32f);
             previewProperties.SetColor(SecondColor, Color.black);
             previewProperties.SetColor(BaseColor, tint);
-            center.y = 0.13f;
+            center.y = GroundHeight(center.x, center.z) + .13f;
             DrawConstructionOutline(center, radius, tint);
+            if (UseSpaceFacilities)
+            {
+                DrawSpaceFacility(kind, center, radius, Now, tint, previewOpacity, false, element);
+                if (IsTower(kind)) DrawConstructionOutline(center, towerRange, tint);
+                return;
+            }
             facilityPreview.SetColor(TeamColor, tint);
             if (DrawFacility(kind, center, radius, facilityPreview, false))
             {
@@ -516,10 +584,25 @@ namespace ElementalLegion.Client.Legion
             // 자기권과 일반 시설이 겹칠 때는 안쪽 시설의 설명을 우선한다.
             bool dome = building.Kind == BuildingKind.Dome;
             if (dome && nearest < float.PositiveInfinity && selectedKind != BuildingKind.Dome) return false;
-            float top = Mathf.Max(0, ground + VisualBuildingHeight(building) / ray.direction.y);
+            float radius = building.Radius;
+            float top;
+            if (UseSpaceFacilities)
+            {
+                radius = SpaceFacilityVisualRadius(building.Kind, radius);
+                float y = SpaceFacilityVisualY(building.Position.X, building.Position.Y, Now);
+                SpaceFacilityVerticalExtents(building.Kind, radius, out float upper, out float lower);
+                top = Mathf.Max(0, ground + (y + upper) / ray.direction.y);
+                ground += (y - lower) / ray.direction.y;
+            }
+            else
+            {
+                ground += GroundHeight(building.Position.X, building.Position.Y) / ray.direction.y;
+                top = Mathf.Max(0, ground + VisualBuildingHeight(building) / ray.direction.y);
+            }
+            if (ground < 0) return false;
             var offset = new Vector2(building.Position.X - ray.origin.x, building.Position.Y - ray.origin.z);
             float closest = horizontalSquared > 0 ? Mathf.Clamp(Vector2.Dot(offset, direction) / horizontalSquared, top, ground) : top;
-            if ((offset - direction * closest).sqrMagnitude > building.Radius * building.Radius ||
+            if ((offset - direction * closest).sqrMagnitude > radius * radius ||
                 closest >= nearest && (dome || selectedKind != BuildingKind.Dome)) return false;
             nearest = closest;
             return true;
@@ -590,17 +673,18 @@ namespace ElementalLegion.Client.Legion
             if (data.Kind == SimEventKind.CoresProduced)
             {
                 if (TryStartCollectorBurst(data, Now, out Vector3 center))
-                    audioPool.Play(SimEventKind.CorePickedUp, center, new ObservedEntityId(ObservedEntityKind.Building, data.EntityId));
+                    PlayCollectorCue(center, new ObservedEntityId(ObservedEntityKind.Building, data.EntityId));
                 return;
             }
-            ReactBody(data);
+            bool queuedAction = QueueUnitAction(entry);
+            ReactBody(data, deferPrimaryHit: queuedAction);
             Vector3 point=new Vector3(data.Position.X,bodyHeight,data.Position.Y);
             var entity=new ObservedEntityId(data.EntityKind,data.EntityId);
             var source = new ObservedEntityId(data.SourceKind, data.SourceId);
             if (IsOutcome(data.Kind))
             {
                 EmitOutcome(data.Kind, point, entity, source, ownerColors.Get(data.OwnerId));
-                audioPool.Play(data.Kind, point, entity);
+                PlayCombatCue(data, point, entity, source);
                 return;
             }
             ElementArtProfile profile=profiles[data.Element>=0&&data.Element<profiles.Length?data.Element:lightIndex];
@@ -608,20 +692,29 @@ namespace ElementalLegion.Client.Legion
             int amount=critical?64:data.Kind==SimEventKind.Reaction?80:data.Kind==SimEventKind.Impact?8:24;
             Vector3 velocity=Vector3.up*(critical?1.4f:0.6f);
             Material material=data.Kind==SimEventKind.Reaction&&data.Detail>=0&&data.Detail<6?reactions[data.Detail]:null;
-            if(data.Kind==SimEventKind.Attack&&data.HasSourcePosition)
+            bool waitForVisibleUnits = queuedAction && data.SourceKind == ObservedEntityKind.Unit && observation != null;
+            if(data.Kind==SimEventKind.Attack&&data.HasSourcePosition&&!waitForVisibleUnits)
             {
                 float sourceHeight = data.SourceKind == ObservedEntityKind.Building ? BuildingAttackHeight(data.SourceId) : bodyHeight;
-                Vector3 start=new Vector3(data.SourcePosition.X,sourceHeight,data.SourcePosition.Y);Vector3 direction=point-start;
-                // 확정된 공격만 빠르게 재생하며 투사체 도착으로 피해를 다시 판정하지 않는다.
-                float duration = Mathf.Clamp(direction.magnitude / Mathf.Max(1, profile.ProjectileSpeed), .08f, .28f);
-                Emit(profile,point,Mathf.Clamp(Mathf.CeilToInt(direction.magnitude*2),8,28),false,entity,Vector3.zero,
-                    duration,lineOrigin:start,cue:data.Kind,source:source);
+                Vector3 start = new Vector3(data.SourcePosition.X, sourceHeight, data.SourcePosition.Y);
+                EmitAttackParticles(profile, start, point, entity, source);
             }
-            else Emit(profile,point,amount,critical,entity,velocity,profile.Lifetime,
+            else if (!queuedAction) Emit(profile,point,amount,critical,entity,velocity,profile.Lifetime,
                 material,reaction:data.Kind==SimEventKind.Reaction?data.Detail:-1,cue:data.Kind,source:source);
-            audioPool.Play(data.Kind,point,entity);
+            PlayCombatCue(data, point, entity, source);
         }
-        private void Emit(ElementArtProfile profile,Vector3 point,int amount,bool critical,ObservedEntityId entity,Vector3 velocity,float lifetime,Material material=null,int reaction=-1,Vector3? lineOrigin=null,SimEventKind? cue=null,ObservedEntityId source=default)
+
+        private void EmitAttackParticles(ElementArtProfile profile, Vector3 start, Vector3 point, ObservedEntityId target,
+            ObservedEntityId source, bool accent = false)
+        {
+            float distance = Vector3.Distance(start, point);
+            float duration = Mathf.Clamp(distance / Mathf.Max(1, profile.ProjectileSpeed), .08f, .28f);
+            int amount = accent ? 4 : Mathf.Clamp(Mathf.CeilToInt(distance * 2), 8, 28);
+            Emit(profile, point, amount, false, target, Vector3.zero, duration,
+                lineOrigin: start, cue: SimEventKind.Attack, source: source, projectileMesh: !accent);
+        }
+
+        private void Emit(ElementArtProfile profile,Vector3 point,int amount,bool critical,ObservedEntityId entity,Vector3 velocity,float lifetime,Material material=null,int reaction=-1,Vector3? lineOrigin=null,SimEventKind? cue=null,ObservedEntityId source=default,bool projectileMesh=true)
         {
             if(!critical){amount=Mathf.RoundToInt(amount*profile.Emission);if(amount<=0)return;}
             Effect effect=AcquireEffect(critical,cue,ref amount,out bool append);
@@ -648,7 +741,7 @@ namespace ElementalLegion.Client.Legion
             var tumble=effect.System.rotationOverLifetime;tumble.enabled=fragment;tumble.separateAxes=true;
             tumble.x=.7f;tumble.y=1.1f;tumble.z=.4f;
             effect.Entity=entity;effect.Critical=critical;effect.Started=Now;effect.Lifetime=lifetime;effect.Until=Now+lifetime;effect.Reaction=reaction;effect.Position=point;
-            effect.Source=source;effect.Cue=cue;effect.Element=Array.IndexOf(profiles,profile);effect.Projectile=lineOrigin.HasValue&&!append;
+            effect.Source=source;effect.Cue=cue;effect.Element=Array.IndexOf(profiles,profile);effect.Projectile=projectileMesh&&lineOrigin.HasValue&&!append;
             effect.From=lineOrigin.GetValueOrDefault(point);
             ConfigureParticleSheet(effect.System,profile,material==null&&!fragment&&profile.ParticleColumns>1&&profile.ParticleRows>1);
             effect.System.Play();var parameters=new ParticleSystem.EmitParams{position=point,startColor=material!=null||fragment?Color.white:profile.Tint,startLifetime=lifetime,startSize=critical?0.65f:0.25f,velocity=velocity};
@@ -759,12 +852,27 @@ namespace ElementalLegion.Client.Legion
         }
 #endif
 
-        private void DrawBatch(Mesh mesh, Material material, int group, MaterialPropertyBlock properties = null)
+        private void DrawBatch(Mesh mesh, Material material, int group, MaterialPropertyBlock properties = null,
+            int start = 0, int end = -1)
         {
-            for (int offset = 0; offset < counts[group]; offset += draw.Length)
+            // 본체의 압축·반동과 재질 반응에 같은 위상을 쓰고 유령·파편에는 값을 넘기지 않는다.
+            bool drawCosmic = cosmicBodyMesh != null && mesh == cosmicBodyMesh;
+            bool drawLiveAction = drawCosmic || (group < profiles.Length &&
+                profiles[group].HasUnitBodyOverride && material == profiles[group].UnitBody);
+            if (drawLiveAction) properties ??= unitBodyProperties;
+            int limit = end < 0 ? counts[group] : end;
+            for (int offset = start; offset < limit; offset += draw.Length)
             {
-                int count = Math.Min(draw.Length, counts[group] - offset);
-                Array.Copy(matrices[group], offset, draw, 0, count);
+                int count = Math.Min(draw.Length, limit - offset);
+                if (drawCosmic)
+                    CopyCosmicBodyBatch(group, offset, count);
+                else
+                    Array.Copy(matrices[group], offset, draw, 0, count);
+                if (drawLiveAction)
+                {
+                    if (!drawCosmic) Array.Copy(bodyActionStates[group], offset, drawBodyActions, 0, count);
+                    properties.SetVectorArray(UnitBodyAction, drawBodyActions);
+                }
                 int layer = gameObject.layer;
                 Graphics.DrawMeshInstanced(mesh, 0, material, draw, count, properties, ShadowCastingMode.Off, false, layer, targetCamera);
 #if UNITY_EDITOR
@@ -774,13 +882,13 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
-        private void DrawOne(Mesh mesh, Material material, Matrix4x4 matrix, MaterialPropertyBlock properties = null)
+        private void DrawOne(Mesh mesh, Material material, Matrix4x4 matrix, MaterialPropertyBlock properties = null, int submesh = 0)
         {
             int layer = gameObject.layer;
-            Graphics.DrawMesh(mesh, matrix, material, layer, targetCamera, 0, properties, ShadowCastingMode.Off, false);
+            Graphics.DrawMesh(mesh, matrix, material, layer, targetCamera, submesh, properties, ShadowCastingMode.Off, false);
 #if UNITY_EDITOR
             foreach (var camera in sceneViewCameras)
-                Graphics.DrawMesh(mesh, matrix, material, layer, camera, 0, properties, ShadowCastingMode.Off, false);
+                Graphics.DrawMesh(mesh, matrix, material, layer, camera, submesh, properties, ShadowCastingMode.Off, false);
 #endif
         }
 
@@ -862,11 +970,13 @@ namespace ElementalLegion.Client.Legion
 #endif
             foreach (Effect effect in pool) effect.Renderer.forceRenderingOff = hidden;
             foreach (var renderer in bodyRenderers) renderer.forceRenderingOff = hidden;
+            foreach (var renderer in facilityBodyRenderers) if (renderer != null) renderer.forceRenderingOff = hidden;
             if (collectorParticleRenderer != null) collectorParticleRenderer.forceRenderingOff = hidden;
         }
         public void Forget(ObservedEntityId entity)
         {
             if(entity.Kind==ObservedEntityKind.Unit)motions.Remove(entity.Id);
+            ForgetUnitActions(entity);
             if(pool==null)return;foreach(Effect effect in pool)if(effect.Aggregated||effect.Entity.Equals(entity)||effect.Source.Equals(entity))ClearEffect(effect);
             audioPool.Forget(entity);
             ForgetLocalLight(entity);
@@ -876,7 +986,9 @@ namespace ElementalLegion.Client.Legion
         {
             renderedUnitCount = 0;
             squadBadgeMask = 0;
+            ClearUnitActions();
             observation=null;ResetRecall();ownerColors.Clear();motions.Clear();unseenMotion.Clear();if(bodyLayers!=null)foreach(var layer in bodyLayers)if(layer!=null)layer.Clear();if(pool!=null)foreach(Effect effect in pool)ClearEffect(effect);
+            if (facilityBodyLayers != null) foreach (var layer in facilityBodyLayers) if (layer != null) layer.Clear();
             ClearMoveDestination();
             ClearLocalLights();
             ClearFacilityEffects();
@@ -892,7 +1004,10 @@ namespace ElementalLegion.Client.Legion
 #if UNITY_EDITOR
             sceneViewCameras.Clear();
 #endif
+            ReleasePreviewGround();
             Clear();
+            ReleaseUnitActions();
+            ReleaseCosmicBodies();
             ReleaseGlow();
             ReleaseOwnership();
             if (poolRoot != null)
@@ -904,6 +1019,8 @@ namespace ElementalLegion.Client.Legion
             pool = null;
             bodyLayers = null;
             bodyRenderers = null;
+            facilityBodyLayers = null;
+            facilityBodyRenderers = null;
             particleFallbackProperties = null;
             particleGhostProperties = null;
             frozenShellProperties = null;
@@ -911,6 +1028,8 @@ namespace ElementalLegion.Client.Legion
             bodyUnitIds = null;
             bodySquadIds = null;
             bodyFootprints = null;
+            bodyActionStates = null;
+            unitBodyProperties = null;
             facilityProperties = null;
             facilityPreview = null;
             collectorParticles = null;

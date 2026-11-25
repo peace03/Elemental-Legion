@@ -12,6 +12,8 @@ namespace ElementalLegion.Client.UI
     internal sealed class BuildingTooltip
     {
         private readonly RectTransform root, parent;
+        private readonly LegionUiFrame frame;
+        private readonly CombatHud hud;
         private readonly TMP_Text title, detail, status;
         private GameRules rules;
         private readonly string[] elements;
@@ -35,15 +37,23 @@ namespace ElementalLegion.Client.UI
         private ObservatoryUi cardUi;
         private float lastHealth, lastMaxHealth;
         private bool lastGhost, lastRemembered, lastUnderConstruction;
+        private bool lastAbandoned;
+        private bool usesFlareSurface;
+        private CanvasGroup projection;
+        private RectTransform pointer;
         private float cardWidth = 348, regionHeight = 465;
         private Vector2 topRightOffset = new Vector2(-16, -70);
+
+        internal RectTransform Window => root;
 
         internal BuildingTooltip(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] elements)
         {
             this.parent = parent;
+            hud = parent.GetComponentInParent<CombatHud>();
             this.rules = rules;
             this.elements = elements;
             root = ObservatoryUi.Panel(parent, "Building tooltip", 0, 0, 306, 102, ObservatoryUi.Surface);
+            frame = root.GetComponent<LegionUiFrame>();
             ObservatoryUi.Place(root, parent.pivot, Vector2.zero, root.sizeDelta);
             root.pivot = Vector2.up;
             title = ui.Label(root, "Building name", "", 17, 12, 6, 282, 23, ObservatoryUi.Gold);
@@ -77,12 +87,15 @@ namespace ElementalLegion.Client.UI
             => ShowWorldCard(building, -1, building.GhostEndTick > lastSeenTick, true);
 
         internal void ConfigureCard(ObservatoryUi ui, Action closeRequested, Action upgradeBase = null,
-            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null)
+            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flare = null)
         {
             cardUi = ui;
             this.upgradeBase = upgradeBase;
             this.upgradeFacility = upgradeFacility;
-            root.GetComponent<UnityEngine.UI.Image>().raycastTarget = true;
+            frame.raycastTarget = false;
+            projection = root.gameObject.AddComponent<CanvasGroup>();
+            pointer = ObservatoryUi.Panel(parent, "Selected building marker", 0, 0, 8, 8, ObservatoryUi.Accent);
+            pointer.gameObject.SetActive(false);
             icon = ui.Icon(root, "Building icon", null, 12, 9, 60, 60);
             close = ui.Button(root, "×", 306, 10, 30, 28, closeRequested);
             TMP_Text closeLabel = close.GetComponentInChildren<TMP_Text>();
@@ -90,6 +103,12 @@ namespace ElementalLegion.Client.UI
             closeLabel.overflowMode = TextOverflowModes.Overflow;
             title.color = ObservatoryUi.TextColor;
             title.fontSize = 20;
+            if (flare != null)
+            {
+                usesFlareSurface = true;
+                ObservatoryUi.PrepareFlareSurface(root);
+                flare.StyleTitle(title);
+            }
             progression = ui.Label(root, "Facility progression", "", 14, 12, 0, 324, 28, ObservatoryUi.TextColor);
             feedback = ui.Label(root, "Facility response", "", 13, 12, 0, 324, 22, ObservatoryUi.Accent);
             for (int index = 0; index < actions.Length; index++)
@@ -121,14 +140,76 @@ namespace ElementalLegion.Client.UI
         {
             if (close == null) return;
             close.gameObject.SetActive(pinned);
+            if (!pinned && usesFlareSurface) frame.raycastTarget = false;
         }
 
         internal bool Contains(Transform item) => item != null && item.IsChildOf(root);
+
+        internal bool ContainsPointer(Vector2 screen)
+        {
+            if (!root.gameObject.activeInHierarchy || projection != null && !projection.blocksRaycasts) return false;
+            Canvas canvas = root.GetComponentInParent<Canvas>();
+            UnityEngine.Camera canvasCamera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            return RectTransformUtility.RectangleContainsScreenPoint(root, screen, canvasCamera);
+        }
 
         internal void Hide()
         {
             SetPinned(false);
             root.gameObject.SetActive(false);
+            if (pointer != null) pointer.gameObject.SetActive(false);
+        }
+
+        /// <summary>시설 카드가 화면 안에 투영됐는지 반환한다.</summary>
+        internal bool Project(UnityEngine.Camera camera, Vector3 worldPosition)
+        {
+            if (projection == null) return false;
+            if (camera == null || parent.rect.width <= 0 || parent.rect.height <= 0)
+            {
+                if (usesFlareSurface) SetProjected(false);
+                return false;
+            }
+            Vector3 screen = camera.WorldToScreenPoint(worldPosition);
+            Canvas canvas = parent.GetComponentInParent<Canvas>();
+            UnityEngine.Camera canvasCamera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            bool visible = screen.z > 0 && camera.pixelRect.Contains(screen) &&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, screen, canvasCamera, out _);
+            SetProjected(visible);
+            if (!visible) return false;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, screen, canvasCamera, out Vector2 local);
+            Rect bounds = parent.rect;
+            float width = root.rect.width, height = root.rect.height;
+            float x = local.x + 24 + width <= bounds.xMax - 8 ? local.x + 24 : local.x - 24 - width;
+            x = Mathf.Clamp(x, bounds.xMin + 8, Mathf.Max(bounds.xMin + 8, bounds.xMax - width - 8));
+            float topReserve = Mathf.Min(hud != null ? hud.BuildingCardTopClearance : 88,
+                Mathf.Max(8, bounds.height - height - 16));
+            float bottomReserve = Mathf.Min(hud != null ? hud.BuildingCardBottomClearance : 240,
+                Mathf.Max(8, bounds.height - height - topReserve - 8));
+            float y = Mathf.Clamp(local.y + height * .5f, bounds.yMin + height + bottomReserve, bounds.yMax - topReserve);
+            Rect mapBounds = hud != null ? hud.ElementalMapBounds : default;
+            if (mapBounds.width > 0 && mapBounds.Overlaps(new Rect(x, y - height, width, height)))
+            {
+                float rightOfMap = mapBounds.xMax + 8;
+                float aboveMap = mapBounds.yMax + height + 8;
+                if (rightOfMap + width <= bounds.xMax - 8) x = rightOfMap;
+                else if (aboveMap <= bounds.yMax - topReserve) y = aboveMap;
+            }
+            root.anchorMin = root.anchorMax = parent.pivot;
+            root.pivot = Vector2.up;
+            root.anchoredPosition = new Vector2(x, y);
+            ObservatoryUi.Place(pointer, parent.pivot, local, new Vector2(8, 8));
+            pointer.pivot = Vector2.one * .5f;
+            return true;
+        }
+
+        private void SetProjected(bool visible)
+        {
+            projection.alpha = visible ? 1 : 0;
+            projection.blocksRaycasts = visible;
+            projection.interactable = visible;
+            pointer.gameObject.SetActive(visible);
+            // 고정 카드가 펼쳐지는 동안에도 빈 영역을 통한 전장 입력을 차단한다.
+            if (usesFlareSurface) frame.raycastTarget = visible && close.gameObject.activeSelf;
         }
 
         internal void SetResult(string message, bool pending)
@@ -161,12 +242,15 @@ namespace ElementalLegion.Client.UI
             if (building.Id != lastEntity || building.Kind != lastKind || building.TowerElement != lastElement ||
                 building.Health != lastHealth || building.MaxHealth != lastMaxHealth || remaining != lastRemaining ||
                 ghost != lastGhost || remembered != lastRemembered || building.IsUnderConstruction != lastUnderConstruction ||
+                building.Abandoned != lastAbandoned ||
                 own != lastOwned || pinned != lastPinned || level != lastBaseLevel || cores != lastCoreBalance ||
                 building.UpgradeRank != lastRank || building.UpgradeBranch != lastBranch || productionSeconds != lastProductionSeconds ||
                 !root.gameObject.activeSelf)
             {
                 if (!root.gameObject.activeSelf || building.Id != lastEntity || !own || !pinned) feedback.text = string.Empty;
+                bool changedTarget = !root.gameObject.activeSelf || building.Id != lastEntity;
                 root.gameObject.SetActive(true);
+                if (changedTarget && !usesFlareSurface) frame.Pulse(cardUi.ReduceMotion);
                 lastEntity = building.Id;
                 lastKind = building.Kind;
                 lastElement = building.TowerElement;
@@ -176,6 +260,7 @@ namespace ElementalLegion.Client.UI
                 lastGhost = ghost;
                 lastRemembered = remembered;
                 lastUnderConstruction = building.IsUnderConstruction;
+                lastAbandoned = building.Abandoned;
                 lastOwned = own;
                 lastPinned = pinned;
                 lastBaseLevel = level;
@@ -190,14 +275,13 @@ namespace ElementalLegion.Client.UI
                     ? $"{rules.CollectorProductionTicks(building.UpgradeBranch, building.UpgradeRank) * rules.DeltaTime:0.##}초마다 " +
                       $"{rules.CollectorProductionAmount(building.UpgradeBranch, building.UpgradeRank)}핵 생성" +
                       (productionSeconds >= 0 ? $" · 다음 생성 {productionSeconds}초" : string.Empty)
-                    : IsTower(building.Kind)
-                        ? $"{(own ? "사거리" : "기본 사거리")} {TowerRange(rules, building, own):0.##}m · 가장 가까운 적 또는 중립 원소를 공격합니다."
-                        : Function(rules, building.Kind);
+                    : IsTower(building.Kind) ? TowerDescription(rules, building, own) : Function(rules, building.Kind);
                 text.Clear();
                 if (remembered) text.Append("마지막 관측\n");
                 text.Append("체력 ").AppendFormat("{0:0.##} / {1:0.##}", building.Health, building.MaxHealth);
                 if (building.Kind != BuildingKind.Base) text.Append('\n').Append(BuildTerms(rules, building.Kind));
-                if (remaining >= 0) text.Append("\n건설 중 · ").Append(remaining).Append("초");
+                if (building.Abandoned) text.Append("\n철수 후 가동 정지");
+                else if (remaining >= 0) text.Append("\n건설 중 · ").Append(remaining).Append("초");
                 else if (remembered && building.IsUnderConstruction) text.Append("\n건설 중");
                 else text.Append(ghost ? "\n유령 상태" : "\n가동 중");
                 status.SetText(text);
@@ -214,7 +298,7 @@ namespace ElementalLegion.Client.UI
                 HideActions();
                 return;
             }
-            bool operational = !waiting && !ghost && !building.IsUnderConstruction;
+            bool operational = !waiting && !ghost && !building.IsUnderConstruction && !building.Abandoned;
             if (building.Kind == BuildingKind.Base)
             {
                 int next = level + 1;
@@ -370,6 +454,16 @@ namespace ElementalLegion.Client.UI
                 rules.TryGetFacilityUpgrade(building.Kind, building.UpgradeBranch, building.UpgradeRank, out FacilityUpgrade upgrade))
                 return (float)upgrade.Effect;
             return rules.TowerRange;
+        }
+
+        private static string TowerDescription(GameRules rules, BuildingView building, bool own)
+        {
+            if (building.TowerElement < 0 || building.TowerElement >= rules.Elements.Count)
+                return Function(rules, building.Kind);
+            rules.GetTowerCombatStats(building.Kind, building.TowerElement,
+                own ? building.UpgradeBranch : FacilityUpgradeBranch.None, own ? building.UpgradeRank : 0,
+                out float range, out float damage);
+            return $"{(own ? "사거리" : "기본 사거리")} {range:0.##}m · 공격력 {damage:0.##}\n가장 가까운 적 또는 중립 원소를 공격합니다.";
         }
 
         internal static string Function(GameRules rules, BuildingKind kind) => kind switch

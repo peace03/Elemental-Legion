@@ -23,7 +23,10 @@ namespace ElementalLegion.Client.UI
         private float width = 348, regionHeight = 465;
         private Vector2 topRightOffset = new Vector2(-16, -70);
 
-        internal ElementTooltip(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names, System.Action closeRequested)
+        internal RectTransform Window => root;
+
+        internal ElementTooltip(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names,
+            System.Action closeRequested, SolarFlareWindowEffect flare = null)
         {
             this.ui = ui;
             this.rules = rules;
@@ -36,6 +39,11 @@ namespace ElementalLegion.Client.UI
             closeLabel.overflowMode = TextOverflowModes.Overflow;
             title = ui.Label(root, "Element name", "", 20, 84, 10, 204, 38);
             title.overflowMode = TextOverflowModes.Overflow;
+            if (flare != null)
+            {
+                ObservatoryUi.PrepareFlareSurface(root);
+                flare.StyleTitle(title);
+            }
             group = ui.Label(root, "Element group and role", "", 15, 84, 47, 204, 24, ObservatoryUi.Muted);
             stats = ui.Label(root, "Element stats", "", 15, 12, 79, 324, 54);
             effect = ui.Label(root, "Element effect", "", 15, 12, 141, 324, 54);
@@ -177,6 +185,7 @@ namespace ElementalLegion.Client.UI
     {
         private readonly BuildingTooltip buildings;
         private readonly ElementTooltip elements;
+        private readonly SolarFlareWindowEffect flare;
         private ObservedEntityId target, dismissed;
         private bool pinned;
         private GameRules rules;
@@ -185,12 +194,14 @@ namespace ElementalLegion.Client.UI
             ? HudPanelKind.BuildingInfo : HudPanelKind.ElementInfo;
 
         internal WorldInfoCards(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names,
-            System.Action upgradeBase = null, System.Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null)
+            System.Action upgradeBase = null, System.Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null,
+            SolarFlareWindowEffect flarePrefab = null)
         {
             this.rules = rules;
+            flare = SolarFlareWindowEffect.Create(flarePrefab, parent, ui.ReduceMotion);
             buildings = new BuildingTooltip(ui, parent, rules, names);
-            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility);
-            elements = new ElementTooltip(ui, parent, rules, names, () => Close());
+            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility, flare);
+            elements = new ElementTooltip(ui, parent, rules, names, () => Close(), flare);
         }
 
         internal void ConfigureWorld(GameRules rules)
@@ -225,10 +236,20 @@ namespace ElementalLegion.Client.UI
 
         private void ClearCard()
         {
+            if (target.Id != 0 && flare != null) flare.Stop();
             target = default;
             pinned = false;
             buildings.Hide();
             elements.Hide();
+        }
+
+        internal bool ShowClickedBuilding(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, Ray ray)
+        {
+            if (!observation.SpatialReady || !visuals.TryHoverBuilding(observation.Buildings, ray, out BuildingView building))
+                return false;
+            dismissed = default;
+            ShowBuilding(visuals, observation, cursor, building, default, pin: true, clicked: true);
+            return true;
         }
 
         internal void TickPointer(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, Ray? ray, Transform uiTarget,
@@ -239,7 +260,8 @@ namespace ElementalLegion.Client.UI
             RememberedBuilding remembered = default;
             int element = -1;
             ObservedEntityId candidate = default;
-            bool overCard = buildings.Contains(uiTarget) || elements.Contains(uiTarget);
+            bool insideCard = (!click || pinned && flare != null) && buildings.ContainsPointer(cursor);
+            bool overCard = buildings.Contains(uiTarget) || insideCard || elements.Contains(uiTarget);
             if (!overCard && ray.HasValue && (!pinned || click))
             {
                 bool hasBuilding = visuals.TryHoverBuilding(current, ray.Value, out building);
@@ -251,6 +273,7 @@ namespace ElementalLegion.Client.UI
                 else if (visuals.TryHoverRememberedBuilding(ray.Value, out remembered))
                     candidate = new ObservedEntityId(ObservedEntityKind.Building, remembered.Building.Id);
             }
+            bool clicked = click && candidate.Id != 0;
             if (candidate.Id == 0 && (pinned || overCard))
             {
                 candidate = target;
@@ -265,24 +288,51 @@ namespace ElementalLegion.Client.UI
             if (candidate.Id == 0) { Hide(); return; }
             if (candidate.Equals(dismissed)) return;
             dismissed = default;
-            target = candidate;
-            pinned = target.Kind == ObservedEntityKind.Building && (pinned || click && (ray.HasValue || overCard));
-            if (target.Kind == ObservedEntityKind.Building)
+            if (candidate.Kind == ObservedEntityKind.Building)
             {
-                elements.Hide();
-                if (remembered.Building.Id != 0) buildings.ShowLastSeen(remembered.Building, remembered.LastSeenTick);
-                else buildings.ShowWorld(building, observation.Tick, cursor, observation, pinned);
-                buildings.SetPinned(pinned);
-                if (building.Id != 0 && BuildingTooltip.IsTower(building.Kind))
-                {
-                    float range = BuildingTooltip.TowerRange(rules, building, building.OwnerId == observation.PlayerId);
-                    visuals.RenderTowerRange(building, range);
-                }
+                ShowBuilding(visuals, observation, cursor, building, remembered,
+                    pinned || click && (ray.HasValue || overCard), clicked);
             }
             else
             {
+                bool changed = !target.Equals(candidate);
+                target = candidate;
+                pinned = false;
                 buildings.Hide();
                 elements.Show(element, observation.MainElement, observation);
+                if (changed && flare != null) flare.ShowStatic(elements.Window, compact: true);
+            }
+        }
+
+        private void ShowBuilding(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor,
+            BuildingView building, RememberedBuilding remembered, bool pin, bool clicked)
+        {
+            BuildingView displayed = remembered.Building.Id != 0 ? remembered.Building : building;
+            var candidate = new ObservedEntityId(ObservedEntityKind.Building, displayed.Id);
+            bool changed = !target.Equals(candidate);
+            bool open = clicked && pin && (changed || !pinned);
+            target = candidate;
+            pinned = pin;
+            elements.Hide();
+            if (remembered.Building.Id != 0) buildings.ShowLastSeen(remembered.Building, remembered.LastSeenTick);
+            else buildings.ShowWorld(building, observation.Tick, cursor, observation, pinned);
+            buildings.SetPinned(pinned);
+            bool projected = buildings.Project(visuals.TargetCamera, new Vector3(displayed.Position.X,
+                visuals.VisualBuildingHeight(displayed), displayed.Position.Y));
+            if (flare != null)
+            {
+                if (open && projected)
+                {
+                    flare.BeginOpen(cursor, compact: true);
+                    flare.RevealExistingWindow(buildings.Window, compact: true);
+                }
+                else if (changed) flare.ShowStatic(buildings.Window, compact: true);
+                else if (!projected) flare.CompleteOpening();
+            }
+            if (building.Id != 0 && BuildingTooltip.IsTower(building.Kind))
+            {
+                float range = BuildingTooltip.TowerRange(rules, building, building.OwnerId == observation.PlayerId);
+                visuals.RenderTowerRange(building, range);
             }
         }
     }

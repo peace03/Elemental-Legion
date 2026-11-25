@@ -20,13 +20,14 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+using LegionCameraFollow = ElementalLegion.Client.Camera.LegionCamera;
 using Object = UnityEngine.Object;
 using Point = System.Numerics.Vector2;
 
 namespace ElementalLegion.Client.Editor
 {
     /// <summary>실제 UI를 별도 씬에서 렌더링해 검사한다. Play·접속·사용자 씬 저장은 수행하지 않는다.</summary>
-    public static class UiPreviewRenderer
+    public static partial class UiPreviewRenderer
     {
         public static readonly string[] Pages =
         {
@@ -36,8 +37,8 @@ namespace ElementalLegion.Client.Editor
 
         public static readonly string[] UiControlsPages =
         {
-            "Hud", "Training", "Forces", "Construction", "Dashboard", "Pause", "SettingsAudio", "BuildingInfo", "ElementInfo",
-            "TrainingQueue", "ConstructionLocked", "BaseAlert", "RecallCasting", "RecallCooldown", "MapOverlap", "QuickTransfer"
+            "Hud", "Training", "Construction", "Dashboard", "Pause", "SettingsAudio", "BuildingInfo", "ElementInfo",
+            "TrainingQueue", "ConstructionLocked", "BaseAlert", "AlertOverlap", "SurfaceFlare", "SurfaceReducedMotion", "RecallCasting", "RecallCooldown", "MapOverlap", "QuickTransfer"
         };
 
         public static readonly string[] UiControlsDetailPages =
@@ -48,7 +49,8 @@ namespace ElementalLegion.Client.Editor
         private static readonly string[] FacilityPages =
         {
             "BuildingInfo", "FacilityLocked", "FacilityLowCores", "FacilityConstruction", "FacilityMaxRank",
-            "FacilityTower", "FacilityNatureForge", "FacilityEnergyForge", "FacilityBaseMax", "FacilityEnemy"
+            "FacilityTower", "FacilityNatureForge", "FacilityEnergyForge", "FacilityBaseMax", "FacilityEnemy",
+            "FacilityProjectionLeft", "FacilityProjectionRight", "FacilityProjectionOutside"
         };
 
         [Serializable]
@@ -100,19 +102,25 @@ namespace ElementalLegion.Client.Editor
                     CaptureUiControlsAt(size.Item1, size.Item2, percent);
         }
 
-        private static Result CapturePage(string page, int width, int height, int percent, bool uiControls)
+        private static Result CapturePage(string page, int width, int height, int percent, bool uiControls, VolcanicSample? volcanic = null,
+            Action<UnityEngine.Camera, RenderTexture, Action> retainFixture = null)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Play 중에는 UI 검증을 실행하지 않습니다.");
+            if (EditorApplication.isPlayingOrWillChangePlaymode && !(Application.isPlaying && volcanic?.Plain == true))
+                throw new InvalidOperationException("Play 중에는 화산 평지 검증만 실행할 수 있습니다.");
             if (width < 1280 || height < 720 || percent < 90 || percent > 110) throw new ArgumentOutOfRangeException(nameof(width));
             EventSystem eventSystem = EventSystem.current;
             GameObject selection = eventSystem != null ? eventSystem.currentSelectedGameObject : null;
             Scene original = SceneManager.GetActiveScene();
-            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            Scene scene = Application.isPlaying ? SceneManager.CreateScene("Volcanic gameplay capture " + Guid.NewGuid().ToString("N")) :
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
             RenderTexture target = null;
             Texture2D pixels = null;
             GameplayReplica replica = null;
             TMP_FontAsset font = null;
+            VolcanicBattlefieldGeometry volcanicGeometry = null;
+            VolumeProfile volcanicGrade = null;
+            bool retained = false;
             try
             {
                 var root = new GameObject("UI preview fixture");
@@ -138,6 +146,8 @@ namespace ElementalLegion.Client.Editor
                 SnapshotTimeline timeline = null;
                 GameplayFrame battlefieldFrame = null;
                 Point legionPosition = default;
+                Point cameraFocus = default;
+                LegionCameraFollow previewFollow = null;
                 if (!uiControls && page.StartsWith("Settings", StringComparison.Ordinal))
                 {
                     var settings = root.AddComponent<ClientSettingsScreen>();
@@ -154,6 +164,12 @@ namespace ElementalLegion.Client.Editor
                         skin.Backdrop(background, true);
                     }
                     GameObject client = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath), root.transform);
+                    if (retainFixture != null)
+                    {
+                        // 측정용 고정 관측이 유지되도록 단독 플레이의 메뉴 연결 수명만 닫는다.
+                        var bootstrap = client.GetComponent<ElementalLegion.Client.Bootstrap.ClientBootstrap>();
+                        if (bootstrap != null) bootstrap.enabled = false;
+                    }
                     foreach (var component in client.GetComponentsInChildren<UnityEngine.Camera>(true)) component.enabled = false;
                     client.GetComponentInChildren<ConnectionPanel>(true).gameObject.SetActive(false);
                     hud = client.GetComponentInChildren<CombatHud>(true);
@@ -164,15 +180,35 @@ namespace ElementalLegion.Client.Editor
                     FogStateReplica fog;
                     if (uiControls)
                     {
-                        frame = BuildBattlefieldFrame(page, rules, hud.Map, out replica, out fog, out timeline, out legionPosition);
+                        WorldMapLayout layout = null;
+                        if (volcanic.HasValue)
+                        {
+                            layout = WorldMapLayout.Create(rules);
+                            frame = BuildVolcanicFrame(volcanic.Value, rules, layout, hud.Map,
+                                out replica, out fog, out timeline, out legionPosition, out cameraFocus);
+                            previewFollow = client.GetComponentInChildren<LegionCameraFollow>(true);
+                            hud.SetBattlefieldLayout(layout);
+                        }
+                        else
+                            frame = BuildBattlefieldFrame(page, rules, hud.Map, out replica, out fog, out timeline, out legionPosition);
                         battlefieldFrame = frame;
                         battlefieldCamera = visuals.TargetCamera;
-                        ConfigureBattlefieldCamera(battlefieldCamera, rules);
+                        if (!volcanic.HasValue) ConfigureBattlefieldCamera(battlefieldCamera, rules);
                         client.layer = 31;
-                        client.GetComponent<LegionPresentation>().ConfigureGround(rules.MapSize);
+                        client.GetComponent<LegionPresentation>().ConfigureGround(rules.MapSize, layout);
+                        if (volcanic is VolcanicSample sample)
+                        {
+                            if (sample.Prototype && !sample.Plain)
+                                volcanicGeometry = ApplyVolcanicArt(client, layout, sample.SculptedBend);
+                            ConfigureVolcanicCaptureSurface(client, sample);
+                        }
                         var vision = client.GetComponentInChildren<FogPresentation>(true);
-                        vision.Initialize(rules);
-                        vision.Apply(fog);
+                        if (volcanic.HasValue) vision.enabled = false;
+                        else
+                        {
+                            vision.Initialize(rules);
+                            vision.Apply(fog);
+                        }
                         visuals.Initialize();
                         visuals.Observe(frame);
                     }
@@ -185,7 +221,6 @@ namespace ElementalLegion.Client.Editor
                     if (!uiControls) hud.Map.ObserveFog(fog);
                     hud.Map.ObserveGameplay(frame);
                     hud.Map.ObservePose(legionPosition);
-                    hud.ShowRally(frame.RallyingCount, frame.WaitingGarrisonCount, null, true);
                     hud.ApplyPreferences(new ControlBindings(), percent);
                     if (uiControls) SetBattlefieldPage(page, root, hud, skin, frame, rules, document, names, percent);
                     else if (page != "Hud") hud.SetPanel(HudPanelKind.Construction);
@@ -198,6 +233,7 @@ namespace ElementalLegion.Client.Editor
                 else
                 {
                     ClientScreen screen = root.AddComponent<ClientScreen>();
+                    screen.UseCelestialMenu = page != "Dashboard" && page != "Pause";
                     screen.Initialize(skin, 0, true);
                     switch (page)
                     {
@@ -246,6 +282,19 @@ namespace ElementalLegion.Client.Editor
                 target = new RenderTexture(width, height, 24);
                 target.Create();
                 camera.targetTexture = target;
+                if (volcanic.HasValue)
+                {
+                    PositionVolcanicCamera(previewFollow, camera, rules, cameraFocus, volcanic.Value.CloseUp);
+                    if (volcanic.Value.Whole)
+                    {
+                        // 전체 지면의 평탄함과 경계를 확인하는 검토용 축소 화면이다.
+                        camera.orthographicSize = rules.MapSize*.61f;
+                        camera.farClipPlane = rules.MapSize*3;
+                        camera.transform.position = new Vector3(cameraFocus.X,rules.MapSize,cameraFocus.Y-rules.MapSize*25/48);
+                    }
+                    if (volcanic.Value.Central && volcanic.Value.Prototype && !volcanic.Value.Plain)
+                        volcanicGrade = AddVolcanicBloom(root, camera);
+                }
                 foreach (Transform child in root.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 31;
                 foreach (Canvas canvas in root.GetComponentsInChildren<Canvas>(true))
                 {
@@ -260,7 +309,12 @@ namespace ElementalLegion.Client.Editor
                 if (hud != null) hud.ApplyPreferences(new ControlBindings(), percent);
                 if (uiControls && (FacilityPages.Contains(page) || page == "ElementInfo"))
                 {
-                    ShowBattlefieldCard(page, hud, skin, battlefieldFrame, rules, names);
+                    BuildingTooltip shown = ShowBattlefieldCard(page, hud, skin, battlefieldFrame, rules, names, out BuildingView selected);
+                    if (shown != null)
+                    {
+                        Vector3 world = new Vector3(selected.Position.X, visuals.VisualBuildingHeight(selected), selected.Position.Y);
+                        shown.Project(battlefieldCamera, world);
+                    }
                     foreach (Transform child in hud.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 31;
                 }
                 if (tooltipPreview != null)
@@ -273,6 +327,12 @@ namespace ElementalLegion.Client.Editor
                     visuals.Render(timeline, 1, legionPosition, battlefieldFrame.Tick);
                     visuals.SimulatePreview((float)rules.DeltaTime);
                     hud.RefreshBattlefieldSquadBadges();
+                    if (volcanic.HasValue && volcanic.Value.WorldOnly)
+                    {
+                        ShowVolcanicWorldBadges(hud);
+                        if (volcanic.Value.Central && volcanicGeometry != null)
+                            Debug.Log($"화산 프리뷰 스캔 배치: 큰 둑 {volcanicGeometry.ScannedLedgeCount}, 물가 암석 {volcanicGeometry.ScannedBankRockCount}");
+                    }
                 }
                 var missing = new SortedSet<string>(StringComparer.Ordinal);
                 foreach (TMP_Text text in root.GetComponentsInChildren<TMP_Text>())
@@ -313,23 +373,70 @@ namespace ElementalLegion.Client.Editor
                     pixels.Apply();
                 }
                 finally { RenderTexture.active = previous; }
-                string directory = Path.GetFullPath(Path.Combine(Application.dataPath, uiControls
-                    ? "../../.artifacts/ui-controls/previews" : "../../.artifacts/ui-reconstruction/previews"));
+                string directory = Path.GetFullPath(Path.Combine(Application.dataPath, volcanic?.CaptureDirectory ??
+                    (uiControls ? "../../.artifacts/ui-controls/previews" : "../../.artifacts/ui-reconstruction/previews")));
                 Directory.CreateDirectory(directory);
-                string path = Path.Combine(directory, $"{page}-{width}x{height}-{percent}.png");
+                string captureName = volcanic?.Name ?? page;
+                string path = Path.Combine(directory, $"{captureName}-{width}x{height}-{percent}.png");
                 File.WriteAllBytes(path, pixels.EncodeToPNG());
-                var result = new Result { page = page, image = path, width = width, height = height, percent = percent,
-                    buttons = root.GetComponentsInChildren<Button>().Length, outside = outside.ToArray(), missingGlyphs = missing.ToArray(), fixture = uiControls
+                if (page == "SurfaceFlare")
+                {
+                    var frame = hud.transform.Find("Connected/Resources").GetComponent<SolarFlareHudFrame>();
+                    frame.TickFlow(0d);
+                    CaptureSurfaceState("SurfaceReference");
+                    frame.SetReducedMotion(true);
+                    CaptureSurfaceState("SurfaceReducedFrame");
+
+                    void CaptureSurfaceState(string name)
+                    {
+                        Canvas.ForceUpdateCanvases();
+                        RenderPipeline.SubmitRenderRequest(camera, new RenderPipeline.StandardRequest { destination = target });
+                        RenderTexture old = RenderTexture.active;
+                        try
+                        {
+                            RenderTexture.active = target;
+                            pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                            pixels.Apply();
+                        }
+                        finally { RenderTexture.active = old; }
+                        File.WriteAllBytes(Path.Combine(directory, $"{name}-{width}x{height}-{percent}.png"), pixels.EncodeToPNG());
+                    }
+                }
+                var result = new Result { page = captureName, image = path, width = width, height = height, percent = percent,
+                    buttons = root.GetComponentsInChildren<Button>().Length, outside = outside.ToArray(), missingGlyphs = missing.ToArray(), fixture = volcanic.HasValue
+                        ? VolcanicCaptureDescription(volcanic.Value, camera, cameraFocus, battlefieldFrame.BasePosition) : uiControls
                         ? "2인 방 고정 시드 시뮬레이션 관측과 실제 프리팹 · Editor 렌더" + (page == "BaseAlert" ? " · 경보만 HUD에 직접 전달" : string.Empty) : null };
                 File.WriteAllText(Path.ChangeExtension(path, ".json"), JsonUtility.ToJson(result, true));
+                if (retainFixture != null)
+                {
+                    retainFixture(camera, target, Cleanup);
+                    retained = true;
+                }
                 return result;
             }
             finally
             {
+                if (!retained) Cleanup();
+            }
+
+            void Cleanup()
+            {
+                volcanicGeometry?.Dispose();
                 replica?.Dispose();
                 if (pixels != null) Object.DestroyImmediate(pixels);
                 if (target != null) { target.Release(); Object.DestroyImmediate(target); }
-                EditorSceneManager.CloseScene(scene, true);
+                if (Application.isPlaying)
+                {
+                    foreach (GameObject fixtureRoot in scene.GetRootGameObjects()) Object.DestroyImmediate(fixtureRoot);
+                    if (original.IsValid() && original.isLoaded) SceneManager.SetActiveScene(original);
+                    SceneManager.UnloadSceneAsync(scene);
+                }
+                else EditorSceneManager.CloseScene(scene, true);
+                if (volcanicGrade != null)
+                {
+                    foreach (VolumeComponent component in volcanicGrade.components) Object.DestroyImmediate(component);
+                    Object.DestroyImmediate(volcanicGrade);
+                }
                 if (font != null)
                 {
                     foreach (Texture2D texture in font.atlasTextures) if (texture != null) Object.DestroyImmediate(texture);
@@ -364,16 +471,19 @@ namespace ElementalLegion.Client.Editor
                     int element = page == "TrainingEnergy" ? rules.ElementIndex("dark_matter") : frame.MainElement;
                     Press(hud, $"Train{element}");
                     break;
-                case "Forces": hud.SetPanel(HudPanelKind.Forces); break;
                 case "QuickTransfer":
                     bool found = false;
                     foreach (NetworkEvent entry in frame.Events)
-                        if (entry.Data.Kind == SimEventKind.CommandApplied && entry.Data.Detail == (int)CommandKind.QuickTransfer)
+                        if (entry.Data.Kind == SimEventKind.CommandApplied && entry.Data.Detail == (int)CommandKind.QuickTransfer &&
+                            entry.Data.Amount > 0)
                         {
                             found = true;
                             hud.SetQuickTransferFeedback(4, 2, $"{entry.Data.Amount:0}기 출격");
                         }
                     if (!found) throw new InvalidOperationException("본인 빠른 전송 실행 결과가 관측에 없습니다.");
+                    hud.PlayQuickTransfer(4, 2);
+                    hud.FlareLayer.Find("Squad Transfer Effect").GetComponent<SolarFlareWindowEffect>()
+                        .Advance(Time.unscaledTimeAsDouble + .15d);
                     break;
                 case "Construction":
                 case "ConstructionLocked":
@@ -382,6 +492,23 @@ namespace ElementalLegion.Client.Editor
                     if (page == "ConstructionLocked") Press(hud, BuildingTooltip.Name(BuildingKind.EnergyForge));
                     break;
                 case "BaseAlert": hud.ShowBaseUnderAttack(Time.unscaledTimeAsDouble); break;
+                case "AlertOverlap":
+                    hud.SetBattlefieldLayout(WorldMapLayout.Create(rules));
+                    typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.Evacuation)).SetValue(frame,
+                        new EvacuationView(1, frame.Tick + rules.SiegeWarningTicks, frame.Tick + rules.SiegeWarningTicks,
+                            0, 0, false));
+                    hud.ObserveEvacuation(frame);
+                    hud.ShowBaseUnderAttack(Time.unscaledTimeAsDouble);
+                    break;
+                case "SurfaceFlare":
+                    var flare = hud.transform.Find("Connected/Resources").GetComponent<SolarFlareHudFrame>();
+                    flare.TickFlow(0d);
+                    flare.TickFlow(.9d);
+                    break;
+                case "SurfaceReducedMotion":
+                    skin.ReduceMotion = true;
+                    skin.ApplyMotion(hud.transform);
+                    break;
                 case "Dashboard":
                 case "DashboardJourney":
                 case "DashboardMatchups":
@@ -393,11 +520,15 @@ namespace ElementalLegion.Client.Editor
                     else
                     {
                         bool held = page == "Dashboard";
-                        screen.BuildDashboard(held ? null : (Action)Nothing, () => screen.ShowMatchups(rules, document, names),
-                            held ? new ControlBindings().Label(ControlBindings.Dashboard) : null);
+                        var effect = SolarFlareWindowEffect.Create(hud.FlarePrefab, hud.FlareLayer, skin.ReduceMotion);
+                        effect.BeginOpen(hud.DashboardScreenCenter);
+                        screen.BuildBattlefieldDashboard(held ? null : (Action)Nothing,
+                            point => screen.ShowBattlefieldMatchups(rules, document, names, point),
+                            held ? new ControlBindings().Label(ControlBindings.Dashboard) : null, effect, hud.DashboardHudInsets);
                         screen.Observe(frame, rules, names);
                         if (page == "DashboardJourney") Press(screen, "여정 기록");
                         if (page == "DashboardMatchups") Press(screen, "원소 상성표");
+                        effect.CompleteOpening();
                     }
                     screen.Scale(percent);
                     break;
@@ -407,6 +538,7 @@ namespace ElementalLegion.Client.Editor
                 case "SettingsKeys":
                     hud.BlockInput(true);
                     var settings = root.AddComponent<ClientSettingsScreen>();
+                    settings.UseBattlefieldPresentation = true;
                     settings.Build(skin, new ClientPreferences(), new ControlBindings(), Nothing, Nothing, _ => { });
                     settings.ShowOverBattlefield();
                     if (page != "SettingsAudio") Press(settings, page == "SettingsVideo" ? "화면" : page == "SettingsAccessibility" ? "표현" : "조작 키");
@@ -418,9 +550,10 @@ namespace ElementalLegion.Client.Editor
         private static void Press(Component view, string name) =>
             view.GetComponentsInChildren<Button>().Single(button => button.name == name).onClick.Invoke();
 
-        private static void ShowBattlefieldCard(string page, CombatHud hud, ObservatoryUi skin,
-            GameplayFrame frame, GameRules rules, string[] names)
+        private static BuildingTooltip ShowBattlefieldCard(string page, CombatHud hud, ObservatoryUi skin,
+            GameplayFrame frame, GameRules rules, string[] names, out BuildingView selected)
         {
+            selected = default;
             var content = (RectTransform)hud.transform.Find("Connected");
             var managementPanel = (RectTransform)content.Find("Construction");
             Vector2 size = managementPanel.sizeDelta;
@@ -437,7 +570,8 @@ namespace ElementalLegion.Client.Editor
                     if ((building.OwnerId == frame.PlayerId) == (page == "FacilityEnemy") || building.Kind != PreviewFacility(page)) continue;
                     tooltip.ShowWorld(building, frame.Tick, Vector2.zero, frame, true);
                     tooltip.SetPinned(true);
-                    return;
+                    selected = building;
+                    return tooltip;
                 }
                 throw new InvalidOperationException($"{page} 시설 설명을 검증할 관측이 없습니다.");
             }
@@ -446,6 +580,7 @@ namespace ElementalLegion.Client.Editor
                 var tooltip = new ElementTooltip(skin, content, rules, names, Nothing);
                 tooltip.Layout(size.x, size.y, offset);
                 tooltip.Show(rules.ElementIndex("water"), frame.MainElement);
+                return null;
             }
         }
 
@@ -463,7 +598,9 @@ namespace ElementalLegion.Client.Editor
         {
             var setup = new WorldSetup { CameraVisibility = true };
             var center = new Point(rules.MapSize * .5f);
-            Point basePosition = center + new Point(-13, -8);
+            float baseX = page == "FacilityProjectionLeft" ? -35 : page == "FacilityProjectionRight" ? 35 :
+                page == "FacilityProjectionOutside" ? 60 : -13;
+            Point basePosition = center + new Point(baseX, -8);
             Point squadPosition = center + new Point(4, 4);
             bool locked = page == "ConstructionLocked" || page == "FacilityLocked";
             int baseLevel = page switch { "FacilityBaseMax" => rules.MaxBaseLevel, "FacilityMaxRank" => 5, _ => locked ? 1 : 4 };
@@ -498,7 +635,7 @@ namespace ElementalLegion.Client.Editor
                 Send(world, SimCommand.Train(2, "fire", 1, 3));
                 world.Step();
             }
-            else if (page == "Forces" || page == "QuickTransfer")
+            else if (page == "QuickTransfer")
             {
                 Send(world, SimCommand.MoveTo(1, 2, squadPosition));
                 for (int step = 0; step < 25; step++) world.Step();
@@ -545,7 +682,7 @@ namespace ElementalLegion.Client.Editor
             }
             WorldView view = world.GetView(1);
             if (page == "TrainingQueue" && view.TrainingQueue.Count == 0 ||
-                (page == "Forces" || page == "QuickTransfer") && view.Squads[1].ReinforcingCount == 0 ||
+                page == "QuickTransfer" && view.Squads[1].ReinforcingCount == 0 ||
                 page == "RecallCasting" && view.RecallSquad == 0 || page == "RecallCooldown" && view.RecallReadyTick <= view.Tick)
                 throw new InvalidOperationException($"{page} 화면을 검증할 서버 상태가 만들어지지 않았습니다.");
             GameplayFrame frame = PublishView(rules, view, out replica, out fog);

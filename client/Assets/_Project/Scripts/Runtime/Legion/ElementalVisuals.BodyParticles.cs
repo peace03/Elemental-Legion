@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ElementalLegion.Client.Legion
 {
@@ -19,6 +20,48 @@ namespace ElementalLegion.Client.Legion
             ParticleSystemVertexStream.AnimBlend
         };
         private bool particleBodiesEnabled;
+
+        private void InitializeBodyParticleLayers()
+        {
+            bodyLayers = new ParticleSystem[profiles.Length];
+            bodyRenderers = new ParticleSystemRenderer[profiles.Length];
+            facilityBodyLayers = new ParticleSystem[profiles.Length];
+            facilityBodyRenderers = new ParticleSystemRenderer[profiles.Length];
+            for (int index = 0; index < profiles.Length; index++)
+            {
+                ElementArtProfile profile = profiles[index];
+                bodyLayers[index] = CreateBodyParticleLayer(profile, profile.UnitParticles,
+                    " Body Particles", out bodyRenderers[index]);
+                if (profile.HasBodyParticleOverride)
+                    facilityBodyLayers[index] = CreateBodyParticleLayer(profile, profile.Particles,
+                        " Facility Body Particles", out facilityBodyRenderers[index]);
+            }
+        }
+
+        private ParticleSystem CreateBodyParticleLayer(ElementArtProfile profile, Material material, string suffix,
+            out ParticleSystemRenderer renderer)
+        {
+            var root = new GameObject(profile.ElementId + suffix);
+            root.transform.SetParent(poolRoot.transform, false);
+            var layer = root.AddComponent<ParticleSystem>();
+            layer.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = layer.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.maxParticles = bodyParticles.Length;
+            main.startSpeed = 0;
+            main.startSize3D = profile.ParticleBody || Mathf.Abs(profile.ParticleAspect - 1) > .001f;
+            var emission = layer.emission;
+            emission.enabled = false;
+            renderer = root.GetComponent<ParticleSystemRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            ConfigureParticleSheet(layer, profile, profile.ParticleColumns > 1 && profile.ParticleRows > 1);
+            ConfigureBodyParticleRenderer(renderer, profile);
+            return layer;
+        }
 
         private static void ConfigureBodyParticleRenderer(ParticleSystemRenderer renderer, ElementArtProfile profile)
         {
@@ -43,41 +86,52 @@ namespace ElementalLegion.Client.Legion
             for (int element = 0; element < profiles.Length; element++)
             {
                 int amount = perUnit[element];
-                var layer = bodyLayers[element];
-                if (amount == 0 || counts[element] == 0)
-                {
-                    if (layer.particleCount != 0) layer.Clear(false);
-                    continue;
-                }
-
-                var profile = profiles[element];
-                int written = 0;
-                for (int unit = 0; unit < counts[element]; unit++)
-                {
-                    int start = written;
-                    WriteBodyParticles(profile, matrices[element][unit], bodyUnitIds[element][unit], amount,
-                        seconds, bodyFootprints[element][unit], viewRight, viewUp, ref written);
-                    byte squad = bodySquadIds[element][unit];
-                    if (squad < 1 || squad > 4) continue;
-                    for (int index = start; index < written; index++)
-                    {
-                        ref ParticleSystem.Particle particle = ref bodyParticles[index];
-                        float radians = particle.rotation * Mathf.Deg2Rad;
-                        Vector3 size = particle.startSize3D;
-                        float sine = Mathf.Abs(Mathf.Sin(radians)), cosine = Mathf.Abs(Mathf.Cos(radians));
-                        Vector3 extent = viewRight * ((cosine * size.x + sine * size.y) * .5f) +
-                            viewUp * ((sine * size.x + cosine * size.y) * .5f);
-                        var bounds = new Bounds(targetCamera.WorldToScreenPoint(particle.position - extent), Vector3.zero);
-                        bounds.Encapsulate(targetCamera.WorldToScreenPoint(particle.position + extent));
-                        IncludeSquadBounds(squad, bounds);
-                    }
-                }
-
-                Debug.Assert(written == amount * counts[element] && bodyParticleCount + written <= budget);
-                if (!layer.isPlaying) layer.Play(false);
-                layer.SetParticles(bodyParticles, written);
-                bodyParticleCount += written;
+                var facility = facilityBodyLayers[element];
+                int split = facility == null ? counts[element] : liveBodyCounts[element];
+                bodyParticleCount += DrawBodyParticleLayer(element, bodyLayers[element], amount, 0, split,
+                    seconds, viewRight, viewUp, profiles[element].HasBodyParticleOverride);
+                if (facility != null)
+                    bodyParticleCount += DrawBodyParticleLayer(element, facility, amount, split, counts[element],
+                        seconds, viewRight, viewUp, false);
             }
+            Debug.Assert(bodyParticleCount <= budget);
+        }
+
+        private int DrawBodyParticleLayer(int element, ParticleSystem layer, int amount, int first, int end,
+            float seconds, Vector3 viewRight, Vector3 viewUp, bool react)
+        {
+            if (amount == 0 || first >= end)
+            {
+                if (layer.particleCount != 0) layer.Clear(false);
+                return 0;
+            }
+            var profile = profiles[element];
+            int written = 0;
+            for (int unit = first; unit < end; unit++)
+            {
+                int start = written;
+                WriteBodyParticles(profile, matrices[element][unit], bodyUnitIds[element][unit], amount,
+                    seconds, bodyFootprints[element][unit], viewRight, viewUp, ref written,
+                    react ? bodyActionStates[element][unit] : Vector4.zero);
+                byte squad = bodySquadIds[element][unit];
+                if (squad < 1 || squad > 4) continue;
+                for (int index = start; index < written; index++)
+                {
+                    ref ParticleSystem.Particle particle = ref bodyParticles[index];
+                    float radians = particle.rotation * Mathf.Deg2Rad;
+                    Vector3 size = particle.startSize3D;
+                    float sine = Mathf.Abs(Mathf.Sin(radians)), cosine = Mathf.Abs(Mathf.Cos(radians));
+                    Vector3 extent = viewRight * ((cosine * size.x + sine * size.y) * .5f) +
+                        viewUp * ((sine * size.x + cosine * size.y) * .5f);
+                    var bounds = new Bounds(targetCamera.WorldToScreenPoint(particle.position - extent), Vector3.zero);
+                    bounds.Encapsulate(targetCamera.WorldToScreenPoint(particle.position + extent));
+                    IncludeSquadBounds(squad, bounds);
+                }
+            }
+            Debug.Assert(written == amount * (end - first));
+            if (!layer.isPlaying) layer.Play(false);
+            layer.SetParticles(bodyParticles, written);
+            return written;
         }
 
         private void AllocateBodyParticles(int budget, Span<int> perUnit)
@@ -118,7 +172,7 @@ namespace ElementalLegion.Client.Legion
         }
 
         private void WriteBodyParticles(ElementArtProfile profile, Matrix4x4 pose, int identity, int amount,
-            float seconds, float footprint, Vector3 viewRight, Vector3 viewUp, ref int written)
+            float seconds, float footprint, Vector3 viewRight, Vector3 viewUp, ref int written, Vector4 action)
         {
             Vector3 center = pose.GetColumn(3);
             Vector3 forward = pose.GetColumn(2);
@@ -156,6 +210,8 @@ namespace ElementalLegion.Client.Legion
                 if (live)
                 {
                     LiveBodyParticle(style, index, phase, angle, smokeWisp, out local, out size, out rotation, out tint);
+                    if (action.x > 0 || action.y > 0)
+                        ReactLiveParticle(style, phase, action, ref local, ref size, ref opacity, ref tint);
                     if (style == 1) rotation += tilt;
                     if (style == 2)
                     {
@@ -205,6 +261,34 @@ namespace ElementalLegion.Client.Legion
                 particle.remainingLifetime = Mathf.Max(.01f, 2 * (1 - phase));
                 particle.randomSeed = unchecked(seed + (uint)index + 1);
                 particle.rotation = rotation;
+            }
+        }
+
+        private static void ReactLiveParticle(int style, float age, Vector4 action, ref Vector3 local,
+            ref float size, ref float opacity, ref Color tint)
+        {
+            float attack = action.x;
+            float hit = action.y;
+            // 본체 층의 압축과 흩어짐이 발원·충돌 효과로 이어지도록 색과 위치를 같은 위상으로 바꾼다.
+            if (style == 1)
+            {
+                local.y += attack * (.15f + age * .26f);
+                local.z += attack * .15f;
+                local.x *= 1 + hit * .8f;
+                tint.g = Mathf.Clamp01(tint.g + attack * .3f);
+            }
+            else if (style == 2)
+            {
+                local.z += attack * .19f;
+                local.x *= 1 + hit * .53f;
+                size *= 1 - .16f * hit;
+            }
+            else
+            {
+                float radialDistance = local.x * local.x + local.z * local.z;
+                opacity *= 1 - hit * .64f * (1 - Mathf.SmoothStep(0, 1, radialDistance / .12f));
+                local.x *= 1 + hit * .64f - attack * .18f;
+                local.z = local.z * (1 + hit * .49f) + attack * .18f;
             }
         }
 

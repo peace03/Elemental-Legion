@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using ElementalLegion.Client.Legion;
@@ -11,7 +12,9 @@ using NUnit.Framework;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 using WorldPoint = System.Numerics.Vector2;
 
@@ -21,6 +24,7 @@ namespace ElementalLegion.Client.Tests
     public sealed class ElementTooltipTests
     {
         private GameObject parent;
+        private RenderTexture renderTarget;
         private GameRules rules;
         private string[] names;
         private ObservatoryUi ui;
@@ -38,7 +42,13 @@ namespace ElementalLegion.Client.Tests
         }
 
         [TearDown]
-        public void TearDown() => Object.DestroyImmediate(parent);
+        public void TearDown()
+        {
+            Object.DestroyImmediate(parent);
+            if (renderTarget == null) return;
+            renderTarget.Release();
+            Object.DestroyImmediate(renderTarget);
+        }
 
         [Test]
         public void AllElementsFitAndWaterShowsItsThreeReactionsAndMainDiscount()
@@ -65,7 +75,77 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void BuildingCardDisplaysObservedHealthAndConsumesPointerWhilePreviewing()
+        public void ReducedMotionLeavesFrameStatic()
+        {
+            var frameObject = new GameObject("Frame", typeof(RectTransform), typeof(LegionUiFrame));
+            try
+            {
+                var frame = frameObject.GetComponent<LegionUiFrame>();
+                frame.SetSurfaceMotion(true);
+                frame.Pulse(true);
+                Assert.That(typeof(LegionUiFrame).GetField("flareProgress", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(frame), Is.EqualTo(-1f));
+            }
+            finally { Object.DestroyImmediate(frameObject); }
+        }
+
+        [Test]
+        public void BuildingCardProjectsInsideScreenAndRetainsSelectionOutsideView()
+        {
+            var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
+            tooltip.ConfigureCard(ui, () => { });
+            tooltip.Layout(348, 465, new Vector2(-16, -70));
+            var building = new BuildingView(8, 1, BuildingKind.Collector, WorldPoint.Zero, 2);
+            tooltip.ShowWorld(building, 0, Vector2.zero);
+            tooltip.SetPinned(true);
+            var cameraObject = new GameObject("Projection camera", typeof(UnityEngine.Camera));
+            try
+            {
+                var camera = cameraObject.GetComponent<UnityEngine.Camera>();
+                camera.orthographic = true;
+                camera.orthographicSize = 5;
+                camera.pixelRect = new Rect(0, 0, 1280, 720);
+                var card = (RectTransform)parent.transform.Find("Building tooltip");
+                var marker = (RectTransform)parent.transform.Find("Selected building marker");
+                foreach (float x in new[] { -5.8f, 5.8f })
+                {
+                    tooltip.Project(camera, new Vector3(x, 0, 10));
+                    Assert.That(card.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1),
+                        $"camera={camera.pixelRect} screen={camera.WorldToScreenPoint(new Vector3(x, 0, 10))} parent={((RectTransform)parent.transform).rect}");
+                    Assert.That(marker.gameObject.activeSelf, Is.True);
+                    Assert.That(card.anchoredPosition.x, Is.GreaterThanOrEqualTo(((RectTransform)parent.transform).rect.xMin));
+                    Assert.That(card.anchoredPosition.x + card.rect.width, Is.LessThanOrEqualTo(((RectTransform)parent.transform).rect.xMax));
+                }
+                tooltip.Project(camera, new Vector3(100, 0, 10));
+                Assert.That(card.GetComponent<CanvasGroup>().alpha, Is.Zero);
+                Assert.That(card.GetComponent<CanvasGroup>().blocksRaycasts, Is.False);
+                Assert.That(card.gameObject.activeSelf, Is.True);
+                tooltip.Project(camera, new Vector3(0, 0, 10));
+                Assert.That(card.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1));
+                Assert.That(card.Find("×").gameObject.activeSelf, Is.True);
+            }
+            finally { Object.DestroyImmediate(cameraObject); }
+        }
+
+        [Test]
+        public void AbandonedFacilityIsShownAsStoppedAndCannotBeUpgraded()
+        {
+            var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
+            tooltip.ConfigureCard(ui, () => { });
+            var building = new BuildingView(8, 1, BuildingKind.Collector, WorldPoint.Zero, 2, 91, 91, -1, 0, 0,
+                FacilityUpgradeBranch.None, 0, 0, true);
+            GameplayFrame frame = CreateFrame(building);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, 3);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 999L);
+            tooltip.ShowWorld(building, 0, Vector2.zero, frame, true);
+            var card = (RectTransform)parent.transform.Find("Building tooltip");
+            Assert.That(CardText(card), Does.Contain("철수 후 가동 정지"));
+            Assert.That(card.Find("시설 업그레이드 1").GetComponent<UnityEngine.UI.Button>().interactable, Is.False);
+        }
+
+        [Test]
+        public void BuildingCardDisplaysObservedHealthAndOnlyButtonsReceivePointer()
         {
             var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
             tooltip.ConfigureCard(ui, () => { });
@@ -75,7 +155,8 @@ namespace ElementalLegion.Client.Tests
             var card = (RectTransform)parent.transform.Find("Building tooltip");
             Assert.That(CardText(card), Does.Contain("27 / 91").And.Contain("건설 중")
                 .And.Contain("생성합니다").And.Contain($"{rules.BuildingCost(building.Kind)}핵"));
-            Assert.That(card.GetComponent<UnityEngine.UI.Image>().raycastTarget, Is.True);
+            Assert.That(card.GetComponent<UnityEngine.UI.Image>().raycastTarget, Is.False);
+            Assert.That(card.Find("시설 업그레이드 1").GetComponent<UnityEngine.UI.Image>().raycastTarget, Is.True);
             Assert.That(card.Find("×").gameObject.activeSelf, Is.False);
             tooltip.SetPinned(true);
             Assert.That(card.Find("×").gameObject.activeSelf, Is.True);
@@ -207,13 +288,105 @@ namespace ElementalLegion.Client.Tests
             var card = (RectTransform)parent.transform.Find("Building tooltip");
             cards.TickPointer(visuals, frame, Vector2.zero, new Ray(new Vector3(10, 15, 10), Vector3.down), null, true);
             Assert.That(CardText(card), Does.Contain("포집기"));
-            cards.TickPointer(visuals, frame, Vector2.zero, new Ray(new Vector3(20, 15, 20), Vector3.down), null, true);
+            Vector2 decoration = RectTransformUtility.WorldToScreenPoint(null, card.TransformPoint(card.rect.center));
+            cards.TickPointer(visuals, frame, decoration, new Ray(new Vector3(20, 15, 20), Vector3.down), null, true);
             Assert.That(CardText(card), Does.Contain("응집로"));
             cards.TickPointer(visuals, frame, Vector2.zero, null, card, true);
             Assert.That(CardText(card), Does.Contain("응집로"));
             cards.TickPointer(visuals, frame, Vector2.zero, new Ray(new Vector3(30, 15, 30), Vector3.down), null, true);
             Assert.That(card.gameObject.activeSelf, Is.True);
             Assert.That(CardText(card), Does.Contain("응집로"));
+        }
+
+        [Test]
+        public void FacilityFlareFollowsOnlyAnAcceptedPinAndFinishesWhenProjectedOffScreen()
+        {
+            var canvas = new GameObject("World card canvas", typeof(RectTransform), typeof(Canvas));
+            canvas.transform.SetParent(parent.transform, false);
+            var screenCanvas = canvas.GetComponent<Canvas>();
+            var raycaster = canvas.AddComponent<UnityEngine.UI.GraphicRaycaster>();
+            var cardArea = ObservatoryUi.Rect(canvas.transform, "Card area", 0, 0, 1280, 720);
+            var camera = new GameObject("Card projection camera").AddComponent<UnityEngine.Camera>();
+            camera.transform.SetParent(parent.transform, false);
+            camera.transform.SetPositionAndRotation(new Vector3(15, 0, 0), Quaternion.identity);
+            camera.orthographic = true;
+            camera.orthographicSize = 12;
+            camera.enabled = false;
+            camera.cullingMask = 1 << 31;
+            camera.targetDisplay = Display.activeEditorGameViewTarget;
+            renderTarget = new RenderTexture(1280, 720, 24);
+            renderTarget.Create();
+            camera.targetTexture = renderTarget;
+            screenCanvas.renderMode = RenderMode.ScreenSpaceCamera;
+            screenCanvas.worldCamera = camera;
+            screenCanvas.planeDistance = 1;
+            var visuals = parent.AddComponent<ElementalVisuals>();
+            typeof(ElementalVisuals).GetField("targetCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(visuals, camera);
+
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_Project/Prefabs/UI/SolarFlare/SolarFlareWindowEffect.prefab").GetComponent<SolarFlareWindowEffect>();
+            var cards = new WorldInfoCards(ui, cardArea, rules, names, flarePrefab: prefab);
+            var effect = cardArea.GetComponentInChildren<SolarFlareWindowEffect>();
+            var first = new BuildingView(8, 1, BuildingKind.Collector, new WorldPoint(10, 10), 2);
+            var second = new BuildingView(9, 1, BuildingKind.NatureForge, new WorldPoint(20, 20), 2);
+            var frame = CreateFrame(first, second);
+            var firstRay = new Ray(new Vector3(10, 15, 10), Vector3.down);
+            var secondRay = new Ray(new Vector3(20, 15, 20), Vector3.down);
+            Canvas.ForceUpdateCanvases();
+            camera.pixelRect = screenCanvas.pixelRect;
+            cardArea.sizeDelta = camera.pixelRect.size;
+            Vector2 firstClick = camera.WorldToScreenPoint(new Vector3(10, 0, 10));
+            Vector2 secondClick = camera.pixelRect.min + Vector2.one * 2;
+
+            cards.TickPointer(visuals, frame, firstClick, firstRay, null, false);
+            var launch = effect.transform.Find("Solar Flare Launch").gameObject;
+            var window = (RectTransform)cardArea.Find("Building tooltip");
+            var surface = window.GetComponent<LegionUiFrame>();
+            var border = window.Find("Solar Flare Border").GetComponent<SolarFlareGraphic>();
+            Assert.That(launch.activeSelf, Is.False);
+            Assert.That(border.material.GetFloat("_Motion"), Is.Zero);
+            Assert.That(surface.raycastTarget, Is.False);
+
+            Assert.That(cards.ShowClickedBuilding(visuals, frame, firstClick, firstRay), Is.True);
+            Assert.That(launch.activeSelf, Is.True);
+            Assert.That(effect.ScreenOrigin, Is.EqualTo(firstClick));
+            // EditMode에서는 실제 렌더를 호출해야 Canvas가 GraphicRaycaster에 쓸 계층 깊이를 계산한다.
+            foreach (Transform item in canvas.GetComponentsInChildren<Transform>(true)) item.gameObject.layer = 31;
+            Canvas.ForceUpdateCanvases();
+            RenderPipeline.SubmitRenderRequest(camera, new RenderPipeline.StandardRequest { destination = renderTarget });
+            Vector2 blank = RectTransformUtility.WorldToScreenPoint(camera,
+                window.TransformPoint(new Vector2(window.rect.xMin + 8, window.rect.yMax - 18)));
+            var hits = new List<RaycastResult>();
+            raycaster.Raycast(new PointerEventData(null)
+            {
+                position = blank, displayIndex = camera.targetDisplay, button = PointerEventData.InputButton.Right
+            }, hits);
+            Assert.That(hits.Select(hit => hit.gameObject), Does.Contain(window.gameObject),
+                $"depth={surface.depth} cull={surface.canvasRenderer.cull} target={surface.raycastTarget} " +
+                $"position={blank} viewport={camera.ScreenToViewportPoint(blank)}");
+            cards.TickPointer(visuals, frame, blank, secondRay, null, true);
+            Assert.That(CardText(window), Does.Contain("포집기"));
+            cards.TickPointer(visuals, frame, secondClick, firstRay, null, true);
+            Assert.That(effect.ScreenOrigin, Is.EqualTo(firstClick));
+
+            cards.TickPointer(visuals, frame, secondClick, secondRay, null, true);
+            Assert.That(effect.ScreenOrigin, Is.EqualTo(secondClick));
+            camera.transform.rotation = Quaternion.Euler(0, 180, 0);
+            cards.TickPointer(visuals, frame, Vector2.zero, null, null, false);
+            Assert.That(launch.activeSelf, Is.False);
+            Assert.That(window.GetComponent<CanvasGroup>().alpha, Is.Zero);
+            Assert.That(surface.raycastTarget, Is.False);
+            Assert.That(border.material.GetFloat("_Reveal"), Is.EqualTo(1f));
+
+            camera.transform.rotation = Quaternion.identity;
+            cards.TickPointer(visuals, frame, Vector2.zero, null, null, false);
+            Assert.That(window.GetComponent<CanvasGroup>().alpha, Is.EqualTo(1f));
+            Assert.That(launch.activeSelf, Is.False);
+            Assert.That(surface.raycastTarget, Is.True);
+            Assert.That(cards.Close(), Is.True);
+            Assert.That(surface.raycastTarget, Is.False);
+            Assert.That(window.GetComponentsInChildren<SolarFlareGraphic>(true), Is.Empty);
         }
 
         [Test]
@@ -286,6 +459,94 @@ namespace ElementalLegion.Client.Tests
             panel.TickPointer(null, false);
             Assert.That(panel.CancelPlacement(), Is.False);
             Assert.That(requested, Is.Zero);
+        }
+
+        [Test]
+        public void ConstructionAllowsAnotherCollectorWhenFunded()
+        {
+            var panel = new ConstructionPanel(ui, parent.transform, rules, names, (_, _, _, _) => { }, () => { });
+            GameplayFrame frame = CreateFrame(new BuildingView(8, 1, BuildingKind.Collector, new WorldPoint(10, 10), 2));
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            panel.Observe(frame);
+            panel.SetOpen(true);
+            var button = parent.transform.Find("Construction").Find(BuildingTooltip.Name(BuildingKind.Collector))
+                .GetComponent<UnityEngine.UI.Button>();
+            Assert.That(button.interactable, Is.True);
+
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 0L);
+            panel.Observe(frame);
+            Assert.That(button.interactable, Is.False);
+        }
+
+        [Test]
+        public void ExistingFacilityClickOpensItsCardOnlyAfterLeavingPlacementPreview()
+        {
+            int requests = 0;
+            var panel = new ConstructionPanel(ui, parent.transform, rules, names, (_, _, _, _) => requests++, () => { });
+            var collector = new BuildingView(8, 1, BuildingKind.Collector, new WorldPoint(10, 10), 2);
+            panel.Observe(CreateFrame(collector));
+            panel.SetOpen(true);
+            var construction = parent.transform.Find("Construction");
+            construction.Find(BuildingTooltip.Name(BuildingKind.Collector)).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            construction.Find("배치 시작").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+
+            var visuals = parent.AddComponent<ElementalVisuals>();
+            var cameraObject = new GameObject("Construction test camera", typeof(UnityEngine.Camera));
+            cameraObject.transform.SetParent(parent.transform);
+            cameraObject.transform.SetPositionAndRotation(new Vector3(10, 18, 10), Quaternion.Euler(90, 0, 0));
+            var camera = cameraObject.GetComponent<UnityEngine.Camera>();
+            camera.orthographic = true;
+            camera.pixelRect = new Rect(0, 0, 1280, 720);
+            typeof(ElementalVisuals).GetField("targetCamera", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(visuals, camera);
+            Vector2 cursor = camera.WorldToScreenPoint(new Vector3(10, 0, 10));
+            Assert.That(visuals.TryHoverBuilding(new[] { collector }, camera.ScreenPointToRay(cursor), out _), Is.True,
+                $"카메라 {camera.pixelRect}, 포인터 {cursor}");
+            var fixture = new InputTestFixture();
+            fixture.Setup();
+            try
+            {
+                var mouse = InputSystem.AddDevice<Mouse>();
+                mouse.MakeCurrent();
+                fixture.Set(mouse.position, cursor);
+                Assert.That(mouse.position.ReadValue(), Is.EqualTo(cursor));
+                fixture.Press(mouse.leftButton);
+                Assert.That(mouse.leftButton.wasPressedThisFrame, Is.True);
+                panel.TickPointer(visuals, true);
+                Assert.That(panel.IsOpen, Is.True);
+                Assert.That(panel.WorldInfoKind, Is.EqualTo(HudPanelKind.None));
+                Assert.That(requests, Is.Zero);
+                Assert.That(panel.CancelPlacement(), Is.True);
+                fixture.Release(mouse.leftButton);
+                Assert.That(mouse.leftButton.wasReleasedThisFrame, Is.True);
+                fixture.Press(mouse.leftButton);
+                Assert.That(mouse.leftButton.wasPressedThisFrame, Is.True);
+                Assert.That(camera.pixelRect.Contains(mouse.position.ReadValue()), Is.True);
+                panel.TickPointer(visuals, true);
+                Assert.That(panel.IsOpen, Is.False);
+                Assert.That(panel.WorldInfoKind, Is.EqualTo(HudPanelKind.BuildingInfo));
+                Assert.That(CardText((RectTransform)parent.transform.Find("Building tooltip")), Does.Contain("포집기"));
+                Assert.That(requests, Is.Zero);
+            }
+            finally { fixture.TearDown(); }
+        }
+
+        [Test]
+        public void TowerPlacementShowsTheChosenElementsSingleAttackValue()
+        {
+            var panel = new ConstructionPanel(ui, parent.transform, rules, names, (_, _, _, _) => { }, () => { });
+            GameplayFrame frame = CreateFrame();
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, rules.MaxBaseLevel);
+            panel.Observe(frame);
+            panel.SetOpen(true);
+            var construction = parent.transform.Find("Construction");
+            construction.Find(BuildingTooltip.Name(BuildingKind.NatureTower)).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
+            var dropdown = construction.GetComponentsInChildren<TMP_Dropdown>().Single();
+            var detail = construction.Find("Facility description").GetComponent<TMP_Text>();
+            dropdown.value = dropdown.options.FindIndex(option => option.text == names[rules.ElementIndex("fire")]);
+            Assert.That(detail.text, Does.Contain("사거리 6m · 공격력 22"));
+            dropdown.value = dropdown.options.FindIndex(option => option.text == names[rules.ElementIndex("water")]);
+            Assert.That(detail.text, Does.Contain($"사거리 6m · 공격력 {rules.Elements[rules.ElementIndex("water")].Attack * rules.TowerDamageMultiplier:0.##}"));
         }
 
         private GameplayFrame CreateFrame(params BuildingView[] buildings)

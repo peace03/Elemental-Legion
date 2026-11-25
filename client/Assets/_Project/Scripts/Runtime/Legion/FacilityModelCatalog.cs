@@ -8,6 +8,7 @@ namespace ElementalLegion.Client.Legion
     public sealed class FacilityModelCatalog : ScriptableObject
     {
         public const string AssetPath = "Assets/_Project/Settings/Rendering/FacilityModels.asset";
+        public const string SpaceAssetPath = "Assets/_Project/Settings/Rendering/SpaceFacilityModels.asset";
 
         public enum PartMotion : byte { None, IgnitionCrystal, IgnitionRingLower, IgnitionRingMiddle, IgnitionRingUpper }
 

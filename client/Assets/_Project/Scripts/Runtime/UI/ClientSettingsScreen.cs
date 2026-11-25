@@ -15,7 +15,7 @@ namespace ElementalLegion.Client.UI
         private static readonly string[] KeyNames =
         {
             "위로 이동", "아래로 이동", "왼쪽 이동", "오른쪽 이동",
-            "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "수비대 → 야전 집결", "게임 메뉴", "현황 (누르고 있기)",
+            "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "수비대 → 1번 집결", "게임 메뉴", "현황 (누르고 있기)",
             "분대 1 선택·이동", "분대 2 선택·이동", "분대 3 선택·이동", "분대 4 선택·이동",
             "야전 병력 전체 선택", "본진으로 화면 이동", "선택 병력 귀환"
         };
@@ -40,33 +40,54 @@ namespace ElementalLegion.Client.UI
         private EventSystem capturedEventSystem;
         private double confirmUntil;
         private ClientPreferences.DisplayOptions candidate;
+        private const int ConfirmationSeconds = 15;
+        private MenuSettingsDial countdown;
+        internal bool UseBattlefieldPresentation { get; set; }
+        private bool Menu => !UseBattlefieldPresentation;
         internal bool Capturing => capturing >= 0 || capturedAt == Time.frameCount;
 
         internal void Build(ObservatoryUi skin, ClientPreferences state, ControlBindings bindingsModel,
             Action apply, Action back, Action<int> previewAudio)
         {
-            ui = skin;
+            ui = Menu ? MenuUiArt.Skin(skin) : skin;
             preferences = state;
             controls = bindingsModel;
             applyPreferences = apply;
             close = back;
             canvas = ObservatoryUi.Canvas(transform, "Settings canvas", 60);
             backdropArt = ui.Backdrop(canvas, true);
-            page = ObservatoryUi.Panel(canvas, "Preferences", 0, 0, 1120, 620, ObservatoryUi.Background);
-            ObservatoryUi.Place(page, Vector2.one * 0.5f, Vector2.zero, new Vector2(1120, 620));
-            page.localScale = Vector3.one * .84f;
+            Vector2 pageSize = Menu ? new Vector2(1184, 600) : new Vector2(1120, 620);
+            page = ObservatoryUi.Panel(canvas, "Preferences", 0, 0, pageSize.x, pageSize.y, ObservatoryUi.Background);
+            ObservatoryUi.Place(page, Vector2.one * 0.5f, Vector2.zero, pageSize);
+            page.localScale = Vector3.one * (Menu ? .94f : .84f);
             pageGroup = page.gameObject.AddComponent<CanvasGroup>();
-            ui.Label(page, "Heading", "설정", 37, 220, 20, 680, 54).alignment = TextAlignmentOptions.Center;
-            var backButton = ui.Button(page, "돌아가기", 935, 26, 161, 43, Back);
-            ObservatoryUi.Panel(page, "Header divider", 24, 91, 1072, 1, ObservatoryUi.Gold);
+            if (Menu)
+            {
+                page.gameObject.AddComponent<MenuCanvasFit>().Initialize(canvas, .94f);
+                MenuUiArt.ApplyBackdrop(backdropArt);
+                MenuUiArt.Frame(page);
+                MenuUiArt.Crest(ui, page, 466, -44, 252, 82);
+                ui.Label(page, "Heading", "설정", 38, 42, 22, 430, 55, MenuUiArt.Text);
+                ObservatoryUi.Panel(page, "Section divider", 242, 124, 1, 413, MenuUiArt.Rule);
+            }
+            else ui.Label(page, "Heading", "설정", 37, 220, 20, 680, 54).alignment = TextAlignmentOptions.Center;
+            var backButton = ui.Button(page, "돌아가기", Menu ? 1006 : 935, Menu ? 30 : 26, Menu ? 144 : 161, 43, Back, cue: "menu_cancel_back");
+            ObservatoryUi.Panel(page, "Header divider", Menu ? 36 : 24, 91, Menu ? 1112 : 1072, 1, Menu ? (Color)MenuUiArt.Rule : ObservatoryUi.Gold);
             string[] sections = { "음향", "화면", "표현", "조작 키" };
             for (int index = 0; index < sections.Length; index++)
             {
                 int selected = index;
-                tabs[index] = ui.Button(page, sections[index], 20, 112 + index * 64, 156, 51, () => SwitchTab(selected));
+                tabs[index] = Menu
+                    ? ui.Button(page, sections[index], 34, 126 + index * 75, 188, 58, () => SwitchTab(selected))
+                    : ui.Button(page, sections[index], 20, 112 + index * 64, 156, 51, () => SwitchTab(selected));
             }
             BuildDisplay(previewAudio);
             BuildBindings();
+            if (Menu)
+            {
+                foreach (var button in page.GetComponentsInChildren<Button>(true)) MenuUiArt.Style(button);
+                MenuUiArt.Style(displayApply, primary: true);
+            }
             SyncDisplay();
             SwitchTab(0);
             Scale(preferences.Display.UiPercent);
@@ -83,19 +104,20 @@ namespace ElementalLegion.Client.UI
 
         private void BuildDisplay(Action<int> previewAudio)
         {
-            display = ObservatoryUi.Rect(page, "Audio and display", 202, 112, 918, 508);
-            RectTransform audio = audioPage = ObservatoryUi.Panel(display, "Audio", 0, 0, 918, 430, ObservatoryUi.Surface);
+            display = ObservatoryUi.Rect(page, "Audio and display", Menu ? 250 : 202, Menu ? 108 : 112, 918, 508);
+            RectTransform audio = audioPage = Section(display, "Audio", 0, 0, 430);
             string[] labels = { "전체 음량", "효과음", "UI" };
             for (int index = 0; index < labels.Length; index++)
             {
                 int channel = index;
-                int y = 66 + index * 104;
+                int y = Menu ? 22 + index * 128 : 66 + index * 104;
                 ui.Label(audio, "Channel", labels[channel], 22, 26, y, 140, 44);
-                var level = ui.Label(audio, "Volume label", "", 20, 586, y, 84, 44);
+                var level = ui.Label(audio, "Volume label", "", 20, Menu ? 790 : 586, y, 84, 44);
                 level.alignment = TextAlignmentOptions.Center;
                 void ShowLevel(float value) => level.text = value.ToString("P0");
                 ShowLevel(preferences.Volume[channel]);
-                var slider = ui.Slider(audio, preferences.Volume[channel], 174, y + 6, 400);
+                var slider = ui.Slider(audio, preferences.Volume[channel], 174, y + (Menu ? 10 : 6), Menu ? 596 : 400);
+                if (Menu) StyleVolumeSlider(slider);
                 slider.onValueChanged.AddListener(value =>
                 {
                     preferences.Volume[channel] = value;
@@ -103,7 +125,8 @@ namespace ElementalLegion.Client.UI
                     applyPreferences();
                     preferences.Save();
                 });
-                var mute = ui.Button(audio, preferences.Muted[channel] ? "음소거 해제" : "음소거", 679, y, 116, 44, null);
+                int actionsY = Menu ? y + 51 : y;
+                var mute = ui.Button(audio, preferences.Muted[channel] ? "음소거 해제" : "음소거", Menu ? 582 : 679, actionsY, 116, Menu ? 36 : 44, null);
                 var muteLabel = mute.GetComponentInChildren<TMP_Text>();
                 mute.onClick.AddListener(() =>
                 {
@@ -112,10 +135,10 @@ namespace ElementalLegion.Client.UI
                     applyPreferences();
                     preferences.Save();
                 });
-                ui.Button(audio, "미리 듣기", 804, y, 100, 44, () => previewAudio(channel));
+                ui.Button(audio, "미리 듣기", Menu ? 708 : 804, actionsY, 100, Menu ? 36 : 44, () => previewAudio(channel), cue: null);
             }
 
-            RectTransform video = videoPage = ObservatoryUi.Panel(display, "Display", 0, 0, 918, 430, ObservatoryUi.Surface);
+            RectTransform video = videoPage = Section(display, "Display", 0, 0, 430);
             ui.Label(video, "Video title", "화면", 25, 26, 18, 840, 37, ObservatoryUi.Gold);
             sizes = ClientPreferences.Resolutions();
             var options = sizes.ConvertAll(size => $"{size.x} × {size.y}");
@@ -123,7 +146,7 @@ namespace ElementalLegion.Client.UI
             mode = Setting(video, "화면 모드", new[] { "창 모드", "테두리 없는 전체 화면" }, 149);
             vsync = Setting(video, "수직 동기화", new[] { "끄기", "켜기" }, 213);
             limit = Setting(video, "프레임 제한", new[] { "60 FPS", "120 FPS", "144 FPS", "제한 없음" }, 277);
-            accessibilityPage = ObservatoryUi.Panel(display, "Accessibility", 0, 0, 918, 430, ObservatoryUi.Surface);
+            accessibilityPage = Section(display, "Accessibility", 0, 0, 430);
             ui.Label(accessibilityPage, "Accessibility title", "표현과 가독성", 25, 26, 18, 840, 37, ObservatoryUi.Gold);
             scale = Setting(accessibilityPage, "UI 크기", new[] { "90%", "95%", "100%", "105%", "110%" }, 85);
             motion = Setting(accessibilityPage, "UI 동작 줄이기", new[] { "끄기", "켜기" }, 149);
@@ -135,19 +158,56 @@ namespace ElementalLegion.Client.UI
                 limit.interactable = value == 0;
                 status.text = value == 0 ? "화면 설정을 적용할 수 있습니다." : "수직 동기화가 켜져 프레임 제한을 비활성화했습니다.";
             });
-            status = ui.Label(display, "Display status", "", 15, 4, 447, 690, 48, ObservatoryUi.Muted);
-            displayApply = ui.Button(display, "설정 적용", 718, 453, 200, 43, Apply, true);
+            status = ui.Label(display, "Display status", "", 15, Menu ? 26 : 4, Menu ? 425 : 447, Menu ? 635 : 690, 48, ObservatoryUi.Muted);
+            displayApply = ui.Button(display, "설정 적용", Menu ? 682 : 718, Menu ? 425 : 453, 200, 43, Apply, true, "menu_confirm_action");
+        }
+
+        private RectTransform Section(RectTransform parent, string name, int x, int y, int height) =>
+            Menu ? ObservatoryUi.Rect(parent, name, x, y, 918, height)
+                : ObservatoryUi.Panel(parent, name, x, y, 918, height, ObservatoryUi.Surface);
+
+        private static void StyleVolumeSlider(Slider slider)
+        {
+            var track = (RectTransform)slider.transform.Find("Background");
+            track.GetComponent<Image>().color = MenuUiArt.Rule;
+            track.anchorMin = new Vector2(0, .5f);
+            track.anchorMax = new Vector2(1, .5f);
+            track.sizeDelta = new Vector2(-20, 5);
+            track.anchoredPosition = Vector2.zero;
+            var fillArea = (RectTransform)slider.fillRect.parent;
+            fillArea.anchorMin = track.anchorMin;
+            fillArea.anchorMax = track.anchorMax;
+            fillArea.sizeDelta = new Vector2(-20, 3);
+            fillArea.anchoredPosition = Vector2.zero;
+            slider.fillRect.sizeDelta = Vector2.zero;
+            slider.fillRect.GetComponent<Image>().color = MenuUiArt.Gold;
+            slider.handleRect.GetComponent<Image>().color = Color.clear;
+            var face = ObservatoryUi.Rect(slider.handleRect, "Volume knob", 0, 0, 23, 23);
+            ObservatoryUi.Place(face, Vector2.one * .5f, Vector2.zero, new Vector2(23, 23));
+            var knob = face.gameObject.AddComponent<MenuSettingsDial>();
+            knob.Knob();
+            slider.targetGraphic = knob;
+            // 얇은 선 바깥에서도 전체 높이로 슬라이더를 조작할 수 있다.
+            var hit = slider.gameObject.AddComponent<Image>();
+            hit.color = Color.clear;
         }
 
         private TMP_Dropdown Setting(RectTransform parent, string label, string[] options, int y)
         {
             ui.Label(parent, label, label, 18, 26, y, 306, 42, ObservatoryUi.Muted);
-            return ui.Dropdown(parent, options, 0, 354, y, 536);
+            var dropdown = ui.Dropdown(parent, options, 0, 354, y, 536);
+            if (Menu && dropdown.targetGraphic is LegionUiFrame frame)
+            {
+                frame.color = MenuUiArt.Raised;
+                frame.Style(7, 1, MenuUiArt.Rule);
+                dropdown.captionText.color = MenuUiArt.Text;
+            }
+            return dropdown;
         }
 
         private void BuildBindings()
         {
-            bindings = ObservatoryUi.Panel(page, "Keyboard bindings", 202, 112, 918, 508, ObservatoryUi.Surface);
+            bindings = Section(page, "Keyboard bindings", Menu ? 250 : 202, Menu ? 108 : 112, 508);
             ui.Label(bindings, "Primary keys", "이동 기본 키", 21, 22, 13, 410, 34, ObservatoryUi.Gold);
             ui.Label(bindings, "Secondary keys", "이동 보조 키", 21, 467, 13, 410, 34, ObservatoryUi.Gold);
             for (int index = 0; index < ControlBindings.Count; index++)
@@ -182,7 +242,11 @@ namespace ElementalLegion.Client.UI
             displayApply.gameObject.SetActive(selected == 1 || selected == 2);
             status.text = selected == 0 ? "음량과 음소거는 즉시 적용하고 저장합니다." :
                 vsync.value == 1 ? "수직 동기화가 켜져 프레임 제한을 비활성화했습니다." : "변경한 설정은 적용 버튼으로 저장합니다.";
-            for (int index = 0; index < tabs.Length; index++) ui.StyleButton(tabs[index], index == selected);
+            for (int index = 0; index < tabs.Length; index++)
+            {
+                if (Menu) MenuUiArt.Style(tabs[index], index == selected);
+                else ui.StyleButton(tabs[index], index == selected);
+            }
             RefreshKeys();
         }
 
@@ -232,6 +296,11 @@ namespace ElementalLegion.Client.UI
             {
                 int seconds = Mathf.CeilToInt((float)(confirmUntil - Time.unscaledTimeAsDouble));
                 if (seconds <= 0) Revert();
+                else if (countdown != null)
+                {
+                    displayTimer.SetText("{0}초", seconds);
+                    countdown.SetProgress(seconds / (float)ConfirmationSeconds);
+                }
                 else displayTimer.SetText("{0}초 후 이전 화면 설정으로 돌아갑니다.", seconds);
             }
             if (capturing < 0 || capturedAt == Time.frameCount || !Application.isFocused || Keyboard.current == null) return;
@@ -284,17 +353,42 @@ namespace ElementalLegion.Client.UI
                 Commit();
                 return;
             }
+            ShowDisplayConfirmation();
+        }
+
+        private void ShowDisplayConfirmation()
+        {
             confirmation = ObservatoryUi.Panel(canvas, "Display confirmation", 0, 0, 0, 0,
-                new Color(0.02f, 0.035f, 0.045f, 0.9f), true);
+                new Color(0.02f, 0.035f, 0.045f, Menu ? .76f : .9f), true);
             ObservatoryUi.Fill(confirmation);
             pageGroup.interactable = false;
             RectTransform dialog = ObservatoryUi.Panel(confirmation, "Display check", 0, 0, 480, 240, ObservatoryUi.Surface);
-            ObservatoryUi.Place(dialog, Vector2.one * 0.5f, Vector2.zero, new Vector2(480, 240));
-            ui.Label(dialog, "Title", "이 화면 설정을 유지할까요?", 27, 26, 19, 430, 54);
-            displayTimer = ui.Label(dialog, "Timer", "15초 후 이전 화면 설정으로 돌아갑니다.", 17, 26, 85, 428, 36, ObservatoryUi.Muted);
-            var keep = ui.Button(dialog, "유지하기", 26, 150, 201, 47, Commit, true);
-            ui.Button(dialog, "되돌리기", 246, 150, 208, 47, Revert);
-            confirmUntil = Time.unscaledTimeAsDouble + 15;
+            Button keep;
+            if (Menu)
+            {
+                ObservatoryUi.Place(dialog, Vector2.one * .5f, Vector2.zero, new Vector2(530, 343));
+                MenuUiArt.Frame(dialog, dialog: true);
+                ui.Label(dialog, "Title", "화면 설정을 유지할까요?", 30, 20, 25, 490, 50, MenuUiArt.Text).alignment = TextAlignmentOptions.Center;
+                var dial = ObservatoryUi.Rect(dialog, "Time remaining", 210, 88, 110, 110);
+                countdown = dial.gameObject.AddComponent<MenuSettingsDial>();
+                countdown.raycastTarget = false;
+                displayTimer = ui.Label(dial, "Timer", "15초", 29, 0, 0, 110, 110, MenuUiArt.Text);
+                displayTimer.alignment = TextAlignmentOptions.Center;
+                ui.Label(dialog, "Rollback", "시간이 지나면 이전 화면 설정으로 돌아갑니다.", 16,
+                    20, 205, 490, 35, MenuUiArt.Muted).alignment = TextAlignmentOptions.Center;
+                keep = ui.Button(dialog, "유지하기", 46, 260, 209, 51, Commit, true, "menu_confirm_action");
+                MenuUiArt.Style(keep, primary: true);
+                MenuUiArt.Style(ui.Button(dialog, "되돌리기", 275, 260, 209, 51, Revert, cue: "menu_cancel_back"));
+            }
+            else
+            {
+                ObservatoryUi.Place(dialog, Vector2.one * 0.5f, Vector2.zero, new Vector2(480, 240));
+                ui.Label(dialog, "Title", "이 화면 설정을 유지할까요?", 27, 26, 19, 430, 54);
+                displayTimer = ui.Label(dialog, "Timer", "15초 후 이전 화면 설정으로 돌아갑니다.", 17, 26, 85, 428, 36, ObservatoryUi.Muted);
+                keep = ui.Button(dialog, "유지하기", 26, 150, 201, 47, Commit, true, "menu_confirm_action");
+                ui.Button(dialog, "되돌리기", 246, 150, 208, 47, Revert, cue: "menu_cancel_back");
+            }
+            confirmUntil = Time.unscaledTimeAsDouble + ConfirmationSeconds;
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(keep.gameObject);
         }
 
@@ -304,7 +398,10 @@ namespace ElementalLegion.Client.UI
             confirmation.gameObject.SetActive(false);
             Destroy(confirmation.gameObject);
             confirmation = null;
+            countdown = null;
             pageGroup.interactable = true;
+            if (Menu && EventSystem.current != null && displayApply.isActiveAndEnabled)
+                EventSystem.current.SetSelectedGameObject(displayApply.gameObject);
         }
 
         private void Commit()

@@ -15,6 +15,103 @@ namespace ElementalLegion.Client.Tests
     public sealed class ElementRealismTests
     {
         [Test]
+        public void LiveBodiesSelectDedicatedMaterialsWithoutRethemingCombatAndGhostAssets()
+        {
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                var profiles = new SerializedObject(visuals).FindProperty("profiles");
+                var dedicated = new System.Collections.Generic.HashSet<Material>();
+                for (int index = 0; index < profiles.arraySize; index++)
+                {
+                    var profile = (ElementArtProfile)profiles.GetArrayElementAtIndex(index).objectReferenceValue;
+                    Assert.That(profile.UnitBody, Is.Not.SameAs(profile.Body), profile.ElementId);
+                    Assert.That(dedicated.Add(profile.UnitBody), Is.True, profile.ElementId);
+                    Assert.That(profile.UnitBody.enableInstancing, Is.True, profile.ElementId);
+                    Assert.That(profile.UnitBody.shader, Is.SameAs(profile.Body.shader), profile.ElementId);
+                    Assert.That(profile.UnitBody.GetFloat("_BodyRealism"), Is.GreaterThan(0), profile.ElementId);
+                    Assert.That(profile.Body.GetFloat("_BodyRealism"), Is.Zero, profile.ElementId);
+                    Assert.That(profile.FacilityBody.GetFloat("_BodyRealism"), Is.Zero, profile.ElementId);
+
+                    bool opaque = profile.Style is 5 or 9 or 13;
+                    Assert.That(profile.UnitBody.GetFloat("_DepthWrite"), Is.EqualTo(opaque ? 1 : 0), profile.ElementId);
+                    if (opaque) Assert.That(profile.UnitBody.renderQueue, Is.EqualTo((int)RenderQueue.Geometry), profile.ElementId);
+                }
+                Assert.That(dedicated.Count, Is.EqualTo(14));
+
+                visuals.Initialize();
+                foreach (string id in new[] { "fire", "wind", "smoke" })
+                {
+                    var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
+                    var layer = root.GetComponentsInChildren<ParticleSystemRenderer>(true).Single(renderer => renderer.name == id + " Body Particles");
+                    Assert.That(layer.sharedMaterial, Is.Not.SameAs(profile.Particles), id);
+                    Assert.That(layer.sharedMaterial.shader, Is.SameAs(profile.Particles.shader), id);
+                    Assert.That(layer.sharedMaterial.GetFloat("_BodyRealism"), Is.GreaterThan(0), id);
+                    Assert.That(profile.Particles.GetFloat("_BodyRealism"), Is.Zero, id);
+                    var facility = root.GetComponentsInChildren<ParticleSystemRenderer>(true)
+                        .Single(renderer => renderer.name == id + " Facility Body Particles");
+                    Assert.That(facility.sharedMaterial, Is.SameAs(profile.Particles), id);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void CosmicBodiesAreOptInAndUseTheMatchingTexturelessInstancedMaterial()
+        {
+            var visuals = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath).GetComponent<ElementalVisuals>();
+            var profiles = new SerializedObject(visuals).FindProperty("profiles");
+            var referencedMaterials = new System.Collections.Generic.HashSet<Material>();
+            for (int index = 0; index < profiles.arraySize; index++)
+            {
+                var profile = (ElementArtProfile)profiles.GetArrayElementAtIndex(index).objectReferenceValue;
+                var procedural = profile.ProceduralUnitBody;
+                bool expected = profile.ElementId is "light" or "decay" or "dark_matter" or "gravity" or "magnetism";
+                if (!expected)
+                {
+                    Assert.That(procedural, Is.Null, profile.ElementId);
+                    continue;
+                }
+
+                Assert.That(procedural, Is.Not.Null, profile.ElementId);
+                Assert.That(referencedMaterials.Add(procedural), Is.True, profile.ElementId);
+                Assert.That(procedural.shader.name, Is.EqualTo(ElementalVisuals.CosmicBodyShader), profile.ElementId);
+                Assert.That(procedural.enableInstancing, Is.True, profile.ElementId);
+                Assert.That(procedural.renderQueue, Is.EqualTo((int)RenderQueue.Transparent), profile.ElementId);
+                Assert.That(procedural.GetFloat("_CosmicStyle"), Is.EqualTo(profile.Style), profile.ElementId);
+                Assert.That(procedural.GetFloat("_CosmicMotion"), Is.GreaterThan(0), profile.ElementId);
+                Assert.That(procedural.GetTexturePropertyNames(), Is.Empty, profile.ElementId);
+                Assert.That(profile.UnitBody, Is.Not.SameAs(procedural), profile.ElementId);
+                Assert.That(profile.FacilityBody, Is.Not.SameAs(procedural), profile.ElementId);
+            }
+            Assert.That(referencedMaterials.Count, Is.EqualTo(5));
+        }
+
+        [Test]
+        public void GalleryBodyMaterialUsesTheSameActionStagesAsTheExistingEffects()
+        {
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var states = (Vector4[][])typeof(ElementalVisuals).GetField("bodyActionStates", flags).GetValue(visuals);
+
+                visuals.RenderGallery(14, 2.7f, false);
+                Assert.That(states.All(group => group[0].x == 0 && group[0].y == 0 && group[0].z > 0), Is.True);
+                visuals.RenderGallery(14, 4.07f, false);
+                Assert.That(states.All(group => group[0].x > 0 && group[0].y == 0), Is.True);
+                visuals.RenderGallery(14, 6.14f, false);
+                Assert.That(states.All(group => group[0].x == 0 && group[0].y > 0), Is.True);
+                visuals.RenderGallery(14, 7.25f, false);
+                Assert.That(states.All(group => group[0] == Vector4.zero), Is.True);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void EveryGeneratedMeshHasFiniteSurfaceTangentsAndReservedBounds()
         {
             var build=typeof(ElementVisualArtSetup).GetMethod("BuildMesh",BindingFlags.NonPublic|BindingFlags.Static);
@@ -110,7 +207,7 @@ namespace ElementalLegion.Client.Tests
                         settings.ApplyModifiedPropertiesWithoutUndo();
                         foreach(float seconds in new[]{.01f,.4f,11.9f})
                         {
-                            object[] arguments={profile,pose,int.MaxValue,24,seconds,footprint,Vector3.right,Vector3.up,0};
+                            object[] arguments={profile,pose,int.MaxValue,24,seconds,footprint,Vector3.right,Vector3.up,0,new Vector4(.85f,.65f,0,0)};
                             write.Invoke(visuals,arguments);
                             Assert.That((int)arguments[8],Is.EqualTo(24));
                             for(int index=0;index<24;index++)

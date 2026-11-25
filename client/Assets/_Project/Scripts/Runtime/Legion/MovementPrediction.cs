@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
@@ -21,6 +22,7 @@ namespace ElementalLegion.Client.Legion
         private bool followsObservation;
         private readonly BuildingView[] buildings = new BuildingView[GameplayCodec.MaxBuildings];
         private int buildingCount;
+        private IReadOnlyList<MapObstacle> terrain = Array.Empty<MapObstacle>();
         private Vector2 basePosition;
         private bool hasBasePosition;
         public Vector2 Position { get; private set; }
@@ -30,6 +32,8 @@ namespace ElementalLegion.Client.Legion
         internal bool FollowsObservation => followsObservation;
 
         public MovementPrediction(GameRules rules) { this.rules = rules ?? throw new ArgumentNullException(nameof(rules)); }
+
+        public void SetMapLayout(WorldMapLayout layout) => terrain = layout?.Obstacles ?? Array.Empty<MapObstacle>();
 
         /// <summary>서버가 보낸 본진을 수비대 예측 범위의 기준으로 사용한다.</summary>
         public void SetBasePosition(Vector2 position)
@@ -136,6 +140,11 @@ namespace ElementalLegion.Client.Legion
             }
             Vector2 delta=destination-origin;float fraction=1;
             for(int index=0;index<buildingCount;index++)fraction=CircleCollision.Limit(origin,delta,buildings[index].Position,buildings[index].Radius,fraction);
+            for (int index = 0; index < terrain.Count; index++)
+            {
+                MapObstacle obstacle = terrain[index];
+                fraction = CircleCollision.Limit(origin, delta, obstacle.Position, obstacle.Radius, fraction);
+            }
             return origin+delta*fraction;
         }
         private static Vector2 Normalize(Vector2 direction)

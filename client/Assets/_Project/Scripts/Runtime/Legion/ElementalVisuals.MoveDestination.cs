@@ -52,12 +52,17 @@ namespace ElementalLegion.Client.Legion
             moveMarkerProperties.SetColor(SecondColor, moveMarkerColor);
             moveMarkerProperties.SetFloat(Opacity, opacity);
 
-            var center = new Vector3(moveMarkerPosition.X, .12f, moveMarkerPosition.Y);
-            DrawOne(ring, profiles[lightIndex].Body, Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), moveMarkerProperties);
+            const float lift = .12f;
+            var center = new Vector3(moveMarkerPosition.X, GroundHeight(moveMarkerPosition.X, moveMarkerPosition.Y) + lift, moveMarkerPosition.Y);
+            Mesh markerRing = ring;
+            if (PreviewGroundActive) markerRing = ShapePreviewMoveRing(center, radius, lift);
+            DrawOne(markerRing, profiles[lightIndex].Body, Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), moveMarkerProperties);
             for (int index = 0; index < 4; index++)
             {
                 Quaternion rotation = Quaternion.Euler(0, index * 90, 0);
                 Vector3 point = center + rotation * Vector3.forward * (radius * .7f);
+                point.y = GroundHeight(point.x, point.z) + lift;
+                rotation = GroundRotation(point.x, point.z, radius * .16f) * rotation;
                 var scale = new Vector3(radius * .13f, .06f, radius * .24f);
                 DrawOne(crystal, profiles[lightIndex].Body, Matrix4x4.TRS(point, rotation, scale), moveMarkerProperties);
             }

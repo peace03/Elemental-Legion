@@ -19,16 +19,22 @@ namespace ElementalLegion.Client.UI
         private static readonly Color32 Unknown = new Color32(5, 13, 19, 255);
         private static readonly Color32 Explored = new Color32(31, 53, 57, 255);
         private static readonly Color32 Visible = new Color32(65, 103, 102, 255);
+        private static readonly Color32 TacticalBadgeFill = new Color32(25, 22, 18, 255);
+        private static readonly Color32 TacticalBadgeGold = new Color32(207, 176, 118, 255);
+        private static readonly Color32 TacticalBadgeSelected = new Color32(255, 221, 151, 255);
+        private static readonly Color32 TacticalLeader = new Color32(219, 190, 136, 178);
         private static readonly Vector2[] BuildingMarkerCorners =
         {
             new Vector2(-1, -1), new Vector2(1, -1), new Vector2(1, 1), new Vector2(-1, 1)
         };
         private const byte AllSquadsMask = 15;
         private const float BadgeGap = 4;
+        private const int TerrainResolution = 160;
         private const double PulseRefreshSeconds = 1.0 / 12;
         private RawImage terrain;
         private Texture2D texture;
         private Color32[] pixels;
+        private Color32[] tacticalRelief;
         private int[] gridSamples;
         private int gridWidth, resolution, owner;
         private float mapSize, cellSize;
@@ -42,6 +48,7 @@ namespace ElementalLegion.Client.UI
         private bool hasMovingUnits, displayingMotion;
         private float movementThreshold = .2f, movementPeriod = 2.4f, movementTint = 1;
         private GameplayFrame observation;
+        private WorldMapLayout publicLayout;
         private BuildingMemory buildingMemory;
         [SerializeField, Range(1, 6), Tooltip("현재 관측 중인 후보 표식의 반경(화면 픽셀)입니다.")]
         private float candidateMarkerRadius = 3;
@@ -51,9 +58,12 @@ namespace ElementalLegion.Client.UI
         private float moveRouteWidth = 1.5f;
         [SerializeField, Range(3, 10), Tooltip("분대 이동 목적지 화살표의 길이(Canvas 픽셀)입니다.")]
         private float moveRouteArrowSize = 6;
+        [SerializeField, Range(12, 24), Tooltip("전술 미니맵에 표시할 본진 육각형의 높이(Canvas 픽셀)입니다.")]
+        private float tacticalBaseSize = 18;
         private WorldPoint basePosition, legionPosition;
         private bool hasBase, hasLegion, rallying, baseAlert;
         private ObservatoryUi markerSkin;
+        private Image tacticalBaseIcon;
         private float badgeSize;
         private byte selectedMask = 1, visibleSquads;
         private readonly WorldPoint[] squadPositions = new WorldPoint[4];
@@ -67,6 +77,7 @@ namespace ElementalLegion.Client.UI
         internal event Action<WorldPoint?, bool, bool> MovePointerChanged;
         private bool leftHeld, rightHeld, pointerBlocked, leftClickCancelled;
         internal bool RightHeld => rightHeld;
+        internal int ObservedTransferUnitCount => units.Count;
 
         private readonly struct UnitMarker
         {
@@ -99,10 +110,29 @@ namespace ElementalLegion.Client.UI
             movementThreshold = Mathf.Max(.05f, motionThreshold);
             movementPeriod = Mathf.Max(.5f, motionPeriod);
             for (int index = 0; index < squadBadges.Length; index++)
+            {
                 squadBadges[index] = skin.SquadBadge(transform, index + 1, numberSize);
+                if (tacticalBaseIcon != null) squadBadges[index].enabled = false;
+            }
             markerSkin = skin;
             RefreshBadgeStyle();
             LayoutBadges();
+        }
+
+        /// <summary>분대 표식을 만들기 전에 본진 아이콘과 이 전장의 선택적 지형 음영을 연결한다.</summary>
+        internal void ConfigureTacticalMarkers(Sprite baseSprite, Texture2D relief)
+        {
+            if (tacticalBaseIcon != null) return;
+            if (relief != null && relief.isReadable && relief.width == TerrainResolution && relief.height == TerrainResolution)
+                tacticalRelief = relief.GetPixels32();
+            RectTransform icon = ObservatoryUi.Rect(transform, "Map base icon", 0, 0, 0, 0);
+            ObservatoryUi.Place(icon, Vector2.one * .5f, Vector2.zero, Vector2.one * (tacticalBaseSize * .68f));
+            tacticalBaseIcon = icon.gameObject.AddComponent<Image>();
+            tacticalBaseIcon.sprite = baseSprite;
+            tacticalBaseIcon.color = TacticalBadgeSelected;
+            tacticalBaseIcon.raycastTarget = false;
+            tacticalBaseIcon.preserveAspect = true;
+            LayoutBaseIcon();
         }
 
         /// <summary>선택 마스크의 하위 네 비트를 분대 번호 테두리에 반영한다.</summary>
@@ -223,7 +253,7 @@ namespace ElementalLegion.Client.UI
             gridWidth = Mathf.CeilToInt(rules.MapSize / rules.CellSize);
             mapSize = rules.MapSize;
             cellSize = rules.CellSize;
-            resolution = Mathf.Min(160, gridWidth);
+            resolution = Mathf.Min(TerrainResolution, gridWidth);
             texture = new Texture2D(resolution, resolution, TextureFormat.RGBA32, false)
             { name = "탐색 지도", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             pixels = new Color32[resolution * resolution];
@@ -241,11 +271,24 @@ namespace ElementalLegion.Client.UI
                 for (int x = 0; x < resolution; x++)
                 {
                     int cell = gridSamples[x] + gridSamples[y] * gridWidth;
-                    pixels[x + y * resolution] = IsSet(state.Current[cell >> 3], cell) ? Visible :
-                        IsSet(state.Explored[cell >> 3], cell) ? Explored : Unknown;
+                    bool visible = IsSet(state.Current[cell >> 3], cell);
+                    bool explored = visible || IsSet(state.Explored[cell >> 3], cell);
+                    Color32 tint = visible ? Visible : explored ? Explored : Unknown;
+                    if (explored && tacticalRelief != null) tint = FogRelief(x, y, visible);
+                    pixels[x + y * resolution] = tint;
                 }
             ReconcileUnits(Time.unscaledTimeAsDouble);
             Upload();
+        }
+
+        private Color32 FogRelief(int x, int y, bool visible)
+        {
+            int sampleX = (x * TerrainResolution + TerrainResolution / 2) / resolution;
+            int sampleY = (y * TerrainResolution + TerrainResolution / 2) / resolution;
+            // Unity는 PNG의 남쪽 행부터 읽으므로 안개 텍스처와 좌표가 같다.
+            byte relief = tacticalRelief[sampleX + sampleY * TerrainResolution].r;
+            int shade = visible ? 12 + relief * 7 / 8 : 4 + relief / 2;
+            return new Color32((byte)(shade + 2), (byte)shade, (byte)(shade - 2), 255);
         }
 
         internal void ObserveUnits(SnapshotTimeline latest, int player)
@@ -338,6 +381,12 @@ namespace ElementalLegion.Client.UI
             SetVerticesDirty();
         }
 
+        internal void SetPublicLayout(WorldMapLayout layout)
+        {
+            publicLayout = layout;
+            SetVerticesDirty();
+        }
+
         internal void ObserveGameplay(GameplayFrame frame)
         {
             observation = frame;
@@ -350,10 +399,12 @@ namespace ElementalLegion.Client.UI
             foreach (SquadView squad in frame.Squads)
             {
                 if (squad.Id < 1 || squad.Id > squadPositions.Length) continue;
+                if (tacticalBaseIcon != null && squad.JoinedCount == 0) continue;
                 int index = squad.Id - 1;
                 squadPositions[index] = squad.Position;
                 visibleSquads |= (byte)(1 << index);
             }
+            LayoutBaseIcon();
             LayoutBadges();
             SetVerticesDirty();
         }
@@ -370,6 +421,7 @@ namespace ElementalLegion.Client.UI
             owner = 0;
             visibleSquads = 0;
             RefreshBadgeStyle();
+            LayoutBaseIcon();
             LayoutBadges();
             if (pixels == null) return;
             for (int index = 0; index < pixels.Length; index++) pixels[index] = Unknown;
@@ -400,6 +452,7 @@ namespace ElementalLegion.Client.UI
 
         private void RefreshBadgeStyle()
         {
+            if (tacticalBaseIcon != null) return;
             for (int index = 0; index < squadBadges.Length; index++)
             {
                 LegionUiFrame badge = squadBadges[index];
@@ -413,7 +466,17 @@ namespace ElementalLegion.Client.UI
         protected override void OnRectTransformDimensionsChange()
         {
             base.OnRectTransformDimensionsChange();
+            LayoutBaseIcon();
             LayoutBadges();
+        }
+
+        private void LayoutBaseIcon()
+        {
+            if (tacticalBaseIcon == null) return;
+            tacticalBaseIcon.gameObject.SetActive(hasBase && tacticalBaseIcon.sprite != null);
+            if (!hasBase) return;
+            Rect rect = rectTransform.rect;
+            tacticalBaseIcon.rectTransform.anchoredPosition = ToLocalPoint(basePosition, rect) - rect.center;
         }
 
         private void LayoutBadges()
@@ -443,7 +506,8 @@ namespace ElementalLegion.Client.UI
                     Vector2 point = new Vector2(x, bounds.center.y);
                     squadBadges[index].rectTransform.anchoredPosition = point - mapRect.center;
                     x += badgeSize + BadgeGap;
-                    if (x < bounds.xMax) separators[separatorCount++] = new Vector2(x - (badgeSize + BadgeGap) * .5f, point.y);
+                    if (tacticalBaseIcon == null && x < bounds.xMax)
+                        separators[separatorCount++] = new Vector2(x - (badgeSize + BadgeGap) * .5f, point.y);
                 }
             }
         }
@@ -481,7 +545,20 @@ namespace ElementalLegion.Client.UI
                 Mathf.Clamp(center.x - width * .5f, mapRect.xMin, mapRect.xMax - width);
             // 번호 아래에 실제 분대 위치와 유닛 점을 읽을 공간을 남긴다.
             float above = center.y + BadgeGap;
-            float preferredY = above + badgeSize <= mapRect.yMax ? above : center.y - badgeSize - BadgeGap;
+            float below = center.y - badgeSize - BadgeGap;
+            if (tacticalBaseIcon != null && hasBase)
+            {
+                Vector2 baseCenter = ToLocalPoint(basePosition, mapRect);
+                float padding = tacticalBaseSize * .5f + BadgeGap;
+                if (x < baseCenter.x + padding && x + width > baseCenter.x - padding)
+                {
+                    float baseBottom = baseCenter.y - padding;
+                    float baseTop = baseCenter.y + padding;
+                    if (above < baseTop && above + badgeSize > baseBottom) above = baseTop;
+                    if (below < baseTop && below + badgeSize > baseBottom) below = baseBottom - badgeSize;
+                }
+            }
+            float preferredY = above + badgeSize <= mapRect.yMax ? above : below;
             float y = badgeSize >= mapRect.height ? mapRect.center.y - badgeSize * .5f :
                 Mathf.Clamp(preferredY, mapRect.yMin, mapRect.yMax - badgeSize);
             return new Rect(x, y, width, badgeSize);
@@ -493,10 +570,25 @@ namespace ElementalLegion.Client.UI
             if (mapSize <= 0) return;
             Rect rect = rectTransform.rect;
 
+            if (publicLayout != null)
+            {
+                foreach (MapObstacle obstacle in publicLayout.Obstacles)
+                    Polygon(mesh, ToLocalPoint(obstacle.Position, rect), Mathf.Max(2, obstacle.Radius * rect.width / mapSize),
+                        12, new Color32(85, 99, 111, 230));
+                if (observation != null)
+                    foreach (var site in publicLayout.RetreatSites)
+                    {
+                        if ((observation.Evacuation.ScoutedSites & (1UL << (site.Id - 1))) == 0) continue;
+                        Vector2 point = ToLocalPoint(site.Position, rect);
+                        Polygon(mesh, point, 5, 4, CurrentlyVisible(site.Position) ? ObservatoryUi.Accent : ObservatoryUi.Muted);
+                        Polygon(mesh, point, 2.5f, 4, Unknown);
+                    }
+            }
+
             if (observation != null) DrawMoveRoutes(mesh, rect);
             if (observation != null && buildingMemory != null) DrawBuildingMarkers(mesh, rect);
             Color32 ownerTint = ownerColors.Get(owner);
-            if (hasBase)
+            if (hasBase && tacticalBaseIcon == null)
             {
                 Vector2 point = ToLocalPoint(basePosition, rect);
                 if (baseAlert) Polygon(mesh, point, 8, 4, ObservatoryUi.Danger);
@@ -524,6 +616,48 @@ namespace ElementalLegion.Client.UI
             }
             for (int index = 0; index < separatorCount; index++)
                 Polygon(mesh, separators[index], 1.25f, 4, ObservatoryUi.TextColor);
+            if (tacticalBaseIcon != null) DrawTacticalMarkers(mesh, rect);
+        }
+
+        private void DrawTacticalMarkers(VertexHelper mesh, Rect rect)
+        {
+            for (int index = 0; index < squadBadges.Length; index++)
+            {
+                if ((visibleSquads & (1 << index)) == 0) continue;
+                Vector2 origin = ToLocalPoint(squadPositions[index], rect);
+                Vector2 badge = squadBadges[index].rectTransform.anchoredPosition + rect.center;
+                Vector2 delta = badge - origin;
+                if (delta.sqrMagnitude < 9) continue;
+                Vector2 normal = new Vector2(-delta.y, delta.x).normalized * .45f;
+                int first = mesh.currentVertCount;
+                mesh.AddVert(origin + normal, TacticalLeader, Vector2.zero);
+                mesh.AddVert(origin - normal, TacticalLeader, Vector2.zero);
+                mesh.AddVert(badge - normal, TacticalLeader, Vector2.zero);
+                mesh.AddVert(badge + normal, TacticalLeader, Vector2.zero);
+                mesh.AddTriangle(first, first + 1, first + 2);
+                mesh.AddTriangle(first, first + 2, first + 3);
+                Polygon(mesh, origin, 1.3f, 6, TacticalBadgeGold);
+            }
+
+            if (hasBase)
+            {
+                Vector2 center = ToLocalPoint(basePosition, rect);
+                float radius = tacticalBaseSize * .5f;
+                Color32 border = baseAlert ? (Color32)ObservatoryUi.Danger : TacticalBadgeGold;
+                Polygon(mesh, center, radius, 6, border);
+                Polygon(mesh, center, radius - 1, 6, TacticalBadgeFill);
+            }
+
+            for (int index = 0; index < squadBadges.Length; index++)
+            {
+                int bit = 1 << index;
+                if ((visibleSquads & bit) == 0) continue;
+                bool selected = (selectedMask & bit) != 0;
+                Vector2 center = squadBadges[index].rectTransform.anchoredPosition + rect.center;
+                float radius = badgeSize * .5f;
+                Polygon(mesh, center, radius, 6, selected ? TacticalBadgeSelected : TacticalBadgeGold);
+                Polygon(mesh, center, radius - (selected ? 1.7f : 1.1f), 6, TacticalBadgeFill);
+            }
         }
 
         private void DrawBuildingMarkers(VertexHelper mesh, Rect rect)

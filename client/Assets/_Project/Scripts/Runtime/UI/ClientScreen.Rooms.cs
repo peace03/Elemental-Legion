@@ -6,6 +6,7 @@ using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace ElementalLegion.Client.UI
@@ -17,7 +18,7 @@ namespace ElementalLegion.Client.UI
         private readonly List<Selectable> roomControls = new List<Selectable>();
         private TMP_Text lobbyTitle, lobbyStatus, lobbyCount;
         private Button addAiButton, removeAiButton;
-        private TMP_Text[] memberRows;
+        private TMP_Text[] memberRows, memberStates;
         private TMP_Dropdown lobbyElement;
         private TMP_Dropdown[] aiDifficultyChoices;
         private Action<int, AiDifficulty> setLobbyAiDifficulty;
@@ -25,6 +26,7 @@ namespace ElementalLegion.Client.UI
         private LobbyState visibleLobby;
         private UnityEngine.UI.Image[] memberIcons;
         private Button[] elementChoices;
+        private Sprite[] lobbyMedallions;
         private UnityEngine.UI.Image elementPreview;
         private TMP_Text elementPreviewName;
         private LobbyElementTooltip lobbyElementTooltip;
@@ -33,16 +35,20 @@ namespace ElementalLegion.Client.UI
         private Button[] colorChoices;
         private Image[] memberColors;
         private TMP_Text lobbyColorName;
+        private RectTransform roomPage, failureShade;
+        private CanvasGroup failureUnderlay;
+        private Selectable failureReturnFocus;
 
         internal readonly struct RoomCard
         {
-            internal readonly string Title, Details, ActionLabel;
+            internal readonly string Title, Population, Details, ActionLabel;
             internal readonly Action Join;
             internal RoomCard(string title, int count, int capacity, bool running, Action join, bool persistent = false, bool passwordRequired = false)
             {
                 Title = title;
-                Details = $"{count}/{capacity}명   ·   {(persistent ? "상시 월드" : running ? "게임 중" : "대기 중")}";
-                if (passwordRequired) Details += "   ·   비밀번호 필요";
+                Population = $"{count} / {capacity}";
+                Details = persistent ? "상시 월드" : running ? "게임 중" : count >= capacity ? "정원 마감" : "입장 가능";
+                if (passwordRequired) Details += " · 비밀번호";
                 ActionLabel = running && !persistent ? "복귀" : "입장";
                 Join = join;
             }
@@ -50,38 +56,50 @@ namespace ElementalLegion.Client.UI
 
         private void RoomTabs(RectTransform page, int active, Action<int> tab, Action create)
         {
-            string[] labels = { "인터넷", "같은 네트워크", "저장한 주소" };
+            string[] labels = { "인터넷", "같은 네트워크", "직접 접속" };
             for (int index = 0; index < labels.Length; index++)
             {
                 int target = index;
-                roomControls.Add(ui.Button(page, labels[index], 162 * index, 83, 152, 37, () => tab(target), active == index));
+                Button button = ui.Button(page, labels[index], 26 + 161 * index, 100, 153, 39, () => tab(target), cue: null);
+                MenuUiArt.Style(button, selected: active == index);
+                roomControls.Add(button);
             }
-            roomControls.Add(ui.Button(page, "방 만들기", 900, 83, 160, 37, create));
+            Button createButton = ui.Button(page, "방 만들기", 870, 100, 162, 39, create);
+            MenuUiArt.Style(createButton, primary: true);
+            roomControls.Add(createButton);
         }
 
         internal void BuildRoomIndex(int active, IReadOnlyList<RoomCard> rooms, string[] starting, int selected, Action<int> choose,
             Action<int> tab, Action create, Action refresh, Action back)
         {
-            RectTransform page = Center("Room browser", 1060, 560);
+            RectTransform page = roomPage = Center("Room browser", 1060, 600);
             Header(page, "DEPLOYMENT", "방 찾기", back);
             serverBack = first.GetComponentInChildren<TMP_Text>();
             RoomTabs(page, active, tab, create);
-            RectTransform list = ObservatoryUi.Panel(page, "Public rooms", 0, 129, 1060, 390, ObservatoryUi.Surface);
-            var refreshButton = ui.Button(list, "새로고침", 884, 10, 156, 38, refresh);
+            RectTransform list = ObservatoryUi.Rect(page, "Public rooms", 24, 148, 1012, 392);
+            var refreshButton = ui.Button(page, "새로고침", 720, 100, 140, 39, refresh);
+            MenuUiArt.Style(refreshButton);
             roomControls.Add(refreshButton);
             first = refreshButton;
-            ui.Label(list, "Room source", active == 0 ? "인터넷 방" : "같은 네트워크에서 발견한 방", 21, 22, 10, 520, 38, ObservatoryUi.Accent);
-            ui.Label(list, "Element label", "주력 원소", 15, 540, 10, 100, 38, ObservatoryUi.Muted);
-            TMP_Dropdown preferred = ui.Dropdown(list, starting, selected, 650, 10, 222);
+            ui.Label(list, "Element label", "주력 원소", 17, 0, 3, 108, 40, MenuUiArt.Text);
+            TMP_Dropdown preferred = ui.Dropdown(list, starting, selected, 112, 2, 192);
+            ShowElementInDropdown(preferred, starting);
             preferred.onValueChanged.AddListener(index => choose(index));
             roomControls.Add(preferred);
 
-            var roomRows = new List<(Button Join, TMP_Text Title, TMP_Text Details, TMP_Text Action)>();
+            ObservatoryUi.Panel(list, "Room header rule", 0, 53, 1012, 1, MenuUiArt.Rule);
+            ui.Label(list, "Room title heading", "방 제목", 16, 26, 57, 420, 29, MenuUiArt.Gold);
+            ui.Label(list, "Room count heading", "인원", 16, 552, 57, 112, 29, MenuUiArt.Gold);
+            ui.Label(list, "Room status heading", "상태", 16, 660, 57, 218, 29, MenuUiArt.Gold);
+            var roomRows = new List<(Button Join, TMP_Text Title, TMP_Text Population, TMP_Text Details, TMP_Text Action)>();
             const int pageSize = 6;
             int pageIndex = 0;
-            TMP_Text pager = ui.Label(list, "Page number", "", 15, 135, 349, 105, 34);
-            Button previous = ui.Button(list, "이전", 20, 349, 100, 34, null);
-            Button next = ui.Button(list, "다음", 240, 349, 100, 34, null);
+            TMP_Text pager = ui.Label(list, "Page number", "", 15, 803, 380, 60, 32, MenuUiArt.Muted);
+            pager.alignment = TextAlignmentOptions.Center;
+            Button previous = ui.Button(list, "이전", 703, 380, 96, 32, null);
+            Button next = ui.Button(list, "다음", 869, 380, 96, 32, null);
+            MenuUiArt.Style(previous);
+            MenuUiArt.Style(next);
             previous.onClick.AddListener(() => { pageIndex--; RenderPage(); });
             next.onClick.AddListener(() => { pageIndex++; RenderPage(); });
             roomControls.Add(previous);
@@ -89,27 +107,35 @@ namespace ElementalLegion.Client.UI
             for (int row = 0; row < pageSize; row++)
             {
                 int captured = row;
-                Button joinRoom = ui.Button(list, "입장", 20, 53 + 48 * row, 1020, 43, () => rooms[pageIndex * pageSize + captured].Join());
+                Button joinRoom = ui.Button(list, "입장", 0, 90 + 46 * row, 1012, 40, () => rooms[pageIndex * pageSize + captured].Join());
+                MenuUiArt.Style(joinRoom);
                 RectTransform line = (RectTransform)joinRoom.transform;
                 TMP_Text action = joinRoom.GetComponentInChildren<TMP_Text>();
-                ObservatoryUi.Place(action.rectTransform, Vector2.up, new Vector2(860, 0), new Vector2(145, 43));
-                action.color = ObservatoryUi.Accent;
-                ui.Icon(line, "Room icon", ui.Art.Building(BuildingKind.Base), 8, 5, 33, 33);
-                TMP_Text title = ui.Label(line, "Room title", "", 17, 52, 0, 485, 43);
+                RectTransform joinPlate = ObservatoryUi.Panel(line, "Join plate", 892, 6, 104, 28, MenuUiArt.Surface);
+                joinPlate.GetComponent<LegionUiFrame>().Style(6, 1, MenuUiArt.Gold);
+                action.transform.SetAsLastSibling();
+                ObservatoryUi.Place(action.rectTransform, Vector2.up, new Vector2(892, -4), new Vector2(104, 32));
+                action.color = MenuUiArt.Text;
+                ui.Icon(line, "Room icon", ui.Art.Building(BuildingKind.Base), 14, 5, 30, 30);
+                TMP_Text title = ui.Label(line, "Room title", "", 18, 56, 0, 480, 40);
                 title.richText = title.parseCtrlCharacters = false;
                 title.overflowMode = TextOverflowModes.Ellipsis;
-                TMP_Text details = ui.Label(line, "Room status", "", 15, 550, 0, 300, 43, ObservatoryUi.Muted);
-                roomRows.Add((joinRoom, title, details, action));
+                TMP_Text population = ui.Label(line, "Room population", "", 16, 552, 0, 102, 40, MenuUiArt.Text);
+                TMP_Text details = ui.Label(line, "Room status", "", 16, 660, 0, 225, 40, MenuUiArt.Teal);
+                roomRows.Add((joinRoom, title, population, details, action));
                 roomControls.Add(joinRoom);
             }
             RenderPage();
-            status = ui.Label(page, "Connection status", rooms.Count == 0 ? "표시할 방이 없습니다." : "입장할 방을 선택하세요.", 16, 12, 525, 1020, 32, ObservatoryUi.Muted);
+            status = ui.Label(page, "Connection status", rooms.Count == 0 ? "표시할 방이 없습니다." : "입장할 방을 선택하세요.", 16, 28, 526, 665, 42, MenuUiArt.Muted);
 
             void RenderPage()
             {
                 int pageCount = Math.Max(1, (rooms.Count + pageSize - 1) / pageSize);
                 pageIndex = Math.Max(0, Math.Min(pageIndex, pageCount - 1));
                 pager.text = $"{pageIndex + 1}/{pageCount}";
+                pager.gameObject.SetActive(pageCount > 1);
+                var events = EventSystem.current;
+                GameObject selection = events != null ? events.currentSelectedGameObject : null;
                 previous.gameObject.SetActive(pageIndex > 0);
                 next.gameObject.SetActive(pageIndex + 1 < pageCount);
                 for (int row = 0; row < roomRows.Count; row++)
@@ -120,39 +146,45 @@ namespace ElementalLegion.Client.UI
                     if (index >= rooms.Count) continue;
                     RoomCard room = rooms[index];
                     line.Title.text = room.Title;
+                    line.Population.text = room.Population;
                     line.Details.text = room.Details;
                     line.Action.text = room.ActionLabel;
                 }
+                if (selection != null && !selection.activeInHierarchy &&
+                    (selection == previous.gameObject || selection == next.gameObject) && rooms.Count > 0)
+                    events.SetSelectedGameObject(roomRows[0].Join.gameObject);
             }
         }
 
         internal void BuildRoomForm(int capacity, bool preferLan, Action<string, int, int, bool, string> create, Action reopen, Action back)
         {
-            RectTransform page = Center("Room creation", 1060, 560);
+            RectTransform page = roomPage = Center("Room creation", 1060, 600);
             Header(page, "DEPLOYMENT", "방 만들기", back);
-            RectTransform preview = ObservatoryUi.Panel(page, "Room preview", 664, 108, 372, 419, ObservatoryUi.Surface);
-            ui.Label(preview, "Preview title", "새로운 은하", 21, 22, 18, 328, 34, ObservatoryUi.Gold);
-            ui.Icon(preview, "Planetary core", ui.Art.Building(BuildingKind.Base), 51, 65, 270, 270);
-            ui.Label(preview, "Preview caption", "별의 씨앗이 모이는 곳", 16, 22, 355, 328, 33, ObservatoryUi.Muted)
-                .alignment = TextAlignmentOptions.Center;
+            ObservatoryUi.Panel(page, "Preview divider", 635, 120, 1, 426, MenuUiArt.Rule);
+            RectTransform preview = ObservatoryUi.Rect(page, "Room preview", 656, 112, 375, 425);
+            MenuUiArt.Orbits(preview);
+            RectTransform core = ObservatoryUi.Rect(preview, "New world", 125, 149, 125, 125);
+            MenuUiArt.Planet(core, "earth");
             serverBack = first.GetComponentInChildren<TMP_Text>();
-            ui.Label(page, "Room title", "방 제목", 17, 24, 92, 280, 28);
-            TMP_InputField title = ui.Input(page, "", 24, 126, 602);
+            ui.Label(page, "Room title", "방 제목", 18, 30, 116, 184, 42, MenuUiArt.Text);
+            TMP_InputField title = ui.Input(page, "", 216, 116, 384);
             title.characterLimit = M5Protocol.TitleLimit;
             title.richText = false;
             title.textComponent.richText = false;
             ((TMP_Text)title.placeholder).text = "최대 32자";
-            ui.Label(page, "Minimum players", "최소 시작 인원", 17, 24, 183, 280, 29);
-            ui.Label(page, "Room capacity", "정원", 17, 328, 183, 280, 29);
-            TMP_InputField minimum = ui.Input(page, "2", 24, 219, 274);
-            TMP_InputField maximum = ui.Input(page, capacity.ToString(CultureInfo.InvariantCulture), 328, 219, 298);
+            ui.Label(page, "Minimum players", "최소 시작 인원", 18, 30, 181, 184, 42, MenuUiArt.Text);
+            ui.Label(page, "Room capacity", "정원", 18, 30, 246, 184, 42, MenuUiArt.Text);
+            TMP_InputField minimum = ui.Input(page, "2", 216, 181, 192);
+            TMP_InputField maximum = ui.Input(page, capacity.ToString(CultureInfo.InvariantCulture), 216, 246, 192);
             minimum.contentType = maximum.contentType = TMP_InputField.ContentType.IntegerNumber;
             minimum.characterLimit = maximum.characterLimit = 2;
-            ui.Label(page, "Network type", "방 공개 범위", 17, 24, 272, 280, 29);
-            TMP_Dropdown scope = ui.Dropdown(page, new[] { "인터넷", "같은 네트워크" }, preferLan ? 1 : 0, 24, 310, 274);
-            RectTransform passwordArea = ObservatoryUi.Rect(page, "Room password", 328, 272, 298, 84);
-            ui.Label(passwordArea, "Password label", "비밀번호 (선택)", 17, 0, 0, 298, 29);
-            TMP_InputField password = RoomPasswordInput(passwordArea, 0, 38, 298);
+            ui.Label(page, "Network type", "방 공개 범위", 18, 30, 311, 184, 42, MenuUiArt.Text);
+            TMP_Dropdown scope = ui.Dropdown(page, new[] { "인터넷", "같은 네트워크" }, preferLan ? 1 : 0, 216, 311, 384);
+            RectTransform passwordArea = ObservatoryUi.Rect(page, "Room password", 30, 376, 570, 48);
+            ui.Label(passwordArea, "Password label", "비밀번호 (선택)", 18, 0, 0, 184, 42, MenuUiArt.Text);
+            TMP_InputField password = RoomPasswordInput(passwordArea, 186, 0, 384);
+            for (int row = 0; row < 5; row++)
+                ObservatoryUi.Panel(page, "Form divider", 30, 169 + row * 65, 570, 1, MenuUiArt.Rule);
             bool requiresPasswordReentry = false;
             passwordArea.gameObject.SetActive(!preferLan);
             scope.onValueChanged.AddListener(value =>
@@ -164,8 +196,8 @@ namespace ElementalLegion.Client.UI
                 }
                 passwordArea.gameObject.SetActive(value == 0);
             });
-            status = ui.Label(page, "Creation status", "", 15, 24, 359, 602, 32, ObservatoryUi.Muted);
-            Button submit = ui.Button(page, "방 만들기", 24, 405, reopen == null ? 602 : 294, 46, () =>
+            status = ui.Label(page, "Creation status", "", 15, 30, 438, 570, 43, MenuUiArt.Muted);
+            Button submit = ui.Button(page, "방 만들기", reopen == null ? 30 : 322, 495, reopen == null ? 570 : 278, 52, () =>
             {
                 if (!M5Protocol.IsSafeText(title.text.Trim(), M5Protocol.TitleLimit) ||
                     !int.TryParse(minimum.text, out int min) || !int.TryParse(maximum.text, out int max) || min < 2 || min > max || max > capacity)
@@ -180,24 +212,43 @@ namespace ElementalLegion.Client.UI
                 password.SetTextWithoutNotify("");
                 create(title.text.Trim(), min, max, lan, pin);
             }, true);
+            MenuUiArt.Style(submit, primary: true);
             roomControls.AddRange(new Selectable[] { title, minimum, maximum, scope, password, submit });
-            if (reopen != null) roomControls.Add(ui.Button(page, "저장한 LAN 방 다시 열기", 330, 405, 296, 46, reopen));
+            if (reopen != null)
+            {
+                Button resume = ui.Button(page, "저장한 LAN 방 다시 열기", 30, 495, 280, 52, reopen);
+                MenuUiArt.Style(resume);
+                roomControls.Add(resume);
+            }
             first = title;
         }
 
         internal void BuildRoomPassword(string title, Action<string> join, Action back)
         {
-            RectTransform page = Center("Protected room", 650, 350);
-            Header(page, "DEPLOYMENT", "비밀번호 입력", back);
-            serverBack = first.GetComponentInChildren<TMP_Text>();
-            TMP_Text room = ui.Label(page, "Room title", "", 22, 24, 96, 602, 36, ObservatoryUi.Accent);
+            if (roomPage != null) SetRoomPageInput(false);
+            roomControls.Clear();
+            RectTransform shade = RoomShade("Protected room shade");
+            RectTransform page = roomPage = RoomDialog(shade, "Protected room", 540, 324);
+            RectTransform lockIcon = ObservatoryUi.Panel(page, "Lock shackle", 261, -15, 18, 19, MenuUiArt.Surface);
+            lockIcon.GetComponent<LegionUiFrame>().Style(6, 2, MenuUiArt.Gold);
+            RectTransform lockBody = ObservatoryUi.Panel(page, "Lock body", 256, -4, 28, 20, MenuUiArt.Gold);
+            lockBody.GetComponent<LegionUiFrame>().Style(3, 1, MenuUiArt.Gold);
+            ObservatoryUi.Panel(lockBody, "Keyhole", 13, 6, 3, 8, MenuUiArt.Surface);
+            ui.Label(page, "Heading", "비밀번호 입력", 31, 24, 24, 492, 50, MenuUiArt.Text).alignment = TextAlignmentOptions.Center;
+            TMP_Text room = ui.Label(page, "Room title", "", 18, 26, 78, 488, 32, MenuUiArt.Gold);
+            room.alignment = TextAlignmentOptions.Center;
             room.richText = room.parseCtrlCharacters = false;
             room.text = title;
             room.overflowMode = TextOverflowModes.Ellipsis;
-            ui.Label(page, "Password label", "방 비밀번호", 17, 24, 145, 602, 28);
-            TMP_InputField password = RoomPasswordInput(page, 24, 179, 602);
-            status = ui.Label(page, "Join status", "", 15, 24, 233, 602, 36, ObservatoryUi.Muted);
-            Button submit = ui.Button(page, "입장", 24, 284, 602, 46, () =>
+            ObservatoryUi.Panel(page, "Dialog divider", 34, 115, 472, 1, MenuUiArt.Rule);
+            ui.Label(page, "Password label", "방 비밀번호", 18, 41, 140, 145, 42, MenuUiArt.Text);
+            TMP_InputField password = RoomPasswordInput(page, 187, 140, 311);
+            status = ui.Label(page, "Join status", "숫자 4~8자리", 15, 42, 186, 455, 43, MenuUiArt.Muted);
+            status.alignment = TextAlignmentOptions.Center;
+            Button cancel = ui.Button(page, "돌아가기", 41, 244, 217, 47, back, cue: "menu_cancel_back");
+            MenuUiArt.Style(cancel);
+            serverBack = cancel.GetComponentInChildren<TMP_Text>();
+            Button submit = ui.Button(page, "입장", 277, 244, 221, 47, () =>
             {
                 string pin = password.text;
                 if (!IsRoomPassword(pin))
@@ -205,8 +256,90 @@ namespace ElementalLegion.Client.UI
                 password.SetTextWithoutNotify("");
                 join(pin);
             }, true);
+            MenuUiArt.Style(submit, selected: true);
             roomControls.AddRange(new Selectable[] { password, submit });
             first = password;
+        }
+
+        private RectTransform RoomShade(string name)
+        {
+            RectTransform shade = ObservatoryUi.Panel(canvas, name, 0, 0, 0, 0, new Color32(1, 7, 12, 201), true);
+            ObservatoryUi.Fill(shade);
+            return shade;
+        }
+
+        private static RectTransform RoomDialog(RectTransform shade, string name, float width, float height)
+        {
+            RectTransform dialog = ObservatoryUi.Panel(shade, name, 0, 0, width, height, MenuUiArt.Surface, true);
+            ObservatoryUi.Place(dialog, Vector2.one * .5f, Vector2.zero, new Vector2(width, height));
+            MenuUiArt.Frame(dialog, dialog: true);
+            return dialog;
+        }
+
+        private CanvasGroup SetRoomPageInput(bool enabled)
+        {
+            if (!roomPage.TryGetComponent(out CanvasGroup controls)) controls = roomPage.gameObject.AddComponent<CanvasGroup>();
+            controls.interactable = controls.blocksRaycasts = enabled;
+            return controls;
+        }
+
+        private void RefreshSavedSelection(string selectedAddress)
+        {
+            foreach (GameObject row in rows)
+                MenuUiArt.Style(row.GetComponent<Button>(), selected: string.Equals(row.name, selectedAddress, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void ShowElementInDropdown(TMP_Dropdown dropdown, string[] names)
+        {
+            Image icon = ui.Icon(dropdown.transform, "Selected element", ui.Art.Element(names[dropdown.value]), 8, 4, 31, 31);
+            var offset = dropdown.captionText.rectTransform.offsetMin;
+            dropdown.captionText.rectTransform.offsetMin = new Vector2(48, offset.y);
+            dropdown.onValueChanged.AddListener(index => icon.sprite = ui.Art.Element(names[index]));
+        }
+
+        internal void ShowRoomFailure(string message, bool retryDirect = false)
+        {
+            if (failureShade != null) return;
+            SetConnecting(false, message);
+            failureReturnFocus = first;
+            failureUnderlay = SetRoomPageInput(false);
+            failureShade = RoomShade("Connection failure shade");
+            RectTransform dialog = RoomDialog(failureShade, "Connection failure", 540, 295);
+            RectTransform alert = ObservatoryUi.Panel(dialog, "Alert badge", 248, -19, 44, 40, MenuUiArt.Surface);
+            alert.GetComponent<LegionUiFrame>().Style(14, 1, MenuUiArt.Gold);
+            ui.Label(alert, "Alert mark", "!", 23, 0, 0, 44, 39, MenuUiArt.Gold).alignment = TextAlignmentOptions.Center;
+            ui.Label(dialog, "Failure title", "연결 실패", 29, 30, 33, 480, 48, MenuUiArt.Gold).alignment = TextAlignmentOptions.Center;
+            TMP_Text detail = ui.Label(dialog, "Failure detail", "", 17, 35, 99, 470, 78, MenuUiArt.Text);
+            detail.richText = detail.parseCtrlCharacters = false;
+            detail.text = message;
+            detail.alignment = TextAlignmentOptions.Center;
+            bool canRetry = retryDirect && join != null;
+            Button back = ui.Button(dialog, "돌아가기", canRetry ? 280 : 146, 211, canRetry ? 222 : 248, 46,
+                () => CloseRoomFailure(), cue: "menu_cancel_back");
+            MenuUiArt.Style(back);
+            first = back;
+            if (canRetry)
+            {
+                Button retry = ui.Button(dialog, "다시 접속", 38, 211, 222, 46, () =>
+                {
+                    if (CloseRoomFailure()) join.onClick.Invoke();
+                }, cue: null);
+                MenuUiArt.Style(retry, selected: true);
+                first = retry;
+            }
+            Focus();
+        }
+
+        internal bool CloseRoomFailure()
+        {
+            if (failureShade == null) return false;
+            failureShade.gameObject.SetActive(false);
+            Destroy(failureShade.gameObject);
+            failureShade = null;
+            failureUnderlay.interactable = failureUnderlay.blocksRaycasts = true;
+            first = failureReturnFocus;
+            Focus();
+            return true;
         }
 
         private TMP_InputField RoomPasswordInput(Transform parent, float x, float y, float width)
@@ -233,79 +366,105 @@ namespace ElementalLegion.Client.UI
             setLobbyAiDifficulty = setAiDifficulty;
             RectTransform page = Center("Lobby", 1120, 650);
             Header(page, "DEPLOYMENT", "대기실", leave);
-            lobbyCount = ui.Label(page, "Lobby player count", $"0 / {capacity}", 23, 138, 40, 360, 42, ObservatoryUi.Accent);
+            lobbyCount = ui.Label(page, "Lobby player count", $"0 / {capacity}", 22, 725, 32, 164, 42, MenuUiArt.Gold);
+            lobbyCount.alignment = TextAlignmentOptions.MidlineRight;
             first.GetComponentInChildren<TMP_Text>().text = "대기실 나가기";
-            RectTransform people = ObservatoryUi.Panel(page, "Lobby members", 0, 100, 680, 490, ObservatoryUi.Surface);
-            lobbyTitle = ui.Label(people, "Room title", "", 24, 20, 10, 640, 39, ObservatoryUi.Gold);
+            RectTransform people = ObservatoryUi.Panel(page, "Lobby members", 24, 105, 672, 437, MenuUiArt.Surface);
+            people.GetComponent<LegionUiFrame>().Style(8, 1, MenuUiArt.Rule);
+            lobbyTitle = ui.Label(people, "Room title", "", 23, 13, 3, 532, 40, MenuUiArt.Gold);
+            ui.Label(people, "Participants heading", "참가자", 16, 551, 3, 106, 40, MenuUiArt.Muted)
+                .alignment = TextAlignmentOptions.MidlineRight;
             lobbyTitle.richText = lobbyTitle.parseCtrlCharacters = false;
+            lobbyTitle.textWrappingMode = TextWrappingModes.NoWrap;
+            lobbyTitle.enableAutoSizing = true;
+            lobbyTitle.fontSizeMin = 15;
+            lobbyTitle.fontSizeMax = 23;
             lobbyTitle.overflowMode = TextOverflowModes.Ellipsis;
             memberRows = new TMP_Text[capacity];
+            memberStates = new TMP_Text[capacity];
             memberIcons = new UnityEngine.UI.Image[capacity];
             memberColors = new Image[capacity];
             aiDifficultyChoices = new TMP_Dropdown[capacity];
-            float rowHeight = Mathf.Min(58, 426f / capacity);
+            float rowHeight = Mathf.Min(58, 390f / capacity);
             for (int index = 0; index < capacity; index++)
             {
-                RectTransform row = ObservatoryUi.Panel(people, "Participant", 18, 55 + rowHeight * index, 644, rowHeight - 3, ObservatoryUi.Raised);
-                memberColors[index] = ObservatoryUi.Panel(row, "Owner color", 0, 0, 4, rowHeight - 3, Color.white).GetComponent<Image>();
+                RectTransform row = ObservatoryUi.Panel(people, "Participant", 12, 42 + rowHeight * index, 648, rowHeight - 2, MenuUiArt.Raised);
+                row.GetComponent<LegionUiFrame>().Style(4, 1, MenuUiArt.Rule);
+                memberColors[index] = ObservatoryUi.Panel(row, "Owner color", 7, (rowHeight - 10) * .5f, 8, 8, Color.white).GetComponent<Image>();
+                memberColors[index].rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
                 float iconSize = Mathf.Min(35, rowHeight - 7);
-                memberIcons[index] = ui.Icon(row, "Participant element", ui.Art.Building(BuildingKind.Base), 6, 2, iconSize, iconSize);
-                memberRows[index] = ui.Label(row, "Member", "", 15, 46, 0, 586, rowHeight - 3);
-                memberRows[index].richText = false;
+                memberIcons[index] = ui.Icon(row, "Participant element", ui.Art.Building(BuildingKind.Base), 21, 2, iconSize, iconSize);
+                memberRows[index] = ui.Label(row, "Member", "", 15, 60, 0, 332, rowHeight - 2);
+                memberRows[index].richText = memberRows[index].parseCtrlCharacters = false;
+                memberRows[index].textWrappingMode = TextWrappingModes.NoWrap;
+                memberStates[index] = ui.Label(row, "Ready state", "", 14, 398, 0, 109, rowHeight - 2, MenuUiArt.Teal);
                 row.gameObject.SetActive(false);
             }
-            RectTransform options = ObservatoryUi.Panel(page, "Lobby actions", 706, 100, 414, 490, ObservatoryUi.Surface);
-            ui.Label(options, "Element", "주력 원소", 21, 23, 12, 368, 33, ObservatoryUi.Gold);
+            RectTransform options = ObservatoryUi.Rect(page, "Lobby actions", 706, 105, 396, 437);
+            ui.Label(options, "Element", "주력 원소", 21, 23, 0, 184, 35, MenuUiArt.Gold);
+            ObservatoryUi.Panel(options, "Element rule", 23, 41, 362, 1, MenuUiArt.Rule);
             lobbyElement = ui.Dropdown(options, names, chosen, 23, 64, 368);
             lobbyElement.onValueChanged.AddListener(index => setReady(index, false));
             lobbyElement.gameObject.SetActive(false);
             lobbyStartingNames = names;
-            elementPreview = ui.Icon(options, "Selected element", ui.Art.Element(names[chosen]), 23, 43, 64, 55);
-            elementPreviewName = ui.Label(options, "Selected element name", names[chosen], 19, 103, 57, 288, 29, ObservatoryUi.Accent);
+            lobbyMedallions = new Sprite[rules.Elements.Count];
+            for (int index = 0; index < lobbyMedallions.Length; index++)
+                lobbyMedallions[index] = MenuUiArt.Medallion(ui, rules.Elements[index].Id);
+            elementPreview = ui.Icon(options, "Selected element", lobbyMedallions[rules.StartingElements[chosen]], 225, 4, 28, 28);
+            elementPreviewName = ui.Label(options, "Selected element name", names[chosen], 17, 260, 1, 125, 34, MenuUiArt.Teal);
             elementChoices = new Button[names.Length];
             lobbyElementTooltip = new LobbyElementTooltip(ui, page);
             for (int index = 0; index < names.Length; index++)
             {
                 int option = index;
-                Button choice = ui.Button(options, names[index], 23 + index % 4 * 94, 106 + index / 4 * 48, 86, 42, () =>
+                Button choice = ui.Button(options, names[index], 23 + index % 4 * 92 + (index / 4) * 34, 50 + index / 4 * 75, 73, 69, () =>
                 {
                     lobbyElement.SetValueWithoutNotify(option);
                     RefreshLobbyElement();
                     setReady(option, false);
-                });
-                ui.Icon(choice.transform, "Element icon", ui.Art.Element(names[index]), 30, 1, 26, 24);
+                }, cue: "menu_selection_changed");
+                ui.Icon(choice.transform, "Element icon", lobbyMedallions[rules.StartingElements[index]], 14, 2, 45, 45);
                 TMP_Text caption = choice.GetComponentInChildren<TMP_Text>();
                 caption.fontSize = 12;
-                ObservatoryUi.Place(caption.rectTransform, Vector2.up, new Vector2(2, -24), new Vector2(82, 18));
+                ObservatoryUi.Place(caption.rectTransform, Vector2.up, new Vector2(1, -47), new Vector2(71, 20));
                 choice.gameObject.AddComponent<LobbyElementHover>().Bind(lobbyElementTooltip, names[index],
                     rules.Elements[rules.StartingElements[index]].Role);
                 elementChoices[index] = choice;
             }
-            lobbyColorName = ui.Label(options, "Owner color label", "소유 색상", 19, 23, 209, 368, 29, ObservatoryUi.Gold);
+            lobbyColorName = ui.Label(options, "Owner color label", "소유 색상", 18, 23, 205, 368, 32, MenuUiArt.Gold);
+            ObservatoryUi.Panel(options, "Color rule", 23, 241, 362, 1, MenuUiArt.Rule);
             colorChoices = new Button[PlayerPalette.Count];
             for (int index = 0; index < colorChoices.Length; index++)
             {
                 int option = index;
                 Button choice = null;
-                choice = ui.Button(options, (index + 1).ToString("D2"), 23 + index % 5 * 74, 242 + index / 5 * 37,
-                    70, 32, () => { if (choice.interactable) setColor(option); });
+                choice = ui.Button(options, (index + 1).ToString("D2"), 23 + index % 5 * 73, 251 + index / 5 * 52,
+                    66, 43, () => { if (choice.interactable) setColor(option); }, cue: "menu_selection_changed");
                 choice.name = "Owner color " + (index + 1).ToString("D2");
-                Image swatch = ObservatoryUi.Panel(choice.transform, "Swatch", 4, 4, 62, 24, PlayerColors.Get(index)).GetComponent<Image>();
+                Image swatch = ObservatoryUi.Panel(choice.transform, "Swatch", 20, 9, 26, 26, PlayerColors.Get(index)).GetComponent<Image>();
+                swatch.rectTransform.pivot = Vector2.one * .5f;
+                swatch.rectTransform.anchoredPosition = new Vector2(33, -21);
+                swatch.rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
+                ((LegionUiFrame)swatch).Style(1, 1, MenuUiArt.Gold);
                 swatch.transform.SetAsFirstSibling();
                 TMP_Text caption = choice.GetComponentInChildren<TMP_Text>();
                 caption.fontSize = 13;
-                ObservatoryUi.Place(caption.rectTransform, Vector2.up, Vector2.zero, new Vector2(70, 32));
+                ObservatoryUi.Place(caption.rectTransform, Vector2.up, Vector2.zero, new Vector2(66, 43));
                 Color linear = PlayerColors.Get(index).linear;
                 caption.color = linear.r * .2126f + linear.g * .7152f + linear.b * .0722f > .179f ? Color.black : Color.white;
                 colorChoices[index] = choice;
             }
-            readyButton = ui.Button(options, "준비", 23, 360, 368, 36, () => setReady(lobbyElement.value, !visibleLobby.Members[visibleLobby.SelfIndex].Ready), true);
-            addAiButton = ui.Button(options, "AI 추가", 23, 405, 179, 28, () => setAiCount(visibleLobby.AiCount + 1));
-            removeAiButton = ui.Button(options, "AI 제거", 212, 405, 179, 28, () => setAiCount(visibleLobby.AiCount - 1));
-            startButton = ui.Button(options, "게임 시작", 23, 445, 368, 36, start, true);
-            lobbyStatus = ui.Label(page, "Lobby status", "", 13, 0, 598, 1120, 34, ObservatoryUi.Muted);
+            addAiButton = ui.Button(page, "AI 추가", 24, 552, 168, 43, () => setAiCount(visibleLobby.AiCount + 1));
+            removeAiButton = ui.Button(page, "AI 제거", 203, 552, 168, 43, () => setAiCount(visibleLobby.AiCount - 1));
+            readyButton = ui.Button(page, "준비", 389, 552, 307, 43, () => setReady(lobbyElement.value, !visibleLobby.Members[visibleLobby.SelfIndex].Ready), true);
+            startButton = ui.Button(page, "게임 시작", 728, 549, 363, 48, start, true);
+            MenuUiArt.Style(addAiButton);
+            MenuUiArt.Style(removeAiButton);
+            MenuUiArt.Style(readyButton);
+            MenuUiArt.Style(startButton, selected: true);
+            lobbyStatus = ui.Label(page, "Lobby status", "", 13, 25, 600, 1066, 28, MenuUiArt.Muted);
             ui.Label(page, "Palette credit", "소유 색상은 건물과 바닥 링에 적용됩니다.  ·  팔레트: HoloViz / Peter Kovesi, Colorcet (CC BY 4.0), 밝기 보정", 10,
-                0, 634, 1120, 16, ObservatoryUi.Muted);
+                25, 628, 1066, 16, MenuUiArt.Muted);
             RefreshLobbyElement();
             first = readyButton;
         }
@@ -314,10 +473,10 @@ namespace ElementalLegion.Client.UI
         {
             if (lobbySelection == lobbyElement.value) return;
             lobbySelection = lobbyElement.value;
-            elementPreview.sprite = ui.Art.Element(lobbyStartingNames[lobbySelection]);
+            elementPreview.sprite = elementChoices[lobbySelection].transform.Find("Element icon").GetComponent<Image>().sprite;
             elementPreviewName.text = lobbyStartingNames[lobbySelection];
             for (int index = 0; index < elementChoices.Length; index++)
-                ui.StyleButton(elementChoices[index], index == lobbySelection);
+                MenuUiArt.Style(elementChoices[index], selected: index == lobbySelection);
         }
 
         internal void SetLobby(LobbyState lobby, string[] allNames, IReadOnlyList<int> starting, LobbyError? error, bool recovering = false)
@@ -336,10 +495,11 @@ namespace ElementalLegion.Client.UI
                 if (index >= lobby.Members.Length)
                 {
                     int aiIndex = index - lobby.Members.Length;
-                    memberRows[index].text = $"{lobby.AiColorIds[aiIndex] + 1:D2}   AI 군단 {aiIndex + 1}   ·   준비 완료";
+                    memberRows[index].text = $"{lobby.AiColorIds[aiIndex] + 1:D2}   AI 군단 {aiIndex + 1}";
+                    memberStates[index].text = "✓ 준비 완료";
+                    memberStates[index].color = MenuUiArt.Teal;
                     memberColors[index].color = PlayerColors.Get(lobby.AiColorIds[aiIndex]);
-                    memberRows[index].color = ObservatoryUi.Accent;
-                    memberRows[index].rectTransform.sizeDelta = new Vector2(450, memberRows[index].rectTransform.sizeDelta.y);
+                    memberRows[index].color = MenuUiArt.Text;
                     memberIcons[index].sprite = ui.Art.Building(BuildingKind.Base);
                     TMP_Dropdown difficulty = aiDifficultyChoices[index];
                     if (difficulty == null)
@@ -364,13 +524,14 @@ namespace ElementalLegion.Client.UI
                     difficulty.interactable = lobby.SelfIndex == 0 && !recovering;
                     continue;
                 }
-                memberRows[index].rectTransform.sizeDelta = new Vector2(586, memberRows[index].rectTransform.sizeDelta.y);
                 LobbyMember member = lobby.Members[index];
                 string role = (index == 0 ? "방장  " : "") + (index == lobby.SelfIndex ? "나  " : "");
-                memberRows[index].text = $"{member.ColorId + 1:D2}   {role}{member.Nickname}   ·   {allNames[member.Element]}   ·   {(member.Ready ? "준비 완료" : "대기 중")}";
+                memberRows[index].text = $"{member.ColorId + 1:D2}   {role}{member.Nickname}   ·   {allNames[member.Element]}";
+                memberStates[index].text = member.Ready ? "✓ 준비 완료" : "대기 중";
+                memberStates[index].color = member.Ready ? MenuUiArt.Teal : MenuUiArt.Muted;
                 memberColors[index].color = PlayerColors.Get(member.ColorId);
-                memberRows[index].color = member.Ready ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
-                memberIcons[index].sprite = ui.Art.Element(allNames[member.Element]);
+                memberRows[index].color = MenuUiArt.Text;
+                memberIcons[index].sprite = lobbyMedallions[member.Element];
                 allReady &= member.Ready;
             }
             LobbyMember self = lobby.Members[lobby.SelfIndex];

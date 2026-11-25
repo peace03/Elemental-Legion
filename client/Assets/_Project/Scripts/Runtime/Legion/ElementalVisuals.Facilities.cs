@@ -156,7 +156,7 @@ namespace ElementalLegion.Client.Legion
         private void AddFacilityGroundGlow(Vector3 center, float radius, Color radiance)
         {
             if (facilityGroundGlowStrength <= 0) return;
-            center.y = .012f;
+            center.y = GroundHeight(center.x, center.z) + .012f;
             int index = facilityGroundCount++;
             facilityGroundMatrices[index] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * (radius * facilityGroundGlowRange));
             facilityGroundColors[index] = radiance * facilityGroundGlowStrength;
@@ -193,7 +193,7 @@ namespace ElementalLegion.Client.Legion
             if (ghost)
                 DrawOne(profile.Mesh, profile.Body, pose, particleGhostProperties);
             else
-                AddBodyPose(building.TowerElement, building.Id, pose, footprint);
+                AddBodyPose(building.TowerElement, building.Id, pose, footprint, facility: true);
             return pose.m13 - center.y + profile.Mesh.bounds.max.y * pose.m11;
         }
 
@@ -209,10 +209,15 @@ namespace ElementalLegion.Client.Legion
 
         private float BuildingAttackHeight(int id)
         {
-            if (facilityModels != null && observation != null && observation.SpatialReady)
+            bool useSpace = UseSpaceFacilities;
+            if ((useSpace || facilityModels != null) && observation != null && observation.SpatialReady)
                 foreach (var building in observation.Buildings)
-                    if (building.Id == id && facilityModels.TryGet(building.Kind, out _))
+                    if (building.Id == id)
                     {
+                        if (useSpace)
+                            return SpaceFacilityVisualY(building.Position.X, building.Position.Y, Now)
+                                + SpaceFacilityVisualRadius(building.Kind, building.Radius) * (IsTower(building.Kind) ? .70f : .26f);
+                        if (!facilityModels.TryGet(building.Kind, out _)) break;
                         if (IsTower(building.Kind) && ValidElement(building.TowerElement))
                             return TowerElementPose(building, Vector3.up * .08f, building.GhostEndTick == 0 ? Now : 0, out _).m13;
                         return FacilityHeight(building.Kind, building.Radius) + .35f;

@@ -266,6 +266,111 @@ namespace ElementalLegion.Client.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        [TestCase(SimEventKind.Attack, 1f, true, true)]
+        [TestCase(SimEventKind.Attack, 1f, false, true)]
+        [TestCase(SimEventKind.Attack, 0f, true, false)]
+        [TestCase(SimEventKind.Impact, 1f, true, true)]
+        [TestCase(SimEventKind.Impact, 0f, true, false)]
+        public void OnlyConfirmedHealthDamageReactsOnTheVictim(SimEventKind kind, float damage,
+            bool originVisible, bool expectsHit)
+        {
+            var root = new GameObject("원소 반응 검증");
+            try
+            {
+                var visuals = root.AddComponent<ElementalVisuals>();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var data = (SimEvent)Activator.CreateInstance(typeof(SimEvent), flags, null,
+                    new object[] { kind, originVisible ? 1 : -1, originVisible ? 44 : 0, 55,
+                        new WorldPoint(7, 0), damage, 0, 1UL, originVisible ? 0 : -1, WorldPoint.Zero,
+                        originVisible, 55, ObservedEntityKind.Unit, ObservedEntityKind.Unit, ObservedEntityKind.Unit }, null);
+                typeof(ElementalVisuals).GetMethod("ReactBody", flags).Invoke(visuals, new object[] { data, false });
+                var states = (System.Collections.IDictionary)typeof(ElementalVisuals).GetField("motions", flags).GetValue(visuals);
+                Assert.That(states.Contains(55), Is.EqualTo(expectsHit));
+                if (expectsHit)
+                {
+                    object state = states[55];
+                    Assert.That((float)state.GetType().GetField("HitAt", flags).GetValue(state), Is.GreaterThan(0));
+                    Assert.That((Vector3)state.GetType().GetField("HitDirection", flags).GetValue(state),
+                        Is.EqualTo(originVisible ? Vector3.right : Vector3.zero));
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, true)]
+        public void ShaderAttackUsesCurrentTargetsAndDropsItsPathWhenTheSourceIsForgotten(bool targetIsGhost,
+            bool shieldBreak, bool lateTargetSnapshot)
+        {
+            if (!SystemInfo.supportsInstancing) Assert.Ignore("그래픽 장치에서 GPU 인스턴싱을 지원해야 합니다.");
+            var rules = Rules();
+            var material = Resources.Load<Material>("ElementActionVfx");
+            Assert.That(material, Is.Not.Null);
+            Assert.That(material.enableInstancing && material.shader.isSupported, Is.True);
+            var center = new WorldPoint(840, 840);
+            var setup = new WorldSetup();
+            setup.Players.Add(new PlayerSpawn(1, "water", new WorldPoint(810, 840), center, 3));
+            setup.Units.Add(new UnitSpawn(1, "water", center));
+            setup.Units.Add(new UnitSpawn(1, "fire", center + new WorldPoint(7, 0)));
+            var world = new SimulationWorld(rules, setup, 1);
+            var view = world.GetView(1);
+            int water = rules.ElementIndex("water"), fire = rules.ElementIndex("fire");
+            var victim = center + new WorldPoint(7, 0);
+            var timeline = new SnapshotTimeline(4);
+            PushSnapshot(view, targetIsGhost || lateTargetSnapshot, shieldBreak ? 12 : 0);
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var data = (SimEvent)Activator.CreateInstance(typeof(SimEvent), flags, null,
+                    new object[] { SimEventKind.Attack, 1, 44, 55, victim, shieldBreak ? 0f : 12f, 0, 1UL, water, center,
+                        true, 55, ObservedEntityKind.Unit, ObservedEntityKind.Unit, ObservedEntityKind.Unit }, null);
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                var nextView = view;
+                if (shieldBreak || lateTargetSnapshot)
+                {
+                    visuals.Render(timeline, 1, center, view.Tick, 3);
+                    world.Step();
+                    nextView = world.GetView(1);
+                    if (shieldBreak) PushSnapshot(nextView, false, 0);
+                }
+                var entry = (NetworkEvent)Activator.CreateInstance(typeof(NetworkEvent), flags, null,
+                    new object[] { 1UL, nextView.Tick, data }, null);
+                visuals.Play(entry);
+                if (lateTargetSnapshot)
+                {
+                    visuals.Render(timeline, 1, center, view.Tick, 3);
+                    Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Source), Is.Zero);
+                    PushSnapshot(nextView, false, 0);
+                }
+                visuals.Render(timeline, 1, center, nextView.Tick, 3);
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Source), Is.EqualTo(1));
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Travel), Is.EqualTo(targetIsGhost ? 0 : 1));
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Hit), Is.EqualTo(targetIsGhost || shieldBreak ? 0 : 1));
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.ShieldHit), Is.EqualTo(shieldBreak ? 1 : 0));
+                visuals.Forget(new ObservedEntityId(ObservedEntityKind.Unit, 44));
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Source), Is.Zero);
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Travel), Is.Zero);
+                Assert.That(visuals.CountUnitActions(ElementalVisuals.UnitActionKind.Contact), Is.Zero);
+            }
+            finally { Object.DestroyImmediate(root); }
+
+            void PushSnapshot(WorldView state, bool ghost, float shield)
+            {
+                var writer = new NetDataWriter();
+                Protocol.WriteUnits(writer, state, rules.MapSize, 0);
+                var snapshot = new UnitSnapshotAssembler(rules);
+                Assert.That(snapshot.TryAccept(new NetDataReader(writer.CopyData())), Is.True);
+                snapshot.Units[0] = new NetworkUnit(44, 1, water, center, false, 100, 0, false, 0, squadId: 3);
+                snapshot.Units[1] = new NetworkUnit(55, 1, fire, victim, false, 88, shield, false, 0,
+                    ghost: ghost, squadId: 3);
+                timeline.Push(snapshot);
+            }
+        }
+
         private static GameRules Rules() => new GameRules(new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
             "Packages/com.elementallegion.shared/Data/gamedata.json").text));
     }

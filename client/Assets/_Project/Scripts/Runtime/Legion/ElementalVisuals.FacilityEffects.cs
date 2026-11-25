@@ -116,6 +116,9 @@ namespace ElementalLegion.Client.Legion
 
             float scale = building.Radius / model.HorizontalRadius;
             center = new Vector3(building.Position.X, .08f + collectorWellHeight * scale, building.Position.Y);
+            if (UseSpaceFacilities)
+                center.y = SpaceFacilityVisualY(center.x, center.z, seconds)
+                    + SpaceFacilityVisualRadius(building.Kind, building.Radius) * .16f;
             if (collectorBurstCount == collectorBursts.Length) RemoveCollectorBurst(0);
             collectorBursts[collectorBurstCount++] = new CollectorBurst
             {
@@ -130,6 +133,8 @@ namespace ElementalLegion.Client.Legion
         private void RenderCollectorBursts(float seconds)
         {
             if (collectorParticles == null) return;
+            bool useSpace = UseSpaceFacilities;
+            bool spaceModel = useSpace && TryGetSpaceFacilityModel(BuildingKind.Collector, out _);
             int amount = Mathf.Clamp(collectorIntakeSparks, 8, MaxIntakeSparks);
             int limit = Mathf.Clamp(maxParticles - auxiliaryParticles, 0, collectorParticleBuffer.Length);
             int written = 0;
@@ -142,6 +147,12 @@ namespace ElementalLegion.Client.Legion
                     RemoveCollectorBurst(index);
                     continue;
                 }
+                // 절차적 포집기는 셰이더 안에서 알갱이를 그린다. 메시 포집기의 입자는 부유 높이를 따라간다.
+                if (useSpace && !spaceModel) continue;
+                Vector3 center = burst.Center;
+                if (spaceModel)
+                    center.y += SpaceFacilityVisualY(center.x, center.z, seconds)
+                        - SpaceFacilityVisualY(center.x, center.z, burst.Started);
                 float fade = 1 - Mathf.SmoothStep(0, 1, progress);
                 for (int spark = 0; spark < amount && written < limit; spark++)
                 {
@@ -151,7 +162,7 @@ namespace ElementalLegion.Client.Legion
                     var offset = new Vector3(Mathf.Cos(angle) * spread, progress * (.3f + fraction), Mathf.Sin(angle) * spread);
                     collectorParticleBuffer[written++] = new ParticleSystem.Particle
                     {
-                        position = burst.Center + offset,
+                        position = center + offset,
                         startSize = collectorSparkSize * (.68f + (spark % 7) * .13f),
                         startColor = new Color(1, .78f + fraction * .20f, .42f + fraction * .48f, fade),
                         startLifetime = 1,

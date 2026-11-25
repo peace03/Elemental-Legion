@@ -20,8 +20,10 @@ using ElementalLegion.Shared.Sim;
 namespace ElementalLegion.Client.Bootstrap
 {
     /// <summary>클라이언트 세션·입력·표현의 수명을 한곳에서 연결한다. 서버 게임 판정은 실행하지 않는다.</summary>
-    public sealed class ClientBootstrap : MonoBehaviour
+    public sealed partial class ClientBootstrap : MonoBehaviour
     {
+        private const int MaxPendingQuickTransfers = 64;
+
         [Header("필수 참조")]
         [SerializeField, Tooltip("shared 패키지의 gamedata.json 원본입니다.")] private TextAsset gameData;
         [SerializeField, Tooltip("기존 Input Actions를 사용하는 입력 컴포넌트입니다.")] private LegionInput input;
@@ -37,6 +39,7 @@ namespace ElementalLegion.Client.Bootstrap
         [SerializeField, Min(1), Tooltip("메시지를 받은 뒤 채팅 기록을 표시할 시간(초)입니다.")] private float chatVisibleSeconds = 6;
         [SerializeField, Range(0, 1), Tooltip("전장 채팅 배경의 불투명도입니다.")] private float chatBackgroundAlpha = 0.5f;
         private GameRules rules;
+        private WorldMapLayout mapLayout;
         private NetworkSettings settings;
         private ClientConnection connection;
         private MovementPrediction prediction;
@@ -52,6 +55,7 @@ namespace ElementalLegion.Client.Bootstrap
         private double accumulator, serverReceipt, latestServerTick;
         private ConnectionState displayedState;
         private string displayedDetail = string.Empty;
+        private int localPreviewPort;
         private bool ready;
         private bool previousBackground;
         private Coroutine resolving;
@@ -64,19 +68,27 @@ namespace ElementalLegion.Client.Bootstrap
         private ulong pendingRally;
         private ulong pendingConstruction;
         private ulong recallCommand;
-        private ulong pendingQuickTransfer;
-        private byte quickTransferFrom, quickTransferTo;
+        private ulong evacuationCommand;
+        private readonly List<(ulong Sequence, byte From, byte To)> pendingQuickTransfers = new(MaxPendingQuickTransfers);
+        private ulong latestQuickTransfer;
         private long pendingJourneyId;
         private double constructionTimeout;
         private double rallyTimeout, rallyNoticeUntil;
         private string rallyNotice;
         internal bool Ready => ready;
         internal ConnectionState State => displayedState;
+        internal bool CanShowDashboard => State == ConnectionState.Connected && connection?.IsMigrating == false;
+        internal Vector4 DashboardHudInsets => hud.DashboardHudInsets;
+        internal ObservatoryUi TacticalDashboardSkin => hud.TacticalDashboardSkin;
         internal string ConnectionDetail => displayedDetail;
         internal GameplayFrame CurrentGameplay => connection?.Gameplay.State;
         internal bool Defeated => defeated;
         internal bool Victorious => victorious;
+        internal int LastObservedMainElement { get; private set; } = -1;
         internal byte SelectedSquads => squadControl.SelectedMask;
+        internal SolarFlareWindowEffect FlarePrefab => hud.FlarePrefab;
+        internal RectTransform FlareLayer => hud.FlareLayer;
+        internal Vector2 DashboardScreenCenter => hud.DashboardScreenCenter;
         internal JourneyResultView FinalJourney { get; private set; }
         private bool GameplayInputBlocked => inputBlocked || chat?.Composing == true || connection?.IsMigrating == true;
         private bool AcceptsGameplayInput(bool focused) => focused && !GameplayInputBlocked;
@@ -94,11 +106,12 @@ namespace ElementalLegion.Client.Bootstrap
                 for (int index = 0; index < names.Length; index++) names[index] = (string)document.Root["elements"][rules.StartingElements[index]]["displayName"];
                 input.Initialize(); presentation.ValidateReferences(); presentation.ConfigureGround(rules.MapSize); panel.Configure(names);
                 visuals.SetBuildingMemory(buildingMemory);
-                hud.Configure(document,rules);hud.TrainRequested+=Train;hud.RallyRequested+=Rally;
+                hud.PlayUiCue = PlayBattleUiCue;
+                hud.Configure(document,rules);hud.TrainRequested+=Train;
                 hud.TrainingCancelRequested += CancelTraining;
                 hud.SquadSelected += SelectSquad;
-                hud.TransferRequested += Transfer;
                 hud.RecallRequested += Recall;
+                hud.EvacuationRequested += Evacuate;
                 hud.BuildRequested += Build;
                 hud.UpgradeRequested += Upgrade;
                 hud.FacilityUpgradeRequested += UpgradeFacility;
@@ -115,7 +128,7 @@ namespace ElementalLegion.Client.Bootstrap
         private void Start()
         {
             if (ready && flow == null && !SceneManager.GetSceneByName("Bootstrap").isLoaded && menuFont != null)
-                ClientFlow.AttachStandalone(this, gameData, menuFont, menuPreview, input.Controls);
+                ClientFlow.AttachStandalone(this, gameData, menuFont, menuPreview, input.Controls, audioPool.Catalog);
         }
 
         internal void AttachFlow(ClientFlow navigation, ObservatoryUi ui, bool hideConnectionPanel)
@@ -124,7 +137,9 @@ namespace ElementalLegion.Client.Bootstrap
             managedPanel = hideConnectionPanel;
             hud.BuildObservatory(ui, connection?.WorldRules ?? rules, visuals);
             hud.Map?.SetBuildingMemory(buildingMemory);
-            chat = new FieldChat(transform, ui, settings, chatVisibleSeconds, chatBackgroundAlpha);
+            hud.SetBattlefieldLayout(mapLayout);
+            chat = new FieldChat(transform, ui, settings, chatVisibleSeconds, chatBackgroundAlpha,
+                () => PlayBattleUiCue("chat_message_received"));
             if (connection != null) chat.Attach(connection);
             ui.ApplyMotion(hud.transform);
             hud.DashboardRequested += flow.OpenDashboard;
@@ -268,12 +283,22 @@ namespace ElementalLegion.Client.Bootstrap
             Show(ConnectionState.Disconnected, "서버 주소를 확인하지 못했습니다.");
         }
 
+        /// <summary>MapTest에서 실행 중인 로컬 데모 서버에 첫 시작 원소로 접속한다.</summary>
+        internal void ConnectLocalPreview(int port)
+        {
+            if (!ready || connection != null) return;
+            localPreviewPort = port;
+            ConnectAddress(IPAddress.Loopback.ToString(), 0, PlayerNickname.Default);
+        }
+
         private void ConnectAddress(string host, int selected, string nickname)
         {
             try
             {
+                int port = localPreviewPort > 0 && IPAddress.TryParse(host, out IPAddress address) && IPAddress.IsLoopback(address)
+                    ? localPreviewPort : settings.Port;
                 SetupTransport(new ClientConnection(rules, settings));
-                connection.Connect(host, rules.StartingElements[selected], nickname);
+                connection.Connect(host, port, rules.StartingElements[selected], nickname);
                 Show(ConnectionState.Connecting, string.Empty);
             }
             catch (Exception exception) when (exception is ArgumentException || exception is InvalidOperationException || exception is System.Net.Sockets.SocketException)
@@ -283,8 +308,11 @@ namespace ElementalLegion.Client.Bootstrap
         private void SetupTransport(ClientConnection transport)
         {
             FinalJourney = default;
+            LastObservedMainElement = -1;
             pendingJourneyId = 0;
             buildingMemory.Clear();
+            ResetObservedAudio();
+            audioMigrating = false;
             timeline = CreateTimeline();
             connection = transport;
             ConfigureWorld(transport.WorldRules);
@@ -305,10 +333,13 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ConfigureWorld(GameRules worldRules)
         {
+            mapLayout = connection?.MapLayoutVersion == WorldMapLayout.CurrentVersion ? WorldMapLayout.Create(worldRules) : null;
             prediction = new MovementPrediction(worldRules);
-            presentation.ConfigureGround(worldRules.MapSize);
+            prediction.SetMapLayout(mapLayout);
+            presentation.ConfigureGround(worldRules.MapSize, mapLayout);
             legionCamera.ConfigureVision(worldRules);
             hud.ConfigureWorld(worldRules);
+            hud.SetBattlefieldLayout(mapLayout);
         }
 
         private void Update()
@@ -320,19 +351,26 @@ namespace ElementalLegion.Client.Bootstrap
                 connection.AwaitingHostLeave);
             if (connection.State != displayedState)
             {
+                bool wasInBattle = displayedState == ConnectionState.Connected;
                 defeated = connection.Defeated;
                 victorious = connection.Victorious;
                 string detail = connection.State == ConnectionState.Disconnected
                     ? defeated ? "본진이 파괴되었습니다." : victorious ? "전투에서 승리했습니다." : FailureText(connection.JoinFailure, connection.Error)
                     : string.Empty;
                 Show(connection.State, detail);
-                if (connection.State == ConnectionState.Disconnected) { DisconnectTransport(); presentation.Clear(); return; }
+                if (connection.State == ConnectionState.Disconnected)
+                {
+                    DisconnectTransport(); presentation.Clear();
+                    if (defeated) audioPool.PlayUi("primordial_core_destroyed");
+                    else if (!managedPanel && !victorious && wasInBattle) audioPool.PlayUi("connection_lost");
+                    else if (!managedPanel && !victorious) audioPool.PlayUi("room_join_rejected");
+                    return;
+                }
             }
             if (connection == null || connection.State != ConnectionState.Connected || !prediction.Ready)
             { CancelInputGestures(); return; }
             bool acceptsInput = AcceptsGameplayInput(Application.isFocused);
-            bool acceptsSquadInput = acceptsInput && !hud.EditingQuantity;
-            SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsSquadInput);
+            SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsInput);
             var direction = input.Read(acceptsInput);
             bool direct = direction.LengthSquared() > 0;
             migrationDirection = direction;
@@ -352,12 +390,14 @@ namespace ElementalLegion.Client.Bootstrap
                 while (shortcut.SelectionMask != 0 || shortcut.TargetSquad != 0)
                 {
                     ApplySquadShortcut(shortcut);
-                    shortcut = input.ReadSquadShortcut(acceptsSquadInput);
+                    shortcut = input.ReadSquadShortcut(acceptsInput);
                 }
                 if (input.Controls.Pressed(ControlBindings.BaseFocus)) FocusBase();
                 if (input.Controls.Pressed(ControlBindings.Rally)) Rally();
                 if (input.Controls.Pressed(ControlBindings.Recall)) Recall();
+                hud.HandleMapTestActionShortcuts(Keyboard.current);
             }
+            TickBattleMusic();
             HandleWorldRightClick(acceptsInput, direct);
             hud.SetQuickTransferSource(input.PendingFromSquad);
             if (pendingRally != 0 && Time.unscaledTimeAsDouble >= rallyTimeout)
@@ -398,7 +438,9 @@ namespace ElementalLegion.Client.Bootstrap
                 accumulator = Math.Min(accumulator - rules.DeltaTime, rules.DeltaTime);
                 if (direction.LengthSquared() == 0 && squadControl.TryTakePoint(out byte pointMask, out var destination, out bool pressed))
                 {
-                    connection.SendMoveTo(++sequence, pointMask, destination);
+                    ulong next = ++sequence;
+                    if (pressed) pendingMoveAudio = (next, pointMask, "move_order_accepted");
+                    connection.SendMoveTo(next, pointMask, destination);
                     visuals.ShowMoveDestination(destination, pressed);
                     if (squadControl.PointHeld) hud.ShowMoveDestination(pointMask, destination);
                 }
@@ -407,6 +449,7 @@ namespace ElementalLegion.Client.Bootstrap
                     ulong next = ++sequence;
                     if ((mask & (1 << (squadControl.Representative - 1))) != 0 && !prediction.Push(next, direction))
                     { Disconnect(); Show(ConnectionState.Disconnected, "서버 응답이 지연되어 연결을 종료했습니다."); return false; }
+                    if (direction.LengthSquared() == 0) pendingMoveAudio = (next, mask, "stop_order_accepted");
                     connection.SendMove(next, mask, direction);
                 }
             }
@@ -424,12 +467,14 @@ namespace ElementalLegion.Client.Bootstrap
             else
             {
                 prediction = new MovementPrediction(connection.WorldRules);
+                prediction.SetMapLayout(mapLayout);
                 prediction.SetBuildings(connection.Gameplay.State.Buildings);
             }
             accumulator = 0; baseFocus = false;
             connection.SendFocus(++sequence, squadControl.Representative);
             hud.SelectSquad(mask);
             visuals.SetSelectedSquads(mask);
+            audioPool.PlayUi("squad_selected");
             if (squadControl.Representative == 4)
             {
                 var position = connection.Gameplay.State.BasePosition;
@@ -457,13 +502,6 @@ namespace ElementalLegion.Client.Bootstrap
             else legionCamera.Follow(predicted, prediction.ConfirmedPosition);
         }
 
-        private void Transfer(byte target, int count)
-        {
-            if (GameplayInputBlocked || connection?.State != ConnectionState.Connected || squadControl.SelectedMask == 7) return;
-            connection.SendTransfer(++sequence, squadControl.Representative, target, count);
-            audioPool.Click();
-        }
-
         private void ApplySquadShortcut(SquadShortcutResult shortcut)
         {
             if (shortcut.SelectionMask != 0)
@@ -472,25 +510,68 @@ namespace ElementalLegion.Client.Bootstrap
                 return;
             }
             if (shortcut.TargetSquad == 0 || GameplayInputBlocked || connection?.State != ConnectionState.Connected) return;
-            quickTransferFrom = shortcut.FromSquad;
-            quickTransferTo = shortcut.TargetSquad;
-            pendingQuickTransfer = ++sequence;
-            hud.SetQuickTransferFeedback(quickTransferFrom, quickTransferTo, $"{connection.WorldRules.QuickTransferCount}기 출격 요청");
-            connection.SendQuickTransfer(pendingQuickTransfer, quickTransferFrom, quickTransferTo);
+            var request = (Sequence: ++sequence, From: shortcut.FromSquad, To: shortcut.TargetSquad);
+            // shortcut: 미확정 요청이 한도를 넘으면 가장 오래된 연출을 생략한다. 장기 지연을 지원할 때 보관량을 재검토한다.
+            if (pendingQuickTransfers.Count == MaxPendingQuickTransfers) pendingQuickTransfers.RemoveAt(0);
+            pendingQuickTransfers.Add(request);
+            latestQuickTransfer = request.Sequence;
+            PresentQuickTransferResult(request, $"{connection.WorldRules.QuickTransferCount}기 출격 요청");
+            connection.SendQuickTransfer(request.Sequence, request.From, request.To);
             audioPool.Click();
         }
 
         private void ResetQuickTransferFeedback()
         {
-            pendingQuickTransfer = 0;
-            quickTransferFrom = quickTransferTo = 0;
+            pendingQuickTransfers.Clear();
+            latestQuickTransfer = 0;
             hud?.SetQuickTransferFeedback(0, 0, null);
+            hud?.ClearQuickTransferEffect();
         }
 
-        private void PresentQuickTransferResult(string message, bool complete = true)
+        private int FindQuickTransfer(ulong command)
         {
-            if (complete) pendingQuickTransfer = 0;
-            hud.SetQuickTransferFeedback(quickTransferFrom, quickTransferTo, message);
+            for (int index = pendingQuickTransfers.Count - 1; index >= 0; index--)
+                if (pendingQuickTransfers[index].Sequence == command) return index;
+            return -1;
+        }
+
+        private void PresentQuickTransferResult((ulong Sequence, byte From, byte To) request, string message)
+        {
+            if (request.Sequence == latestQuickTransfer) hud.SetQuickTransferFeedback(request.From, request.To, message);
+        }
+
+        private void PresentConfirmedQuickTransfer(SimEvent data)
+        {
+            if (data.OwnerId != connection.PlayerId || connection.IsMigrating ||
+                !(data.Amount >= 1 && data.Amount <= connection.WorldRules.QuickTransferCount) ||
+                data.Amount != Mathf.Floor(data.Amount)) return;
+            int index = FindQuickTransfer(data.Sequence);
+            if (index < 0) return;
+
+            var request = pendingQuickTransfers[index];
+            pendingQuickTransfers.RemoveAt(index);
+            PresentQuickTransferResult(request, $"{(int)data.Amount}기 출격");
+            hud.PlayQuickTransfer(request.From, request.To);
+            audioPool.PlayUi(request.To == 4 ? "garrison_return_dispatched" : "quick_transfer_dispatched");
+        }
+
+        private bool PresentRejectedQuickTransfer(SimEvent data)
+        {
+            if (data.OwnerId != connection.PlayerId) return false;
+            int index = FindQuickTransfer(data.Sequence);
+            if (index < 0) return false;
+
+            var request = pendingQuickTransfers[index];
+            pendingQuickTransfers.RemoveAt(index);
+            var failure = (CommandFailure)data.Detail;
+            PresentQuickTransferResult(request, failure switch
+            {
+                CommandFailure.Busy => "보낼 병력이 없습니다.",
+                CommandFailure.PopulationCap => "수비대 자리가 부족합니다.",
+                _ => CombatHud.FailureMessage(failure)
+            });
+            audioPool.PlayUi("command_rejected");
+            return true;
         }
 
         private void HandleWorldRightClick(bool acceptsInput, bool direct)
@@ -521,9 +602,8 @@ namespace ElementalLegion.Client.Bootstrap
                 if (legionCamera.View.pixelRect.Contains(cursor))
                 {
                     Ray ray = legionCamera.View.ScreenPointToRay(cursor);
-                    if (new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance))
+                    if (visuals.TryProjectGround(ray, out Vector3 point))
                     {
-                        Vector3 point = ray.GetPoint(distance);
                         float mapSize = connection.WorldRules.MapSize;
                         if (point.x >= 0 && point.x <= mapSize && point.z >= 0 && point.z <= mapSize)
                             destination = new System.Numerics.Vector2(point.x, point.z);
@@ -564,6 +644,7 @@ namespace ElementalLegion.Client.Bootstrap
             bool cancelled = pressed && allowed && hud.CancelConstruction();
             squadControl.ObservePoint(held, pressed, allowed && !cancelled,
                 input.Read(allowed).LengthSquared() > 0, position);
+            if (pressed && allowed && !cancelled && squadControl.PointHeld) audioPool.PlayUi("minimap_move_point_set");
             if (!squadControl.PointHeld) hud.HideMoveDestination();
         }
 
@@ -590,6 +671,13 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void OnMigration(HostMigrationNotice state)
         {
+            if ((state.Phase is MigrationPhase.Recovering or MigrationPhase.Resyncing) && !connection.AwaitingHostLeave && !audioMigrating)
+            {
+                audioMigrating = true;
+                audioPool.Clear();
+                audioPool.PlayUi("host_migration_started");
+                ResetObservedAudio();
+            }
             if (state.Phase != MigrationPhase.None)
             {
                 CancelInputGestures();
@@ -609,12 +697,28 @@ namespace ElementalLegion.Client.Bootstrap
                         connection.SendMove(++sequence, mask, migrationDirection);
                 }
             }
-            if (state.Phase != MigrationPhase.None || !migrationRebase) return;
+            if (state.Phase != MigrationPhase.None) return;
+            if (!migrationRebase)
+            {
+                if (audioMigrating)
+                {
+                    audioMigrating = false;
+                    BeginBattleAudio(firstConnection: false);
+                }
+                return;
+            }
             migrationRebase = false;
+            EvacuationView restoredEvacuation = connection.Gameplay.State.Evacuation;
+            if (evacuationCommand != 0 && restoredEvacuation.TargetSiteId == 0 && !restoredEvacuation.Used)
+            {
+                evacuationCommand = 0;
+                hud.ShowEvacuationResult("승계한 서버에서 철수 요청을 다시 확인하세요.");
+            }
             hud.ResetCorePickupFeedback();
             buildingMemory.Clear();
             timeline = CreateTimeline();
             prediction = new MovementPrediction(connection.WorldRules);
+            prediction.SetMapLayout(mapLayout);
             Array.Clear(squadPoses, 0, squadPoses.Length);
             latestServerTick = -1; accumulator = 0;
             garrisonArrivals = connection.Gameplay.State.GarrisonArrivals;
@@ -622,6 +726,9 @@ namespace ElementalLegion.Client.Bootstrap
             waitingGarrisonCount = connection.Gameplay.State.WaitingGarrisonCount;
             presentation.Clear();
             hud.Map?.ResetMap();
+            audioMigrating = false;
+            BeginBattleAudio(firstConnection: false);
+            audioPool.PlayUi("host_migration_completed");
         }
 
         private SnapshotTimeline CreateTimeline()
@@ -640,6 +747,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (previous.HasValue && previous.Value.Tick >= pose.Tick) return;
             squadPoses[pose.SquadId - 1] = pose;
             timeline.ObservePose(pose);
+            ObserveAudioMovement(pose);
             if (pose.SquadId == squadControl.Representative)
             {
                 if (!prediction.Ready) prediction.Reset(pose);
@@ -652,13 +760,18 @@ namespace ElementalLegion.Client.Bootstrap
         private void OnUnits(UnitSnapshotAssembler snapshot)
         {
             timeline.Push(snapshot);
+            ObserveAudioUnits(snapshot);
             ObserveClock(snapshot.Tick);
             RefreshMapUnits();
         }
 
         private void OnForgotten(long tick, int[] ids, int count)
         {
-            for (int index = 0; index < count; index++) timeline.Forget(ids[index], tick);
+            for (int index = 0; index < count; index++)
+            {
+                timeline.Forget(ids[index], tick);
+                previousAudioUnits.Remove(ids[index]);
+            }
             RefreshMapUnits();
         }
 
@@ -731,28 +844,56 @@ namespace ElementalLegion.Client.Bootstrap
         private void Rally()
         {
             if (GameplayInputBlocked || connection == null || connection.State != ConnectionState.Connected || !CanRally) return;
-            if (!hud.TryGetRally(out byte target, out int count)) return;
+            int count = Math.Min(rules.QuickTransferCount, waitingGarrisonCount);
             pendingRally = ++sequence;
             rallyTimeout = Time.unscaledTimeAsDouble + 3;
             rallyNoticeUntil = 0;
-            connection.SendRally(pendingRally, target, count);
+            connection.SendRally(pendingRally, 1, count);
             audioPool.Click();
             PresentRally();
         }
 
+        private void Evacuate(int siteId)
+        {
+            if (GameplayInputBlocked || connection?.State != ConnectionState.Connected || evacuationCommand != 0) return;
+            evacuationCommand = ++sequence;
+            hud.MarkEvacuationPending("철수 요청 확인 중…");
+            connection.SendEvacuate(evacuationCommand, siteId);
+            audioPool.Click();
+        }
+
         private void OnCommandResponse(ulong command, CommandAdmission admission)
         {
-            if (pendingQuickTransfer != 0 && command == pendingQuickTransfer)
+            if (evacuationCommand != 0 && command == evacuationCommand)
             {
-                if (admission == CommandAdmission.Accepted) PresentQuickTransferResult("접수됨 · 출격 확인 중", false);
-                else PresentQuickTransferResult(admission == CommandAdmission.RateLimited
-                    ? "입력이 너무 빠릅니다." : "출격 요청을 받지 못했습니다.");
+                if (admission == CommandAdmission.Accepted) hud.MarkEvacuationPending("접수됨 · 시전 확인 중…");
+                else
+                {
+                    evacuationCommand = 0;
+                    hud.ShowEvacuationResult("철수 요청을 받지 못했습니다.");
+                    audioPool.PlayUi("quantum_evacuation_failed");
+                }
+                return;
+            }
+            int transferIndex = FindQuickTransfer(command);
+            if (transferIndex >= 0)
+            {
+                var request = pendingQuickTransfers[transferIndex];
+                if (admission == CommandAdmission.Accepted) PresentQuickTransferResult(request, "접수됨 · 출격 확인 중");
+                else
+                {
+                    pendingQuickTransfers.RemoveAt(transferIndex);
+                    PresentQuickTransferResult(request, admission == CommandAdmission.RateLimited
+                        ? "입력이 너무 빠릅니다." : "출격 요청을 받지 못했습니다.");
+                    audioPool.PlayUi("command_rejected");
+                }
                 return;
             }
             if (pendingConstruction != 0 && pendingConstruction == command && admission != CommandAdmission.Accepted)
             {
                 pendingConstruction = 0;
                 hud.ConstructionResult($"명령 접수 실패  ·  {admission}");
+                audioPool.PlayUi("facility_construction_rejected");
                 return;
             }
             if (pendingRally != 0 && command == pendingRally)
@@ -761,7 +902,17 @@ namespace ElementalLegion.Client.Bootstrap
                 if (admission == CommandAdmission.Accepted) PresentRally();
                 else NotifyRally("집결 명령을 받지 못했습니다.");
             }
-            if (admission != CommandAdmission.Accepted) hud.Admission(admission);
+            if (admission != CommandAdmission.Accepted)
+            {
+                hud.Admission(admission);
+                if (pendingMoveAudio.Sequence == command) pendingMoveAudio = default;
+                if (recallCommand == command)
+                {
+                    recallCommand = 0;
+                    audioPool.PlayUi("quantum_recall_failed");
+                }
+                else audioPool.PlayUi("command_rejected");
+            }
         }
 
         private void NotifyRally(string message)
@@ -777,7 +928,7 @@ namespace ElementalLegion.Client.Bootstrap
         {
             string notice = pendingRally != 0 ? "집결 명령 확인 중…" :
                 Time.unscaledTimeAsDouble < rallyNoticeUntil ? rallyNotice : null;
-            hud.ShowRally(rallyingCount, waitingGarrisonCount, notice, CanRally);
+            hud.ShowRallyNotice(notice);
         }
         private void OnEntitiesForgotten(long tick,ObservedEntityId[] entities,int count)
         {
@@ -793,7 +944,18 @@ namespace ElementalLegion.Client.Bootstrap
         }
         private void OnGameplay(GameplayFrame frame)
         {
+            if (frame.SpatialReady) LastObservedMainElement = frame.MainElement;
+            ObserveAudioFrame(frame);
             buildingMemory.Observe(frame);
+            prediction.SetBasePosition(frame.BasePosition);
+            if (hud.ObserveEvacuation(frame))
+            {
+                CancelInputGestures();
+                hud.CancelConstruction();
+                evacuationCommand = 0;
+                if (baseFocus || squadControl.Representative == 4)
+                    legionCamera.SnapFollow(frame.BasePosition, frame.BasePosition);
+            }
             hud.Apply(frame);ObserveClock(frame.Tick);
             foreach (SquadView squad in frame.Squads)
                 OnPose(new LegionPose(frame.Tick, connection.PlayerId, squad.AppliedSequence, squad.Position,
@@ -805,7 +967,6 @@ namespace ElementalLegion.Client.Bootstrap
             garrisonArrivals = frame.GarrisonArrivals;
             if (completed) NotifyRally(joined > 0 ? "증원 합류 완료" : "증원 이동 종료");
             if (hud.Map != null) hud.Map.ObserveGameplay(frame);
-            prediction.SetBasePosition(frame.BasePosition);
             visuals.Observe(frame);if(frame.SpatialReady)prediction.SetBuildings(frame.Buildings);
             foreach(NetworkEvent entry in frame.Events)
             {
@@ -821,38 +982,67 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 if(data.Kind==SimEventKind.CommandRejected)
                 {
-                    if (pendingQuickTransfer != 0 && data.Sequence == pendingQuickTransfer)
+                    if (PresentRejectedQuickTransfer(data)) continue;
+                    if (data.Sequence == evacuationCommand || data.Sequence == audioEvacuationCast.Sequence)
                     {
-                        var failure = (CommandFailure)data.Detail;
-                        PresentQuickTransferResult(failure == CommandFailure.Busy ? "보낼 병력이 없습니다." :
-                            failure == CommandFailure.PopulationCap ? "수비대 자리가 부족합니다." : CombatHud.FailureMessage(failure));
+                        if (data.Sequence == evacuationCommand) evacuationCommand = 0;
+                        bool interrupted = data.Sequence == audioEvacuationCast.Sequence && entry.Tick < audioEvacuationCast.EndTick;
+                        if (data.Sequence == audioEvacuationCast.Sequence) audioEvacuationCast = default;
+                        hud.ShowEvacuationResult("지금은 해당 위치로 철수할 수 없습니다.");
+                        audioPool.PlayUi(interrupted ? "quantum_evacuation_interrupted" : "quantum_evacuation_failed");
                     }
                     else if (pendingConstruction != 0 && data.Sequence == pendingConstruction)
                     {
                         pendingConstruction = 0;
                         hud.ConstructionResult(CombatHud.FailureMessage((CommandFailure)data.Detail));
+                        audioPool.PlayUi("facility_construction_rejected");
                     }
-                    else if (recallCommand != 0 && data.Sequence == recallCommand) hud.RecallFailed((CommandFailure)data.Detail);
-                    else hud.CommandFailed((CommandFailure)data.Detail);
+                    else if (data.Sequence == recallCommand || data.Sequence == audioRecallCastSequence)
+                    {
+                        if (data.Sequence == recallCommand) recallCommand = 0;
+                        var failure = (CommandFailure)data.Detail;
+                        bool observedCast = data.Sequence == audioRecallCastSequence;
+                        if (observedCast) audioRecallCastSequence = 0;
+                        hud.RecallFailed(failure);
+                        audioPool.PlayUi(observedCast && failure == CommandFailure.RecallInterrupted
+                            ? "quantum_recall_interrupted" : "quantum_recall_failed");
+                    }
+                    else
+                    {
+                        hud.CommandFailed((CommandFailure)data.Detail);
+                        if (pendingMoveAudio.Sequence == data.Sequence) pendingMoveAudio = default;
+                        audioPool.PlayUi("command_rejected");
+                    }
                     continue;
                 }
                 if (data.Kind == SimEventKind.CommandApplied)
                 {
+                    if (data.Detail == (int)CommandKind.Evacuate) continue;
                     if (data.Detail == (int)CommandKind.QuickTransfer)
                     {
-                        if (pendingQuickTransfer != 0 && data.Sequence == pendingQuickTransfer)
-                            PresentQuickTransferResult($"{(int)data.Amount}기 출격");
+                        PresentConfirmedQuickTransfer(data);
                         continue;
                     }
                     if (data.Detail == (int)CommandKind.AcknowledgeJourney) continue;
-                    if (data.Detail == (int)CommandKind.Recall) { recallCommand = data.Sequence; continue; }
+                    if (data.Detail == (int)CommandKind.Recall)
+                    {
+                        recallCommand = audioRecallCastSequence = data.Sequence;
+                        continue;
+                    }
                     if (data.Detail == (int)CommandKind.CancelTraining)
                     {
                         hud.TrainingCanceled();
+                        audioPool.PlayUi("training_order_cancelled_refunded");
                         continue;
                     }
                     if (data.Sequence != pendingConstruction || pendingConstruction == 0) continue;
                     pendingConstruction = 0;
+                    audioPool.PlayUi((CommandKind)data.Detail switch
+                    {
+                        CommandKind.UpgradeBase => "primordial_core_level_up",
+                        CommandKind.UpgradeFacility => "facility_upgrade_completed",
+                        _ => "facility_construction_started"
+                    });
                     hud.ConstructionResult((CommandKind)data.Detail switch
                     {
                         CommandKind.UpgradeBase => "원시핵 업그레이드 완료",
@@ -864,7 +1054,12 @@ namespace ElementalLegion.Client.Bootstrap
                 if(data.Kind==SimEventKind.Death&&data.EntityId>0&&data.EntityKind==ObservedEntityKind.Unit)timeline.ResolveDeath(data.EntityId,entry.Tick);
                 if(data.Kind==SimEventKind.Converted&&data.EntityId>0&&data.OwnerId>0)timeline.ResolveConversion(data.EntityId,entry.Tick,data.OwnerId,data.Amount);
                 // 구출의 전향 이력과 분대는 사건으로 추측하지 않고 최신 NetworkUnit 관측을 유지한다.
-                if(frame.SpatialReady)visuals.Play(entry);
+                if (frame.SpatialReady)
+                {
+                    if (data.Kind is SimEventKind.Attack or SimEventKind.Reaction or SimEventKind.Impact)
+                        audioCombatUntil = Time.unscaledTimeAsDouble + combatMusicHoldSeconds;
+                    visuals.Play(entry);
+                }
             }
             RefreshMapUnits();
             PresentRally();
@@ -883,8 +1078,12 @@ namespace ElementalLegion.Client.Bootstrap
         {
             CancelInputGestures();
             ResetQuickTransferFeedback();
+            ResetObservedAudio();
+            audioMigrating = false;
             buildingMemory.Clear();
             pendingJourneyId = 0;
+            evacuationCommand = 0;
+            hud?.ResetEvacuation();
             if (resolving != null)
             {
                 StopCoroutine(resolving);
@@ -910,6 +1109,11 @@ namespace ElementalLegion.Client.Bootstrap
         private void Show(ConnectionState state, string detail)
         {
             if (displayedState == state && displayedDetail == detail && detail.Length > 0) return;
+            if (state == ConnectionState.Connected && displayedState != ConnectionState.Connected)
+            {
+                BeginBattleAudio(firstConnection: true);
+                if (!managedPanel && connection?.Resumed == true) audioPool.PlayUi("reconnection_succeeded");
+            }
             displayedState = state;
             displayedDetail = detail;
             if (flow != null) panel.gameObject.SetActive(!managedPanel && !defeated && state != ConnectionState.Connected);
@@ -922,12 +1126,12 @@ namespace ElementalLegion.Client.Bootstrap
             if (panel != null) { panel.ConnectRequested -= Connect; panel.DisconnectRequested -= Disconnect; }
             if(hud!=null)
             {
+                hud.PlayUiCue = null;
                 hud.TrainRequested-=Train;
                 hud.TrainingCancelRequested -= CancelTraining;
                 hud.SquadSelected -= SelectSquad;
-                hud.TransferRequested -= Transfer;
                 hud.RecallRequested -= Recall;
-                hud.RallyRequested-=Rally;
+                hud.EvacuationRequested -= Evacuate;
                 hud.BuildRequested -= Build;
                 hud.UpgradeRequested -= Upgrade;
                 hud.FacilityUpgradeRequested -= UpgradeFacility;

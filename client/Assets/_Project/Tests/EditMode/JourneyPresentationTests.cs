@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using ElementalLegion.Client.Bootstrap;
@@ -86,6 +87,125 @@ namespace ElementalLegion.Client.Tests
             screen.Observe(connection.Gameplay.State, rules, names);
             Assert.That(total.text, Does.Contain("전향 201"));
             Assert.That(recent.text, Does.Contain("전향 0").And.Contain("구출 0"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BattlefieldDashboardKeepsTheAcceptedPointerAndCannotReviveACancelledOpen(bool cancelled)
+        {
+            screenRoot.SetActive(true);
+            RectTransform battlefieldCanvas = ObservatoryUi.Canvas(screenRoot.transform, "Battlefield", 40);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_Project/Prefabs/UI/SolarFlare/SolarFlareWindowEffect.prefab").GetComponent<SolarFlareWindowEffect>();
+            var effect = SolarFlareWindowEffect.Create(prefab, battlefieldCanvas, reducedMotion: false);
+            var pointer = new Vector2(173, 279);
+            effect.BeginOpen(pointer);
+            if (cancelled) effect.Stop();
+
+            var screen = screenRoot.AddComponent<ClientScreen>();
+            screen.Initialize(ui, 60, false);
+            screen.BuildBattlefieldDashboard(null, null, "Tab", effect);
+
+            Transform overlayCanvas = screenRoot.transform.Find("Observatory canvas");
+            Assert.That(effect.transform.parent, Is.EqualTo(overlayCanvas));
+            Assert.That(effect.ScreenOrigin, Is.EqualTo(pointer));
+            var panel = overlayCanvas.Find("Player dashboard");
+            Assert.That(panel.Find("Hold hint").GetComponent<TMP_Text>().text, Does.Contain("Tab"));
+            Assert.That(panel.GetComponentsInChildren<SolarFlareGraphic>(), Has.Length.EqualTo(cancelled ? 0 : 2));
+            var blocker = overlayCanvas.Find("Backdrop").GetComponent<Image>();
+            Assert.That(blocker.color.a, Is.Zero);
+            Assert.That(blocker.raycastTarget, Is.True);
+        }
+
+        [Test]
+        public void BattlefieldDashboardAndMatchupsFitTheHudSpaceAsItChanges()
+        {
+            screenRoot.SetActive(true);
+            var screen = screenRoot.AddComponent<ClientScreen>();
+            screen.Initialize(ui, 60, false);
+            Canvas.ForceUpdateCanvases();
+            var canvas = (RectTransform)screenRoot.transform.Find("Observatory canvas");
+            Vector2 size = canvas.rect.size;
+            var insets = new Vector4(size.x * .26f, size.y * .12f, size.x * .16f, size.y * .1f);
+            screen.BuildBattlefieldDashboard(null, null, null, null, insets);
+            var dashboard = (RectTransform)canvas.Find("Player dashboard");
+            AssertFits(dashboard, insets);
+            screen.ShowBattlefieldMatchups(rules, document, names, Vector2.zero);
+            var matchups = (RectTransform)canvas.Find("Element matchups");
+            AssertFits(matchups, insets);
+
+            var narrowerInsets = new Vector4(size.x * .4f, size.y * .21f, size.x * .28f, size.y * .19f);
+            screen.RefreshBattlefieldDashboardLayout(narrowerInsets);
+            AssertFits(matchups, narrowerInsets);
+            AssertFits(dashboard, narrowerInsets);
+
+            void AssertFits(RectTransform panel, Vector4 margin)
+            {
+                var corners = new Vector3[4];
+                panel.GetWorldCorners(corners);
+                Vector3 bottomLeft = canvas.InverseTransformPoint(corners[0]);
+                Vector3 topRight = canvas.InverseTransformPoint(corners[2]);
+                Assert.That(bottomLeft.x, Is.GreaterThanOrEqualTo(canvas.rect.xMin + margin.x - .01f));
+                Assert.That(bottomLeft.y, Is.GreaterThanOrEqualTo(canvas.rect.yMin + margin.y - .01f));
+                Assert.That(topRight.x, Is.LessThanOrEqualTo(canvas.rect.xMax - margin.z + .01f));
+                Assert.That(topRight.y, Is.LessThanOrEqualTo(canvas.rect.yMax - margin.w + .01f));
+                Assert.That(panel.localScale.x, Is.EqualTo(panel.localScale.y).And.LessThanOrEqualTo(.84f));
+            }
+        }
+
+        [Test]
+        public void TacticalDashboardSwitchesAllTabsAndUsesTheAttackerToDefenderRules()
+        {
+            var screen = screenRoot.AddComponent<ClientScreen>();
+            screen.Initialize(ui, 60, false);
+            screen.BuildBattlefieldDashboard(null,
+                pointer => screen.ShowBattlefieldMatchups(rules, document, names, pointer), "Tab", null, tactical: true);
+            screen.Observe(connection.Gameplay.State, rules, names);
+
+            Transform dashboardCanvas = screen.transform.Find("Observatory canvas");
+            Transform dashboard = dashboardCanvas.Find("Player dashboard");
+            Assert.That(dashboard.GetComponent<TacticalHudFrame>(), Is.Not.Null);
+            Assert.That(dashboard.Find("돌아가기"), Is.Null);
+            Assert.That(dashboard.Find("Own player").gameObject.activeSelf, Is.True);
+            Click(dashboard, "여정 기록");
+            Assert.That(screen.ShowingJourney, Is.True);
+            Assert.That(dashboard.Find("Own player").gameObject.activeSelf, Is.False);
+            Click(dashboard, "원소 상성표");
+
+            Transform matchups = dashboardCanvas.Find("Element matchups");
+            Transform graph = matchups.Find("Matchup graph");
+            Transform matrix = matchups.Find("Damage matrix");
+            Assert.That(dashboard.gameObject.activeSelf, Is.False);
+            Assert.That(screen.ShowingJourney, Is.False);
+            Assert.That(graph.gameObject.activeSelf, Is.True);
+            Assert.That(matrix.gameObject.activeSelf, Is.False);
+            Click(matchups, "피해 배율표");
+            Assert.That(graph.gameObject.activeSelf, Is.False);
+            Assert.That(matrix.gameObject.activeSelf, Is.True);
+
+            TMP_Text[] cells = matrix.GetComponentsInChildren<TMP_Text>(true)
+                .Where(label => label.name == "Damage multiplier").ToArray();
+            int[] elements = Enumerable.Range(0, names.Length).OrderBy(i => rules.Elements[i].Group).ToArray();
+            Assert.That(cells, Has.Length.EqualTo(elements.Length * elements.Length));
+            for (int row = 0; row < elements.Length; row++)
+            for (int column = 0; column < elements.Length; column++)
+            {
+                float expected = rules.Matchup(elements[row], elements[column]);
+                Assert.That(cells[row * elements.Length + column].text,
+                    Is.EqualTo("×" + expected.ToString("R", CultureInfo.InvariantCulture)));
+            }
+
+            Click(matchups, "상성 그래프");
+            Assert.That(graph.gameObject.activeSelf, Is.True);
+            Assert.That(matrix.gameObject.activeSelf, Is.False);
+            Click(matchups, "돌아가기");
+            Assert.That(screen.ShowingJourney, Is.True);
+            Click(dashboard, "내 군단");
+            Assert.That(dashboard.Find("Own player").gameObject.activeSelf, Is.True);
+            Assert.That(screen.ShowingJourney, Is.False);
+
+            static void Click(Transform parent, string text) => parent.GetComponentsInChildren<Button>(true)
+                .Single(button => button.name == text).onClick.Invoke();
         }
 
         [TestCase(false)]

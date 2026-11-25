@@ -68,6 +68,62 @@ namespace ElementalLegion.Client.Tests
             Assert.That(new SerializedObject(prefab.GetComponent<LegionPresentation>()).FindProperty("battlefield").objectReferenceValue, Is.SameAs(battlefield));
         }
 
+        [TestCase(BuildingKind.Base, "PrimordialNucleus", 12000)]
+        [TestCase(BuildingKind.NatureForge, "CohesionHearth", 10500)]
+        [TestCase(BuildingKind.EnergyForge, "IgnitionHearth", 10000)]
+        [TestCase(BuildingKind.Collector, "CollectingApparatus", 12000)]
+        [TestCase(BuildingKind.NatureTower, "GuardingSatellite", 14000)]
+        [TestCase(BuildingKind.EnergyTower, "GuardingSatellite", 14000)]
+        public void SpacePrefabUsesOptimizedTexturedModels(BuildingKind kind, string fileName, int triangles)
+        {
+            const string folder = "Assets/_Project/Art/Facilities/SpaceModeled/";
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
+            var visuals = new SerializedObject(prefab.GetComponent<ElementalVisuals>());
+            var catalog = visuals.FindProperty("spaceFacilityModels").objectReferenceValue as FacilityModelCatalog;
+            Assert.That(catalog, Is.Not.Null);
+            Assert.That(AssetDatabase.GetAssetPath(catalog), Is.EqualTo(FacilityModelCatalog.SpaceAssetPath));
+            Assert.That(catalog.Count, Is.EqualTo(5));
+            Assert.That(catalog.TryGet(BuildingKind.Dome, out _), Is.False);
+            Assert.That(catalog.TryGet(kind, out var model), Is.True);
+            Assert.That(model.HorizontalRadius, Is.GreaterThan(0));
+            Assert.That(model.Height, Is.GreaterThan(0));
+            Assert.That(model.Parts, Has.Length.EqualTo(1));
+            var part = model.Parts[0];
+            Assert.That(AssetDatabase.GetAssetPath(part.Mesh), Is.EqualTo(folder + fileName + ".fbx"));
+            Assert.That(part.Mesh.GetIndexCount(part.Submesh), Is.EqualTo(triangles * 3));
+            Assert.That(part.Mesh.isReadable, Is.False);
+            Assert.That(part.Material.GetFloat("_UseSourceColor"), Is.EqualTo(1f));
+            Assert.That(AssetDatabase.GetAssetPath(part.Material.GetTexture("_BaseMap")), Is.EqualTo(folder + fileName + "_BaseColor.png"));
+            Assert.That(AssetDatabase.GetAssetPath(part.Material.GetTexture("_NormalMap")), Is.EqualTo(folder + fileName + "_Normal.png"));
+            Assert.That(part.Material.GetFloat("_SpaceSurfaceEnabled"), Is.EqualTo(1f));
+            string maskPath = AssetDatabase.GetAssetPath(part.Material.GetTexture("_SpaceSurfaceMask"));
+            Assert.That(maskPath, Is.EqualTo(folder + fileName + "_SurfaceMask.png"));
+            var maskImporter = (TextureImporter)AssetImporter.GetAtPath(maskPath);
+            Assert.That(maskImporter.sRGBTexture, Is.False);
+            Assert.That(maskImporter.mipmapEnabled, Is.True);
+            Assert.That(maskImporter.alphaSource, Is.EqualTo(TextureImporterAlphaSource.FromInput));
+            var accents = visuals.FindProperty("spaceFacilityAccents").objectReferenceValue as Material;
+            Assert.That(accents, Is.Not.Null);
+            Assert.That(accents.shader.name, Is.EqualTo("ElementalLegion/SpaceFacilityAccents"));
+            Assert.That(ShaderUtil.ShaderHasError(accents.shader), Is.False);
+        }
+
+        [TestCase("spaceFacilityBody", "SpaceFacility")]
+        [TestCase("spaceFacilityShield", "SpaceFacilityShield")]
+        [TestCase("spaceFacilityVortex", "SpaceFacilityVortex")]
+        public void RuntimePrefabUsesProceduralSpaceFacilityMaterials(string field, string asset)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
+            var property = new SerializedObject(prefab.GetComponent<ElementalVisuals>()).FindProperty(field);
+            Assert.That(property, Is.Not.Null);
+            var material = AssetDatabase.LoadAssetAtPath<Material>($"Assets/_Project/Materials/{asset}.mat");
+            Assert.That(material, Is.Not.Null);
+            Assert.That(property.objectReferenceValue, Is.SameAs(material));
+            Assert.That(ShaderUtil.ShaderHasError(material.shader), Is.False);
+            Assert.That(material.HasFloat("_FacilityShapePreview"), Is.True);
+            Assert.That(material.GetFloat("_FacilityShapePreview"), Is.Zero);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void TowerProjectileStartsAtTheDisplayedModelHeight(bool useImportedModel)

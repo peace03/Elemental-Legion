@@ -10,8 +10,11 @@ namespace ElementalLegion.Client.Legion
         [SerializeField,Range(0,13),Tooltip("광학 표현 유형입니다. 게임 원소 인덱스와 구분합니다.")] private int style;
         [SerializeField,Tooltip("URP 인스턴싱 몸체 머티리얼입니다.")] private Material body;
         [SerializeField,Tooltip("깊이를 기록하는 고체 유닛 본체의 머티리얼입니다. 유령과 파편은 기본 머티리얼을 사용합니다.")] private Material solidUnitBody;
+        [SerializeField,Tooltip("살아 있는 유닛의 본체 메시 전용 머티리얼입니다. 비워 두면 기존 본체 머티리얼을 사용합니다.")] private Material unitBodyOverride;
+        [SerializeField,Tooltip("카메라를 향한 면에서 본체를 직접 그리는 재질입니다. 비워 두면 기존 본체 메시를 그립니다.")] private Material proceduralUnitBody;
         [SerializeField,Tooltip("입자 예산이 충분할 때 실제 입자의 흐름으로 본체를 구성합니다. 유령과 밀집 시에는 3D 메시를 사용합니다.")] private bool particleBody;
         [SerializeField,Tooltip("이동 흔적·공격·피격·소멸 파티클 머티리얼입니다.")] private Material particles;
+        [SerializeField,Tooltip("살아 있는 유닛에서 몸체를 이루는 입자 전용 머티리얼입니다. 비워 두면 기존 입자 머티리얼을 사용합니다.")] private Material bodyParticleOverride;
         [SerializeField,Tooltip("원소의 광학 특성에 맞는 몸체 메시입니다.")] private Mesh mesh;
         [SerializeField,Tooltip("확정된 피격·소멸에서 재사용하는 작은 물질 파편입니다. 본체 메시와 분리해 입자 비용을 제한합니다.")] private Mesh fragmentMesh;
         [SerializeField,ColorUsage(true,true),Tooltip("주요 입자 색입니다.")] private Color tint=Color.white;
@@ -38,9 +41,14 @@ namespace ElementalLegion.Client.Legion
         public string ElementId=>elementId;
         public int Style=>style;
         public Material Body=>body;
-        public Material UnitBody=>solidUnitBody!=null?solidUnitBody:body;
+        public Material UnitBody=>unitBodyOverride!=null?unitBodyOverride:FacilityBody;
+        internal Material ProceduralUnitBody=>proceduralUnitBody;
+        internal Material FacilityBody=>solidUnitBody!=null?solidUnitBody:body;
         public bool ParticleBody=>particleBody;
         public Material Particles=>particles;
+        public Material UnitParticles=>bodyParticleOverride!=null?bodyParticleOverride:particles;
+        internal bool HasUnitBodyOverride=>unitBodyOverride!=null;
+        internal bool HasBodyParticleOverride=>bodyParticleOverride!=null;
         public Mesh Mesh=>mesh;
         public Mesh FragmentMesh=>fragmentMesh;
         public Color Tint=>tint;

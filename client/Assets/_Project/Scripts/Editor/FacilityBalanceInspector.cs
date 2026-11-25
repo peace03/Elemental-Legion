@@ -109,7 +109,10 @@ namespace ElementalLegion.Client.Editor
             string worldName = rules.RoomPlayers == 0 ? "상시 월드" : $"{rules.RoomPlayers}인 방";
             try
             {
-                var world = new SimulationWorld(rules, new WorldSetup(), seed: 1);
+                var world = new SimulationWorld(rules, new WorldSetup
+                {
+                    MapLayoutVersion = rules.HasMainMap ? WorldMapLayout.CurrentVersion : (byte)0
+                }, seed: 1);
                 world.EnableEcology(minBaseDistance);
                 string startingElement = rules.Elements[rules.StartingElements[0]].Id;
                 for (int player = 1; player <= playerCount; player++)
@@ -254,10 +257,18 @@ namespace ElementalLegion.Client.Editor
             if (!showPlacement) return;
             using (new EditorGUI.IndentLevelScope())
             {
-                double seconds = Double(draft, "neutral.walkSpacingSeconds", "목표 도보 시간 (초)");
-                Double(draft, "neutral.respawnSeconds", "처치 후 재생성 (초)");
+                double seconds = Double(draft, "neutral.walkSpacingSeconds", "무리 간 최소 도보 시간 (초)");
+                Double(draft, "neutral.respawnSeconds", "전멸 후 재배치 대기 (초)");
                 Double(draft, "world.roomMapSizeAtTwoPlayers", "2인 방 한 변 (m)");
                 Double(draft, "world.mapSize", "최대 맵 한 변 (m)");
+                if (draft["mainWorldLayout"] != null)
+                {
+                    const string layout = "mainWorldLayout.";
+                    Double(draft, layout + "settlementOffset", "정착 후보 간격의 반 (m)");
+                    Double(draft, layout + "retreatOffset", "후방 후보 거리 (m)");
+                    Double(draft, layout + "obstacleOffsetRatio", "장애물 중심 거리 (맵 한 변 대비 비율)");
+                    Double(draft, layout + "obstacleRadius", "장애물 최대 반경 (m)");
+                }
                 double distance = seconds * (double)draft.SelectToken("world.legionSpeed");
                 EditorGUILayout.LabelField("환산 거리 (m)", distance.ToString("0.##", CultureInfo.CurrentCulture));
             }
@@ -271,9 +282,12 @@ namespace ElementalLegion.Client.Editor
             {
                 const string opening = "economy.opening.";
                 int amount = Integer(draft, opening + "bundleSize", "묶음당 핵 수");
-                Integer(draft, opening + "nearbyBundlesPerMinute", "시작점 근처 (묶음/분/인)");
-                Integer(draft, opening + "sharedBundlesPerMinute", "본진 사이 (묶음/분/인)");
-                int exploration = Integer(draft, opening + "explorationBundlesPerMinute", "탐색 구역 (묶음/분/인)");
+                double seconds = Double(draft, "economy.mapCoreWalkSpacingSeconds", "맵 핵 간 최소 도보 시간 (초)");
+                double distance = seconds * (double)draft.SelectToken("world.legionSpeed");
+                EditorGUILayout.LabelField("환산 거리 (m)", distance.ToString("0.##", CultureInfo.CurrentCulture));
+                Integer(draft, opening + "nearbyBundlesPerMinute", "기본 공급 · 구형 전장 근거리 (묶음/분/인)");
+                Integer(draft, opening + "sharedBundlesPerMinute", "기본 공급 · 구형 전장 공용 (묶음/분/인)");
+                int exploration = Integer(draft, opening + "explorationBundlesPerMinute", "탐색 핵 (묶음/분/인)");
                 Double(draft, opening + "explorationCoreLifetimeSeconds", "탐색 핵 유지 시간 (초)");
                 long localSupply = FacilityBalanceInspector.LocalCoreSupply(draft);
                 long explorationSupply = (long)exploration * amount;

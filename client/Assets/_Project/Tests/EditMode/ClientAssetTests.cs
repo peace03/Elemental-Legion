@@ -2,10 +2,12 @@ using System;
 using System.Linq;
 using ElementalLegion.Client.Bootstrap;
 using ElementalLegion.Client.Editor;
+using ElementalLegion.Client.Legion;
 using ElementalLegion.Shared.Data;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
@@ -63,6 +65,41 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(font.HasCharacters((string)data.Root["elements"][element]["displayName"]), Is.True);
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
             foreach (var label in prefab.GetComponentsInChildren<TMP_Text>(true)) Assert.That(font.HasCharacters(label.text), Is.True, label.text);
+        }
+
+        [Test]
+        public void MainLegionRendersSpaceWithItsOwnCameraAndKeepsTheClientPrefabReusable()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
+            try
+            {
+                var client = scene.GetRootGameObjects().Single(root => root.GetComponent<ClientBootstrap>() != null);
+                var camera = client.GetComponent<ElementalVisuals>().TargetCamera;
+                Assert.That(camera.orthographic, Is.False);
+                var sky = camera.GetComponent<MapTestSpacePreview>();
+                Assert.That(sky, Is.Not.Null);
+                var skySettings = new SerializedObject(sky);
+                Assert.That(skySettings.FindProperty("centerOnWorld").boolValue, Is.True);
+                Assert.That(skySettings.FindProperty("controlCamera").boolValue, Is.False);
+                var mapTestSpace = AssetDatabase.LoadAssetAtPath<Material>(
+                    "Assets/_Project/Art/MapTestSpace/MapTestSpace.mat");
+                Assert.That(mapTestSpace, Is.Not.Null);
+                Assert.That(sky.SpaceMaterial, Is.Not.Null);
+                Assert.That(sky.SpaceMaterial.parent, Is.SameAs(mapTestSpace));
+                Assert.That(sky.SpaceMaterial.GetFloat("_DistantStars"), Is.EqualTo(1f));
+                Assert.That(sky.SpaceMaterial.GetFloat("_StarIntensity"), Is.EqualTo(mapTestSpace.GetFloat("_StarIntensity")));
+
+                var presentation = new SerializedObject(client.GetComponent<LegionPresentation>());
+                Assert.That(presentation.FindProperty("groundMaterial").objectReferenceValue, Is.Null);
+                Assert.That(presentation.FindProperty("battlefield").objectReferenceValue, Is.Null);
+                var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
+                var prefabCamera = prefab.GetComponent<ElementalVisuals>().TargetCamera;
+                Assert.That(prefabCamera.GetComponent<MapTestSpacePreview>(), Is.Null);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
         }
     }
 }
