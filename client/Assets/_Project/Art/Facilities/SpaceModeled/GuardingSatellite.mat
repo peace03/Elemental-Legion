@@ -1,0 +1,85 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: GuardingSatellite
+  m_Shader: {fileID: 4800000, guid: 8282342c7c41fe044821955a7a9a1e72, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 29ab8abaa0165205965f1531aa002b19, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MetallicMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NormalMap:
+        m_Texture: {fileID: 2800000, guid: ab9c676a2be4511e8e4dfe710740e476, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ReflectionCube:
+        m_Texture: {fileID: 8900000, guid: 1dd6afc97e9220d46b6a128f6212725b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RoughnessMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _TeamMask:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SpaceSurfaceMask:
+        m_Texture: {fileID: 2800000, guid: e08bf27aafe256799a28c2009b8cf474, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AmbientFill: 0.3
+    - _EmissionStrength: 0.34
+    - _FacilityCrystal: 0
+    - _FacilityInlayGlow: 0
+    - _HasMetallicMap: 0
+    - _HasRoughnessMap: 0
+    - _HasTeamMask: 0
+    - _Metallic: 0
+    - _NormalStrength: 0.85
+    - _Opacity: 1
+    - _PanelTintStrength: 0.5
+    - _ReflectionMipCount: 8
+    - _ReflectionStrength: 0.31
+    - _Roughness: 0.5528
+    - _SpaceSurfaceEnabled: 1
+    - _UseSourceColor: 1
+    m_Colors:
+    - _FacilityEmission: {r: 0, g: 0, b: 0, a: 0}
+    - _FacilityEmissionCenter: {r: 0, g: 0, b: 0, a: 0}
+    - _FacilityLightColor: {r: 0, g: 0, b: 0, a: 0}
+    - _FacilityLightSource: {r: 0, g: 0, b: 0, a: 0}
+    - _SpaceSteelTint: {r: 0.38, g: 0.46, b: 0.65, a: 1}
+    - _SpaceBrassTint: {r: 0.88, g: 0.67, b: 0.41, a: 1}
+    - _SpaceCoreTint: {r: 0.72, g: 0.36, b: 1.44, a: 1}
+    - _SpaceInlayTint: {r: 0.03, g: 0.77, b: 1.12, a: 1}
+    - _SpaceFlowTint: {r: 0.91, g: 0.62, b: 1.55, a: 1}
+    - _SpaceSurfaceFx: {r: 0.99, g: 1.47, b: 1.1, a: 0.98}
+    - _TeamColor: {r: 1, g: 1, b: 1, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

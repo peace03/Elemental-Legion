@@ -1,0 +1,365 @@
+Shader "Elemental Legion/MapTest Space"
+{
+    Properties
+    {
+        [NoScaleOffset] _StarTex ("별밭", 2D) = "black" {}
+        [ToggleUI] _DistantStars ("먼 하늘에 별 고정", Float) = 0
+        _StarTint ("별빛 색", Color) = (1, 1, 1, 1)
+        _StarIntensity ("별빛 밝기", Range(0, 4)) = 1
+        _FarGroupIntensity ("먼 별무리의 밝기", Range(0, 3)) = 0
+        _FarGroupBounds ("먼 별무리 중심 X·Z와 반폭 X·Z (m)", Vector) = (-1500, 3300, 1150, 690)
+        _FarGroupTint ("먼 별무리의 색", Color) = (0.79, 0.85, 0.94, 1)
+        _TwinkleStrength ("별빛이 반짝이는 강도", Range(0, 1)) = 0.32
+        _TwinkleSpeed ("별빛이 반짝이는 속도", Range(0, 3)) = 1
+        _SpaceColor ("우주 바탕색", Color) = (0.005, 0.012, 0.022, 1)
+        [NoScaleOffset] _BurstTex ("빅뱅 발광", 2D) = "black" {}
+        _BurstIntensity ("빅뱅 밝기", Range(0, 8)) = 1.45
+        _BurstPulseStrength ("빅뱅 빛결의 강도", Range(0, 0.95)) = 0.52
+        _BurstPulseSpeed ("빅뱅 빛결이 퍼지는 속도", Range(0, 3)) = 1
+        _BurstFogColor ("빅뱅이 비추는 성운의 색", Color) = (0.38, 0.60, 0.86, 1)
+        _BurstScatter ("성운에 번지는 빅뱅 빛의 강도", Range(0, 2)) = 0.68
+        _BurstScatterReach ("빅뱅 빛이 닿는 거리 (발광 반폭 배수)", Range(0.2, 2)) = 0.9
+        _HaloStrength ("중간 깊이 성운에 번지는 빅뱅 후광", Range(0, 2)) = 0.65
+        [NoScaleOffset] _NoiseTex ("성운 입체 노이즈", 3D) = "" {}
+        _FogShadow ("성운의 그늘진 색", Color) = (0.09, 0.24, 0.31, 1)
+        _FogLight ("성운의 밝은 색", Color) = (0.28, 0.46, 0.49, 1)
+        _FogDensity ("성운 밀도", Range(0, 4)) = 0.78
+        _VolumeFill ("성운 사이에 넓게 깔리는 안개의 밀도", Range(0, 1)) = 0.22
+        _VeilCenter ("전경 안개 중심 (XYZ, 구 반지름 단위)", Vector) = (0.087, 0.45, -0.211, 0)
+        _VeilRadii ("전경 안개 반폭·반높이·반길이 (구 반지름 단위)", Vector) = (0.047, 0.22, 0.19, 0)
+        _VeilDensity ("빅뱅 앞을 지나는 안개의 밀도", Range(0, 7)) = 5.6
+        _DustIntensity ("중간 깊이 먼지의 밝기", Range(0, 3)) = 1
+        _DustSize ("중간 깊이 먼지의 크기 배율", Range(0.5, 2)) = 1
+        _DustTint ("중간 깊이 먼지의 색", Color) = (0.56, 0.68, 0.67, 1)
+        _WispScale ("성운 무늬 배율", Range(0.3, 3)) = 1
+        _DriftSpeed ("성운이 흐르는 속도", Range(0, 3)) = 0.4
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" }
+        ZWrite Off ZTest Always Cull Off
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+        TEXTURE2D(_StarTex); SAMPLER(sampler_StarTex);
+        TEXTURE2D(_BurstTex); SAMPLER(sampler_BurstTex);
+        TEXTURE3D(_NoiseTex); SAMPLER(sampler_NoiseTex);
+        TEXTURE2D(_MapTestFog);
+
+        CBUFFER_START(UnityPerMaterial)
+            float4 _StarTint, _SpaceColor, _FogShadow, _FogLight, _BurstFogColor;
+            float4 _VeilCenter, _VeilRadii, _DustTint;
+            float4 _FarGroupBounds, _FarGroupTint;
+            float _StarIntensity, _BurstIntensity, _FogDensity, _WispScale, _DriftSpeed;
+            float _TwinkleStrength, _TwinkleSpeed, _BurstPulseStrength, _BurstPulseSpeed;
+            float _VolumeFill, _BurstScatter, _BurstScatterReach, _VeilDensity;
+            float _HaloStrength, _DustIntensity, _DustSize, _FarGroupIntensity;
+            float _DistantStars;
+        CBUFFER_END
+        float4 _MapSphere, _StarLayer, _BurstLayer;
+        float _FogSteps, _SpaceTime;
+
+        struct Varyings
+        {
+            float4 positionCS : SV_POSITION;
+            float2 uv : TEXCOORD0;
+        };
+
+        Varyings Vert(uint vertexID : SV_VertexID)
+        {
+            Varyings result;
+            result.positionCS = GetFullScreenTriangleVertexPosition(vertexID);
+            result.uv = GetFullScreenTriangleTexCoord(vertexID);
+            return result;
+        }
+
+        void WorldRay(float2 uv, out float3 origin, out float3 direction)
+        {
+            origin = ComputeWorldSpacePosition(uv, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP);
+            #if UNITY_REVERSED_Z
+            const float farDepth = 0.0;
+            #else
+            const float farDepth = 1.0;
+            #endif
+            float3 farPoint = ComputeWorldSpacePosition(uv, farDepth, UNITY_MATRIX_I_VP);
+            direction = normalize(farPoint - origin);
+        }
+
+        // 평행하거나 카메라 뒤에 있는 평면은 광선에 보이지 않는다.
+        float PlaneDistance(float3 origin, float3 direction, float height)
+        {
+            return abs(direction.y) > 0.00001 ? (height - origin.y) / direction.y : -1.0;
+        }
+
+        // 구 중심 기준 좌표를 반지름 단위로 받아 크기를 조절해도 같은 무늬를 유지한다.
+        float2 SampleWisp(float3 local, float3 bendDrift, float3 broadDrift, float3 detailDrift, float3 inverseVeilRadii)
+        {
+            float2 flow = float2(dot(local.xz, float2(0.84, 0.54)),
+                                 dot(local.xz, float2(-0.54, 0.84)));
+            float3 field = float3(flow.x, local.y, flow.y) * _WispScale;
+            float bend = SAMPLE_TEXTURE3D_LOD(_NoiseTex, sampler_NoiseTex,
+                field * float3(0.32, 0.35, 0.21) + bendDrift + float3(0.27, 0.38, 0.71), 0).r;
+            // 높이에 따라 결의 기울기가 달라져, 사선으로 보면 앞뒤의 안개 가닥이 서로 비껴간다.
+            field.z += (bend - 0.42) * 0.85 + field.y * (0.31 + field.x * 0.26);
+            float3 broadUV = field * float3(0.23, 0.34, 0.51) + broadDrift + float3(0.37, 0.52, 0.19);
+            float broad = SAMPLE_TEXTURE3D_LOD(_NoiseTex, sampler_NoiseTex, broadUV, 0).r;
+            float3 detailUV = field * float3(0.92, 0.42, 1.85) + detailDrift + float3(0.11, 0.49, 0.73);
+            float detail = SAMPLE_TEXTURE3D_LOD(_NoiseTex, sampler_NoiseTex,
+                detailUV, 0).r;
+            float ridge = smoothstep(0.35, 0.75, broad + (detail - 0.42) * 0.43);
+            float filament = smoothstep(0.3, 0.7, detail);
+
+            // 성운 가닥 사이에도 옅은 입자가 있고, 구의 바깥으로 갈수록 두 밀도가 함께 줄어든다.
+            float edge = 1.0 - smoothstep(0.3, 1.0, dot(local, local));
+            float haze = _VolumeFill * lerp(0.3, 1.0, smoothstep(0.23, 0.72, bend));
+            float strands = ridge * ridge * lerp(0.38, 1.18, filament);
+            float lit = smoothstep(0.39, 0.75, broad + (detail - 0.42) * 0.6);
+
+            // 전경의 가는 안개 한 줄기가 바깥쪽 섬광과 비스듬히 겹친다. 주변 성운의 결을 따라 휘어진다.
+            float3 veil = local - _VeilCenter.xyz;
+            veil.x += 0.28 * veil.z + 2.4 * veil.z * veil.z + (broad - 0.42) * 0.08;
+            veil *= inverseVeilRadii;
+            // 한쪽은 얇게 말리고 반대쪽은 풀어지도록, 중심선 양옆의 폭과 산란광을 다르게 준다.
+            veil.x *= lerp(0.8, 1.45, smoothstep(-0.3, 0.5, veil.x));
+            float envelope = saturate(1.0 - dot(veil, veil));
+            float veilDensity = _VeilDensity * envelope * envelope * lerp(0.64, 1.25, filament);
+            float density = haze + strands + veilDensity;
+            float veilLight = 0.05 + 0.58 * smoothstep(-0.3, 0.68, veil.x) + 0.22 * filament;
+            return float2(density * edge, lerp(lit, veilLight, veilDensity / max(density, 0.0001)));
+        }
+
+        float4 IntegrateFog(Varyings input) : SV_Target
+        {
+            float3 origin, direction;
+            WorldRay(input.uv, origin, direction);
+            float radius = _MapSphere.w;
+            float3 toCenter = _MapSphere.xyz - origin;
+            float along = dot(toCenter, direction);
+            float3 perpendicular = toCenter - along * direction;
+            float halfChordSquared = radius * radius - dot(perpendicular, perpendicular);
+            if (halfChordSquared <= 0.0 || radius <= 0.0 || _FogDensity <= 0.0)
+                return 0;
+
+            float halfChord = sqrt(halfChordSquared);
+            float start = max(0.0, along - halfChord);
+            float end = along + halfChord;
+            float starDistance = PlaneDistance(origin, direction, _StarLayer.z);
+            if (starDistance >= 0.0)
+                end = min(end, starDistance);
+            if (end <= start)
+                return 0;
+
+            float burstDistance = PlaneDistance(origin, direction, _BurstLayer.z);
+            int count = clamp((int)_FogSteps, 1, 96);
+            float stepSize = (end - start) / count;
+            float stepDensity = stepSize / radius * _FogDensity;
+            // 큰 안개가 휘어지는 방향과 그 위를 지나는 가는 결의 방향을 따로 정한다.
+            float flowTime = _SpaceTime * _DriftSpeed;
+            float3 bendDrift = float3(0.011, -0.003, 0.007) * flowTime;
+            float3 broadDrift = float3(0.020, 0.004, -0.014) * flowTime;
+            float3 detailDrift = float3(-0.031, 0.009, 0.042) * flowTime;
+            float3 burstCenter = (_BurstLayer.xzy - _MapSphere.xyz) / radius;
+            float scatterRadius = max(_BurstLayer.w * _BurstScatterReach / radius, 0.001);
+            float inverseScatterRadiusSq = rcp(scatterRadius * scatterRadius);
+            float3 inverseVeilRadii = rcp(max(_VeilRadii.xyz, 0.001));
+            float depth = 0.0;
+            float frontDepth = 0.0;
+            float litScatter = 0.0;
+            float burstScatter = 0.0;
+            float transmission = 1.0;
+            [loop] for (int i = 0; i < count; i++)
+            {
+                float sampleStart = start + i * stepSize;
+                float3 local = (direction * (sampleStart + stepSize * 0.5) - toCenter) / radius;
+                float2 wisp = SampleWisp(local, bendDrift, broadDrift, detailDrift, inverseVeilRadii);
+                float sampleDepth = wisp.x * stepDensity;
+                float stepTransmission = exp(-sampleDepth);
+                float visibleScatter = transmission * (1.0 - stepTransmission);
+                litScatter += visibleScatter * wisp.y;
+                // 빅뱅에 가까운 입자만 푸른빛을 받는다. 그 빛도 앞쪽 안개를 지나 카메라에 닿는다.
+                float3 fromBurst = local - burstCenter;
+                float proximity = saturate(1.0 - dot(fromBurst, fromBurst) * inverseScatterRadiusSq);
+                // 더 멀리 번지는 빛은 성운의 결을 드러낸다. 빛 자체가 새 안개를 더하지는 않는다.
+                float3 haloOffset = float3(fromBurst.x - 0.24 * fromBurst.y, fromBurst.y, fromBurst.z)
+                                  * float3(0.69, 0.48, 0.77);
+                float halo = saturate(1.0 - dot(haloOffset, haloOffset) * inverseScatterRadiusSq);
+                burstScatter += visibleScatter * (proximity * proximity
+                    + _HaloStrength * halo * halo * lerp(0.19, 0.8, wisp.y));
+                transmission *= stepTransmission;
+                depth += sampleDepth;
+                // 빅뱅 평면을 가로지르는 구간은 앞쪽 길이만 감쇠에 포함한다.
+                frontDepth += sampleDepth * saturate((burstDistance - sampleStart) / stepSize);
+            }
+            return float4(depth, frontDepth, litScatter, burstScatter);
+        }
+
+        float StarTwinkle(float2 starUV)
+        {
+            // 두 무늬 모두 한 타일에 정수 주기가 들어가므로 가장자리의 별도 부드럽게 반짝인다.
+            float2 tile = frac(starUV);
+            float time = _SpaceTime * _TwinkleSpeed;
+            float2 phases = TWO_PI * float2(dot(tile, float2(23.0, 17.0)), dot(tile, float2(-11.0, 31.0)));
+            float2 waves = sin(phases + time * float2(1.53, -2.17));
+            return 1.0 + _TwinkleStrength * smoothstep(0.0, 1.0, time) * dot(waves, float2(0.63, 0.37));
+        }
+
+        float3 DistantStarfield(float3 direction)
+        {
+            // 각 축에 수직인 면에 시선을 투영하고, 정면에 가까운 면의 비중을 높인다.
+            float3 weights = direction * direction;
+            weights *= weights;
+            weights /= weights.x + weights.y + weights.z;
+            // 시선이 거의 스치는 면은 가중치가 낮으므로 투영 분모를 제한한다.
+            float3 planeDistance = max(abs(direction), 0.15);
+            float3 sky = direction * 0.62;
+            float2 uvX = sky.zy / planeDistance.x + float2(0.21, 0.43) * sign(direction.x);
+            float2 uvY = sky.xz / planeDistance.y + float2(0.37, 0.59) * sign(direction.y);
+            float2 uvZ = sky.xy / planeDistance.z + float2(0.73, 0.18) * sign(direction.z);
+            float3 alongX = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, uvX).rgb;
+            float3 alongY = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, uvY).rgb;
+            float3 alongZ = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, uvZ).rgb;
+            float3 stars = alongX * weights.x + alongY * weights.y + alongZ * weights.z;
+
+            // 필터링을 거친 별 가운데 밝은 별의 중심을 더 또렷하게 보인다.
+            float peak = max(stars.r, max(stars.g, stars.b));
+            float contrast = lerp(0.70, 1.75, smoothstep(0.03, 0.32, peak));
+            return stars * (contrast * StarTwinkle(sky.xz));
+        }
+
+        // 기존 별밭과 같은 월드 평면에서 밝은 점만 골라, 가장자리로 갈수록 드문 별무리를 만든다.
+        float3 FarStarGroup(float2 starPosition)
+        {
+            if (_FarGroupIntensity <= 0.0)
+                return 0;
+            float2 local = (starPosition - _FarGroupBounds.xy) / max(_FarGroupBounds.zw, 1.0);
+            local.y -= local.x * (0.20 + 0.16 * local.x);
+            local.x *= lerp(0.82, 1.16, smoothstep(-1.0, 0.9, local.x));
+            float mask = 1.0 - smoothstep(0.035, 1.0, dot(local, local));
+            float2 uv = (starPosition - _MapSphere.xz) * (1.3 / max(_StarLayer.w, 1.0)) + float2(0.37, 0.61);
+            // 별무리의 경계에서도 같은 밉을 고르도록 분기 전에 화면 미분을 계산한다.
+            float2 uvDx = ddx(uv);
+            float2 uvDy = ddy(uv);
+            [branch] if (mask <= 0.0)
+                return 0;
+            float3 sampleColor = SAMPLE_TEXTURE2D_GRAD(_StarTex, sampler_StarTex, uv, uvDx, uvDy).rgb;
+            float brightness = dot(sampleColor, float3(0.2126, 0.7152, 0.0722));
+            float selected = brightness * smoothstep(0.004, 0.048, brightness);
+            return _FarGroupTint.rgb * (_FarGroupIntensity * selected * mask * lerp(1.0, StarTwinkle(uv), 0.5));
+        }
+
+        float BurstPulse(float2 burstLocal)
+        {
+            float time = _SpaceTime * _BurstPulseSpeed;
+            float radius = length(burstLocal);
+            float core = 1.0 - smoothstep(0.055, 0.27, radius);
+            // 중심을 고정하고 가닥의 방향에 따라 빛이 도착하는 시점을 조금씩 달리한다.
+            float2 heading = burstLocal * rsqrt(dot(burstLocal, burstLocal) + 0.012);
+            float bend = heading.x * heading.y * 3.6 + dot(heading, float2(0.57, -0.83));
+            float ribbons = 0.66 * sin(radius * 13.0 + bend - time * 1.75)
+                          + 0.34 * sin(radius * 24.0 - bend * 1.8 - time * 2.45);
+            float breath = 0.47 * sin(time * 1.36);
+            return 1.0 + _BurstPulseStrength * smoothstep(0.0, 1.0, time) * lerp(ribbons, breath, core);
+        }
+
+        // 광선에서 작은 입체 먼지까지의 최단 거리로 밝기를 구한다. 두 번째 값은 밝기로 가중한 깊이다.
+        float2 DustMote(float3 toMote, float3 direction, float radius, float brightness)
+        {
+            float distanceAlong = max(0.0, dot(toMote, direction));
+            float3 miss = toMote - direction * distanceAlong;
+            float slant = dot(miss, float3(0.8, 0.36, -0.48));
+            float distanceSquared = dot(miss, miss) - 0.67 * slant * slant;
+            float profile = saturate(1.0 - distanceSquared / (radius * radius));
+            float light = brightness * profile * profile;
+            return float2(light, light * distanceAlong);
+        }
+
+        float3 MidDepthDust(float3 origin, float3 direction, float burstDistance, float frontDepth)
+        {
+            if (_DustIntensity <= 0.0 || _MapSphere.w <= 0.0)
+                return 0;
+            float3 eye = (origin - _MapSphere.xyz) / _MapSphere.w;
+            float drift = sin(_SpaceTime * _DriftSpeed * 0.23);
+            float3 toGroup = float3(0.004 * drift, 0.24, -0.02 - 0.003 * drift) - eye;
+            float groupDistance = max(0.0, dot(toGroup, direction));
+            float3 separation = toGroup - direction * groupDistance;
+            if (dot(separation, separation) > 0.10)
+                return 0;
+
+            // 두 묶음의 입자를 서로 다른 높이와 간격에 두어 카메라 이동 시 별밭과 분리되어 보인다.
+            float size = max(_DustSize, 0.01);
+            float2 dust = DustMote(toGroup + float3(-0.220, -0.011,  0.028), direction, 0.0072 * size, 0.92);
+            dust += DustMote(toGroup + float3(-0.196,  0.004,  0.016), direction, 0.0048 * size, 0.73);
+            dust += DustMote(toGroup + float3(-0.231, -0.026,  0.002), direction, 0.0039 * size, 0.68);
+            dust += DustMote(toGroup + float3(-0.175,  0.020, -0.004), direction, 0.0032 * size, 0.48);
+            dust += DustMote(toGroup + float3( 0.201,  0.042, -0.140), direction, 0.0061 * size, 0.80);
+            dust += DustMote(toGroup + float3( 0.235,  0.018, -0.110), direction, 0.0041 * size, 0.60);
+            if (dust.x <= 0.0)
+                return 0;
+
+            // 빅뱅 앞의 광학 깊이 중, 구에 진입해 먼지까지 지난 거리의 비율만큼 감쇠한다.
+            float along = dot(-eye, direction);
+            float3 closest = eye + direction * along;
+            float entry = max(0.0, along - sqrt(saturate(1.0 - dot(closest, closest))));
+            float fraction = saturate((dust.y / dust.x - entry) / max(0.001, burstDistance / _MapSphere.w - entry));
+            return _DustTint.rgb * (_DustIntensity * dust.x * exp(-frontDepth * fraction));
+        }
+
+        float4 CompositeSpace(Varyings input) : SV_Target
+        {
+            float3 origin, direction;
+            WorldRay(input.uv, origin, direction);
+            float4 fog = SAMPLE_TEXTURE2D_LOD(_MapTestFog, sampler_LinearClamp, input.uv, 0);
+
+            float3 stars;
+            [branch] if (_DistantStars > 0.5)
+            {
+                stars = DistantStarfield(direction);
+            }
+            else
+            {
+                float starDistance = PlaneDistance(origin, direction, _StarLayer.z);
+                float2 starPosition = origin.xz + max(0.0, starDistance) * direction.xz;
+                float2 starUV = (starPosition - _MapSphere.xz - _StarLayer.xy) / max(_StarLayer.w, 0.001) + 0.5;
+                stars = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, starUV).rgb * StarTwinkle(starUV);
+                stars = (stars + FarStarGroup(starPosition)) * step(0.0, starDistance);
+            }
+            float3 background = _SpaceColor.rgb + stars * _StarTint.rgb * _StarIntensity;
+
+            float burstDistance = PlaneDistance(origin, direction, _BurstLayer.z);
+            float2 burstPosition = origin.xz + max(0.0, burstDistance) * direction.xz;
+            float2 burstLocal = (burstPosition - _BurstLayer.xy) / max(_BurstLayer.w, 0.001);
+            float2 burstUV = burstLocal * 0.5 + 0.5;
+            float3 burst = SAMPLE_TEXTURE2D(_BurstTex, sampler_BurstTex, burstUV).rgb;
+            float borderFade = 1.0 - smoothstep(0.86, 1.0, max(abs(burstLocal.x), abs(burstLocal.y)));
+            burst *= borderFade * _BurstIntensity * step(0.0, burstDistance) * BurstPulse(burstLocal);
+
+            float transmission = exp(-fog.x);
+            float3 scatter = _FogShadow.rgb * (1.0 - transmission) + (_FogLight.rgb - _FogShadow.rgb) * fog.z;
+            scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w);
+            float3 dust = MidDepthDust(origin, direction, burstDistance, fog.y);
+            return float4(background * transmission + burst * exp(-fog.y) + scatter + dust, 1.0);
+        }
+        ENDHLSL
+
+        Pass
+        {
+            Name "IntegrateFog"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment IntegrateFog
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "CompositeSpace"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment CompositeSpace
+            ENDHLSL
+        }
+    }
+}

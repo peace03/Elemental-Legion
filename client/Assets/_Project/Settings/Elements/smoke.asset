@@ -16,8 +16,10 @@ MonoBehaviour:
   style: 3
   body: {fileID: 2100000, guid: 7bd9c0f83283f3e4da6db52473e80399, type: 2}
   solidUnitBody: {fileID: 0}
+  unitBodyOverride: {fileID: 2100000, guid: b0228ec5f4225697b226ff05063aebee, type: 2}
   particleBody: 1
   particles: {fileID: 2100000, guid: b6fdbd7f456752945b6a3cf7ee5c09da, type: 2}
+  bodyParticleOverride: {fileID: 2100000, guid: 048e19b9f5265101a4fb6e11ac2df9a1, type: 2}
   mesh: {fileID: 4300000, guid: af7a291c41f6aea44bcbc95412f74adf, type: 2}
   fragmentMesh: {fileID: 4300000, guid: a7b6ca3755b93bc45888ebd9183c7fe3, type: 2}
   tint: {r: 0.65, g: 0.7, b: 0.76, a: 1}

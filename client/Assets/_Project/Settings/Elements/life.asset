@@ -16,6 +16,7 @@ MonoBehaviour:
   style: 13
   body: {fileID: 2100000, guid: 0ecea7adf1968d149b7f81f0f9e840e3, type: 2}
   solidUnitBody: {fileID: 2100000, guid: efc394782dac8ca438b67619ea7e0a10, type: 2}
+  unitBodyOverride: {fileID: 2100000, guid: 1770c536795f599691b85ff26c782ba1, type: 2}
   particleBody: 0
   particles: {fileID: 2100000, guid: 25e30191f2e8a244986f259581054f65, type: 2}
   mesh: {fileID: 4300000, guid: 9a8cd241130e8e04dbb1a092af93281e, type: 2}

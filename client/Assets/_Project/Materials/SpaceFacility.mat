@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: SpaceFacility
+  m_Shader: {fileID: 4800000, guid: 765f01b25e38409ebdcbbbb602d6c6ef, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties:
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _NucleusBrassMap:
+        m_Texture: {fileID: 2800000, guid: d30faf6502434201a2ca00bb6f407c0a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NucleusSteelMap:
+        m_Texture: {fileID: 2800000, guid: 68adc3a64d4743849f90875779c147c3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _NucleusTextureStrength: 1
+    - _SpaceCoreBoost: 0.82
+    m_Colors:
+    - _SpaceAlloy: {r: 0.27, g: 0.34, b: 0.43, a: 1}
+    - _SpaceBrass: {r: 0.84, g: 0.59, b: 0.32, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
