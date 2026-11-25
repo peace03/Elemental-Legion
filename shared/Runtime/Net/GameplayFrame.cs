@@ -71,6 +71,7 @@ namespace ElementalLegion.Shared.Net
         public byte RecallSquad { get; internal set; }
         public long RecallEndTick { get; internal set; }
         public long RecallReadyTick { get; internal set; }
+        public EvacuationView Evacuation { get; internal set; }
         public ReadOnlySpan<System.Numerics.Vector2> RecallArrivalSlots => RecallSlotBuffer.AsSpan(0,RecallSlotCount);
         public IReadOnlyList<PlayerStanding> Standings { get; }
         public IReadOnlyList<OwnerColorView> OwnerColors { get; }
@@ -99,7 +100,7 @@ namespace ElementalLegion.Shared.Net
             OwnBuildingCount=0;BattleWins=0;FocusAnchor=1;StandingBuffer.Clear();OwnerColorBuffer.Clear();TrainingQueueBuffer.Clear();
             Journey=default;
             Array.Clear(SquadBuffer,0,SquadBuffer.Length);
-            RecallSquad=0;RecallEndTick=RecallReadyTick=0;RecallSlotCount=0;
+            RecallSquad=0;RecallEndTick=RecallReadyTick=0;RecallSlotCount=0;Evacuation=default;
             TrainingTargetSquad=0;
             Array.Clear(Composition,0,Composition.Length);
         }

@@ -33,6 +33,7 @@ public static class WorldSaveMigration
         JObject targetData = WorldCheckpointUpgrade.ParseJson(targetJson);
         var targetRules = new GameRules(new GameDataDocument(targetJson));
         bool currentRulesMatch = OnlyCompatibleSettingsChanged(sourceData, targetData);
+        bool previousMapRulesMatch = LegacyMapRulesCompatible(sourceData, targetData);
         bool facilityRulesMatch = FacilityRulesCompatible(sourceData, targetData);
         WorldCheckpointUpgrade.LegacyRules? legacyRules = null;
         string[] files = Directory.GetFiles(source).Order(StringComparer.Ordinal).ToArray();
@@ -73,9 +74,17 @@ public static class WorldSaveMigration
                             throw new InvalidDataException("저장된 월드가 없습니다.");
                         before = current;
                         ValidateCurrentHashes(wrapper, current, sourceHash);
-                        if ((int)current["SchemaVersion"]! == 3 && facilityRulesMatch)
+                        int schema = (int)current["SchemaVersion"]!;
+                        if (schema == 3 && facilityRulesMatch)
                             payload["World"] = WorldCheckpointUpgrade.UpgradeFacilitySchema(current, sourceRules, targetRules);
-                        else if ((int)current["SchemaVersion"]! == WorldCheckpoint.CurrentSchema && currentRulesMatch)
+                        else if (schema == 4 && current["LayoutVersion"] == null && previousMapRulesMatch)
+                        {
+                            // 기존 좌표·개체·수급 일정을 옮기지 않고 구형 지도에서 이어서 플레이한다.
+                            current["SchemaVersion"] = WorldCheckpoint.CurrentSchema;
+                            current["LayoutVersion"] = 0;
+                            current["DataHash"] = targetRules.DataHash;
+                        }
+                        else if (schema == WorldCheckpoint.CurrentSchema && currentRulesMatch)
                             current["DataHash"] = targetRules.DataHash;
                         else
                             throw new InvalidDataException("저장 스키마와 게임 데이터가 지원하는 이관 범위에 맞지 않습니다.");
@@ -138,9 +147,29 @@ public static class WorldSaveMigration
     private static void RemoveCompatibleSettings(JObject data)
     {
         // 탐색 설정과 새 처치의 처리 방식은 기존 핵·후보의 타이머를 바꾸지 않는다.
-        foreach (string path in new[] { "neutral.walkSpacingSeconds", "economy.opening.explorationBundlesPerMinute",
+        foreach (string path in new[] { "neutral.walkSpacingSeconds", "economy.mapCoreWalkSpacingSeconds", "mainWorldLayout.openingRouteSeconds",
+                     "economy.opening.explorationBundlesPerMinute",
                      "economy.opening.explorationCoreLifetimeSeconds", "economy.pvpRecovery.instant" })
             data.SelectToken(path)?.Parent?.Remove();
+    }
+
+    private static bool LegacyMapRulesCompatible(JObject source, JObject target)
+    {
+        var before = (JObject)source.DeepClone();
+        var after = (JObject)target.DeepClone();
+        RemoveMainWorldAdditions(before);
+        RemoveMainWorldAdditions(after);
+        return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
+    }
+
+    private static void RemoveMainWorldAdditions(JObject data)
+    {
+        data.Remove("mainWorldLayout");
+        data.SelectToken("legion.defenseAlarm.firstWarningSeconds")?.Parent?.Remove();
+        data.SelectToken("legion.evacuation")?.Parent?.Remove();
+        if (data.SelectToken("_meta.placeholderPaths") is JArray paths)
+            foreach (JToken path in paths.Where(path => (string?)path is "mainWorldLayout" or "legion.defenseAlarm.firstWarningSeconds" or "legion.evacuation.castSeconds").ToArray())
+                path.Remove();
     }
 
     private static bool FacilityRulesCompatible(JObject source, JObject target)
@@ -152,6 +181,8 @@ public static class WorldSaveMigration
         var after = (JObject)target.DeepClone();
         RemoveCompatibleSettings(before);
         RemoveCompatibleSettings(after);
+        RemoveMainWorldAdditions(before);
+        RemoveMainWorldAdditions(after);
         string[] changed = ["_meta", QuickTransferCountPath, "world.roomMapSizeAtTwoPlayers",
             "buildings.collector.production", "facilityUpgrades", "population.max"];
         foreach (string path in changed)

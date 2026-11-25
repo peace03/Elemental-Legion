@@ -13,6 +13,7 @@ public sealed partial class UdpGameServer : IDisposable
     internal NetworkLoadTrace? LoadTrace { get; init; }
     private readonly GameRules rules;
     private readonly NetworkSettings settings;
+    private readonly bool mainMapEnabled;
     private readonly NetManager manager;
     private readonly NetDataWriter writer = new();
     private sealed class Session
@@ -45,11 +46,12 @@ public sealed partial class UdpGameServer : IDisposable
 
     public UdpGameServer(GameRules rules, NetworkSettings settings, string scenario = "normal",
         NetworkWorld? restored = null, IAccountStore? accounts = null, Dictionary<string, int>? owners = null,
-        LanRoomOptions? room = null)
+        LanRoomOptions? room = null, bool mainMap = false)
     {
         this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
-        Simulation = restored ?? new NetworkWorld(rules, settings, scenario, waitingRoom: room != null);
+        mainMapEnabled = mainMap && scenario == "normal";
+        Simulation = restored ?? new NetworkWorld(rules, settings, scenario, waitingRoom: room != null, mainMap: mainMapEnabled);
         accountStore = accounts ?? (room == null ? null : new LanAccounts());
         accountOwners = owners ?? new Dictionary<string, int>();
         lanRoom = room;

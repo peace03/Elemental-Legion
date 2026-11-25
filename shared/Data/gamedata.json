@@ -17,6 +17,9 @@
       "training.maxBatchCount",
       "legion.recall.cooldownSeconds",
       "legion.defenseAlarm.repeatSeconds",
+      "legion.defenseAlarm.firstWarningSeconds",
+      "legion.evacuation.castSeconds",
+      "mainWorldLayout",
       "buildings.base.incomingDamagePerSecond",
       "economy.pvpRecovery",
       "neutral.opening",
@@ -104,10 +107,18 @@
     "obstacles": "buildings_only"
   },
 
+  "mainWorldLayout": {
+    "settlementOffset": 16,
+    "retreatOffset": 64,
+    "obstacleOffsetRatio": 0.22,
+    "obstacleRadius": 65
+  },
+
   "legion": {
     "squads": { "fieldCount": 3, "quickTransferCount": 3 },
     "garrisonRadius": 25,
-    "defenseAlarm": { "repeatSeconds": 5 },
+    "defenseAlarm": { "repeatSeconds": 5, "firstWarningSeconds": 15 },
+    "evacuation": { "castSeconds": 3 },
     "leashDistance": 6.0,
     "formation": {
       "meleeFront": true,
@@ -160,6 +171,7 @@
     "overPopulationBecomesCore": true,
     "conversionOwner": "last_hit",
     "mapCoreSpawnPerPlayerPerMinute": 20,
+    "mapCoreWalkSpacingSeconds": 10,
     "targetNewUnitShare": {
       "_comment": "점검 지표. 새로 얻은 유닛 중 양성과 전향의 비율 목표",
       "trained": 0.4,
@@ -382,7 +394,7 @@
   ],
 
   "neutral": {
-    "walkSpacingSeconds": 30,
+    "walkSpacingSeconds": 20,
     "opening": { "firstNatureMinDistance": 35, "firstNatureMaxDistance": 70, "nextGroupMinDistance": 70, "nextGroupMaxDistance": 140 },
     "attackMultiplier": 0.6,
     "attackMultiplierAfterConversion": 1.0,

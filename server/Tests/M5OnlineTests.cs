@@ -58,7 +58,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
         WebApplication? app = null;
         try
         {
-            app = OnlineGameServer.Build(rules, settings, 0, certificate, directory, timeProvider: time, persistentWorldTitle: "상시 월드");
+            app = OnlineGameServer.Build(rules, settings, 0, certificate, directory, timeProvider: time, persistentWorldTitle: "상시 월드", mainMap: true);
             await app.StartAsync(cancellation);
             var address = Address(app);
             using var untrusted = new HttpClient { BaseAddress = address };
@@ -105,6 +105,8 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
 
             using ClientWebSocket guestSocket = await Connect(await Ticket(guest), roomId);
             await ReadUntil(guestSocket, PacketKind.LobbyState);
+            await Send(guestSocket, [43, 1, 0, 0, 0, 1, 0]); // 이전 정착 선택 메시지
+            Assert.Equal((byte)LobbyError.InvalidPacket, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
             await Send(guestSocket, [(byte)PacketKind.LobbyStart]);
             Assert.Equal(1, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
             await Send(guestSocket, [(byte)PacketKind.LobbyReady, (byte)rules.StartingElements[0], 1]);
@@ -217,7 +219,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
                 Assert.Equal("임시 방의 메시지", report.RootElement.GetProperty("Text").GetString());
                 Assert.Equal("신고 사유", report.RootElement.GetProperty("Reason").GetString());
             }
-            app = OnlineGameServer.Build(rules, settings, 0, certificate, directory, persistentWorldTitle: "상시 월드");
+            app = OnlineGameServer.Build(rules, settings, 0, certificate, directory, persistentWorldTitle: "상시 월드", mainMap: true);
             await app.StartAsync(cancellation);
             address = Address(app);
             using ClientWebSocket restarted = await Connect(await Ticket(host), roomId);
@@ -274,6 +276,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
                     received?.Invoke(message.Count);
                     Assert.True(OnlineFrame.TryRead(buffer, message.Count, out ulong generation, out byte[] packet));
                     Assert.Equal(0UL, generation);
+                    Assert.NotEqual(42, packet[0]); // 제거된 정착 후보 메시지 ID
                     if (packet[0] == (byte)kind) return packet;
                 }
             }

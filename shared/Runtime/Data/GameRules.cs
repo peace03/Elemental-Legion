@@ -100,6 +100,11 @@ namespace ElementalLegion.Shared.Data
         public float MapSize { get; private set; }
         public int RoomPlayers { get; private set; }
         public float RoomMinBaseDistance { get; }
+        public float MainMapSettlementOffset { get; }
+        public float MainMapRetreatOffset { get; }
+        public float MainMapObstacleOffsetRatio { get; }
+        public float MainMapObstacleRadius { get; }
+        public bool HasMainMap => MainMapSettlementOffset > 0;
         private readonly float worldMapSize, roomMapSizeAtTwoPlayers, roomGroupsPerSquareKm;
         public float LegionSpeed { get; }
         public float VisionRadius { get; }
@@ -132,6 +137,8 @@ namespace ElementalLegion.Shared.Data
         public long RecallCooldownTicks { get; }
         public bool RecallCancelOnHit { get; }
         public long DefenseAlarmRepeatTicks { get; }
+        public long SiegeWarningTicks { get; }
+        public long EvacuationCastTicks { get; }
         public float BaseIncomingDamagePerSecond { get; }
         public bool PvpConversionInstant { get; }
         public long PvpRecoveryLifetimeTicks { get; }
@@ -182,9 +189,11 @@ namespace ElementalLegion.Shared.Data
         public double NeutralEnergyGroupRatio { get; }
         public float NeutralEnergyZoneFraction { get; }
         public int MapCoreSpawnPerPlayerPerMinute { get; }
+        public double MapCoreWalkSpacingSeconds { get; }
         public float BuildRadius { get; }
         public float BuildGridSize { get; }
         public float CollectRadius { get; }
+        public int CollectorSlots { get; }
         public long CollectorIntervalTicks { get; }
         public int CollectorCoresPerCycle { get; }
         public float TowerRange { get; }
@@ -213,6 +222,15 @@ namespace ElementalLegion.Shared.Data
             MapSize = worldMapSize = Positive(root, "world.mapSize");
             roomMapSizeAtTwoPlayers = Positive(root, "world.roomMapSizeAtTwoPlayers");
             RoomMinBaseDistance = Positive(root, "spawn.roomMinBaseDistance");
+            if (root["mainWorldLayout"] != null)
+            {
+                MainMapSettlementOffset = Positive(root, "mainWorldLayout.settlementOffset");
+                MainMapRetreatOffset = Positive(root, "mainWorldLayout.retreatOffset");
+                MainMapObstacleOffsetRatio = (float)Ratio(root, "mainWorldLayout.obstacleOffsetRatio");
+                MainMapObstacleRadius = Positive(root, "mainWorldLayout.obstacleRadius");
+                if (MainMapSettlementOffset >= MainMapRetreatOffset || MainMapObstacleOffsetRatio <= 0 || MainMapObstacleOffsetRatio >= .5f)
+                    throw Invalid("mainWorldLayout", "뒤쪽 후보는 정착지 밖에 있어야 하며 장애물은 맵 중앙과 경계 사이에 있어야 합니다.");
+            }
             LegionSpeed = Positive(root, "world.legionSpeed");
             VisionRadius = Positive(root, "world.visionRadius");
             CameraVisionHalfSize = new Vector2(Positive(root, "world.battleCameraVision.halfWidth"),
@@ -269,6 +287,9 @@ namespace ElementalLegion.Shared.Data
             GhostUnitCoreRatio = (decimal)Ratio(root, "ghost.unitCoreRatio");
             GhostBuildingCoreFlat = Integer(root, "ghost.buildingCoreFlat", 0);
             MapCoreSpawnPerPlayerPerMinute = Integer(root, "economy.mapCoreSpawnPerPlayerPerMinute", 0, (int)Math.Min(int.MaxValue, 60L * TickRate));
+            MapCoreWalkSpacingSeconds = Number(root, "economy.mapCoreWalkSpacingSeconds");
+            if (MapCoreWalkSpacingSeconds <= 0 || MapCoreWalkSpacingSeconds * LegionSpeed > float.MaxValue)
+                throw Invalid("economy.mapCoreWalkSpacingSeconds", "이동 시간이 양수이고 환산 거리가 유한해야 합니다.");
             MaxPlayers = Integer(root, "server.maxPlayers", 1, 63);
             CommandRateLimit = Integer(root, "server.commandRateLimitPerSecond", 1);
             MaxPopulation = Integer(root, "population.max", 1, Net.Protocol.MaxUnits);
@@ -287,6 +308,10 @@ namespace ElementalLegion.Shared.Data
             if (cancelOnHit.Type != JTokenType.Boolean) throw Invalid("legion.recall.cancelOnHit", "불리언이 필요합니다.");
             RecallCancelOnHit = cancelOnHit.Value<bool>();
             DefenseAlarmRepeatTicks = PositiveTicks(root, "legion.defenseAlarm.repeatSeconds", TickRate);
+            const string warningSeconds = "legion.defenseAlarm.firstWarningSeconds";
+            const string evacuationSeconds = "legion.evacuation.castSeconds";
+            SiegeWarningTicks = HasMainMap || root.SelectToken(warningSeconds) != null ? PositiveTicks(root, warningSeconds, TickRate) : 0;
+            EvacuationCastTicks = HasMainMap || root.SelectToken(evacuationSeconds) != null ? PositiveTicks(root, evacuationSeconds, TickRate) : 0;
             BaseIncomingDamagePerSecond = Positive(root, "buildings.base.incomingDamagePerSecond");
             const string instantPath = "economy.pvpRecovery.instant";
             JToken instant = root.SelectToken(instantPath);
@@ -421,9 +446,9 @@ namespace ElementalLegion.Shared.Data
             StartingElements = starting.AsReadOnly();
 
             var inherited = new HashSet<string>(StringComparer.Ordinal);
-            // 본진, 포집기, 두 양성소와 자기권은 소유자마다 하나씩 지을 수 있다.
-            int towerCapacity = Net.GameplayCodec.MaxBuildings / MaxPlayers - 5;
-            int previousCap = 0, previousLevel = 0;
+            // 건물 프레임에는 본진, 양성소 두 종류, 자기권과 포집기 최소 한 대의 자리를 남긴다.
+            int buildingCapacity = Net.GameplayCodec.MaxBuildings / MaxPlayers;
+            int previousCap = 0, previousLevel = 0, maximumTowerSlots = 0;
             foreach (JToken level in Array(root, "baseLevels"))
             {
                 int number = Integer(level, "level", 1);
@@ -433,13 +458,17 @@ namespace ElementalLegion.Shared.Data
                 populationCaps.Add(number, cap);
                 garrisonCaps.Add(number, Integer(level, "garrisonCap", 0, cap));
                 upgradeCosts.Add(number, Integer(level, "upgradeCost", 0));
-                towerSlots.Add(number, Integer(root, $"baseLevels[{number - 1}].towerSlots", 0, towerCapacity));
+                int slots = Integer(root, $"baseLevels[{number - 1}].towerSlots", 0, buildingCapacity - 5);
+                towerSlots.Add(number, slots);
+                maximumTowerSlots = Math.Max(maximumTowerSlots, slots);
                 unlocks.Add(number, new HashSet<string>(inherited, StringComparer.Ordinal));
                 previousLevel = number;
                 previousCap = cap;
             }
             if (previousLevel == 0 || previousCap != MaxPopulation) throw Invalid("baseLevels", "최대 인구 레벨이 없습니다.");
             MaxBaseLevel = previousLevel;
+            // 철수 전후의 시설 두 세트와 본진 한 개가 참가자별 프레임 몫에 들어가게 한다.
+            CollectorSlots = Math.Max(1, (buildingCapacity - 1) / 2 - 3 - maximumTowerSlots);
             if (StartUnitCount > PopulationCap(1) || StartGarrisonUnitCount > GarrisonCap(1))
                 throw Invalid("start", "시작 수량은 레벨 1의 인구와 수비 수용량 이하여야 합니다.");
             var reactions = new List<ReactionDefinition>();
@@ -535,6 +564,26 @@ namespace ElementalLegion.Shared.Data
             if (branch != FacilityUpgradeBranch.A || !TryGetFacilityUpgrade(kind, branch, rank, out FacilityUpgrade upgrade)) return cost;
             return Math.Max(1, (int)(((long)cost * (100 - (int)upgrade.Effect) + 99) / 100));
         }
+
+        /// <summary>양성 주문에 저장하는 공격력 보너스를 반환한다.</summary>
+        public float TrainingAttackBonus(BuildingKind forge, FacilityUpgradeBranch branch, int rank)
+            => branch == FacilityUpgradeBranch.B && TryGetFacilityUpgrade(forge, branch, rank, out FacilityUpgrade upgrade)
+                ? (float)(upgrade.Effect / 100) : 0;
+
+        /// <summary>수호 위성의 사거리와 상성·방어 적용 전 타격 피해를 반환한다.</summary>
+        public void GetTowerCombatStats(BuildingKind kind, int element, FacilityUpgradeBranch branch, int rank,
+            out float range, out float damage)
+        {
+            range = TowerRange;
+            float multiplier = TowerDamageMultiplier;
+            if (TryGetFacilityUpgrade(kind, branch, rank, out FacilityUpgrade upgrade))
+            {
+                if (branch == FacilityUpgradeBranch.A) range = (float)upgrade.Effect;
+                else multiplier = (float)upgrade.Effect;
+            }
+            damage = Elements[element].Attack * multiplier;
+        }
+
         public double TrainingSeconds(int element, int mainElement) => Elements[element].Group == ElementGroup.Energy
             ? EnergyTrainSeconds : NatureTrainSeconds - (element == mainElement ? mainElementTimeDiscountSeconds : 0);
         public int BaseCost(int element) => Elements[element].Group == ElementGroup.Nature ? NatureCost : EnergyCost;

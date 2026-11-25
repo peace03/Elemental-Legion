@@ -10,6 +10,28 @@ namespace ElementalLegion.Tests;
 public sealed class M5ProtocolTests
 {
     [Fact]
+    public void WelcomeRequiresAValidShape()
+    {
+        var writer = new NetDataWriter();
+        var key = new byte[Protocol.AccountKeyBytes];
+        foreach (bool account in new[] { false, true })
+        {
+            Protocol.WriteWelcome(writer, 1, 720, account, account ? key : null, 2, WorldMapLayout.CurrentVersion);
+            byte[] welcome = writer.CopyData();
+            Assert.True(Protocol.TryReadWelcome(new NetDataReader(welcome), out _, out bool resumed, out byte[] token,
+                out int players, out float size, out byte layout));
+            Assert.Equal(account, resumed);
+            if (account) Assert.Equal(key, token);
+            else Assert.Null(token);
+            Assert.Equal(2, players);
+            Assert.Equal(720, size);
+            Assert.Equal(WorldMapLayout.CurrentVersion, layout);
+            welcome[^1] = byte.MaxValue;
+            Assert.False(Protocol.TryReadWelcome(new NetDataReader(welcome), out _, out _, out _, out _, out _, out _));
+        }
+    }
+
+    [Fact]
     public void RoomRestoreUsesValidatedIdAndItsSavedPort()
     {
         string id = Guid.NewGuid().ToString("N");

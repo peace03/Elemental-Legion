@@ -69,8 +69,9 @@ namespace ElementalLegion.Shared.Sim
             {
                 if (SquadSystem.JoinedCount(world, player, 4) == 0) continue;
                 SquadState squad = player.Squads[3];
-                foreach (BuildingState building in world.Buildings)
+                for (int index = 0; index < world.ObstacleCount; index++)
                 {
+                    BuildingState building = world.ObstacleAt(index);
                     if (!building.BlocksMovement || Vector2.DistanceSquared(squad.Position, building.Position) >= Square(building.Radius)) continue;
                     Vector2 center = BuildingNavigation.ResolveCenter(world, squad.Position, player, world.Rules.GarrisonRadius, observedOnly: false);
                     if (center != squad.Position)
@@ -316,9 +317,12 @@ namespace ElementalLegion.Shared.Sim
         private static Vector2 ResolveSlot(WorldState world, Vector2 center, Vector2 slot)
         {
             if (slot == center) return slot;
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
+            {
+                BuildingState building = world.ObstacleAt(index);
                 if (building.BlocksMovement && Vector2.DistanceSquared(slot, building.Position) < Square(building.Radius))
                     return MovePoint(world, center, slot);
+            }
             return slot;
         }
 
@@ -338,8 +342,9 @@ namespace ElementalLegion.Shared.Sim
             obstacle = default;
             if (delta == Vector2.Zero) return start;
             float fraction = 1;
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
             {
+                BuildingState building = world.ObstacleAt(index);
                 if (!BuildingNavigation.BlocksFor(building, observer)) continue;
                 float limit = CircleCollision.Limit(start, delta, building.Position, building.Radius, fraction);
                 if (limit >= fraction) continue;

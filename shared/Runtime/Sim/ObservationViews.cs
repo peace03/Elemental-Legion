@@ -125,24 +125,47 @@ namespace ElementalLegion.Shared.Sim
         public FacilityUpgradeBranch UpgradeBranch { get; }
         public byte UpgradeRank { get; }
         public long NextProductionTick { get; }
+        public bool Abandoned { get; }
         public bool IsUnderConstruction => ConstructionEndTick != 0;
         public bool BlocksMovement => Kind != BuildingKind.Dome;
         public BuildingView(int id, int ownerId, BuildingKind kind, Vector2 position, float radius)
             : this(id, ownerId, kind, position, radius, 1, 1, -1, 0) { }
         public BuildingView(int id, int ownerId, BuildingKind kind, Vector2 position, float radius, float health, float maxHealth,
             int towerElement, long ghostEndTick, long constructionEndTick = 0,
-            FacilityUpgradeBranch upgradeBranch = FacilityUpgradeBranch.None, byte upgradeRank = 0, long nextProductionTick = 0)
+            FacilityUpgradeBranch upgradeBranch = FacilityUpgradeBranch.None, byte upgradeRank = 0, long nextProductionTick = 0, bool abandoned = false)
         {
             Id = id; OwnerId = ownerId; Kind = kind; Position = position; Radius = radius;
             Health = health; MaxHealth = maxHealth; TowerElement = towerElement; GhostEndTick = ghostEndTick;
             ConstructionEndTick = constructionEndTick;
             UpgradeBranch = upgradeBranch; UpgradeRank = upgradeRank; NextProductionTick = nextProductionTick;
+            Abandoned = abandoned;
         }
         internal BuildingView(BuildingState state, long ghostEndTick, bool own)
             : this(state.Id,state.OwnerId,state.Kind,state.Position,state.Radius,state.Health,state.MaxHealth,
                 state.TowerElement,ghostEndTick,state.ConstructionEndTick,
                 own ? state.UpgradeBranch : FacilityUpgradeBranch.None, own ? state.UpgradeRank : (byte)0,
-                own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0) { }
+                own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0, state.Abandoned) { }
+    }
+
+    /// <summary>소유자가 확보한 후방지와 공성·철수의 진행 상태다.</summary>
+    public readonly struct EvacuationView
+    {
+        public ulong ScoutedSites { get; }
+        public long WarningEndTick { get; }
+        public long SiegeEndTick { get; }
+        public int TargetSiteId { get; }
+        public long EndTick { get; }
+        public bool Used { get; }
+
+        public EvacuationView(ulong scoutedSites, long warningEndTick, long siegeEndTick, int targetSiteId, long endTick, bool used)
+        {
+            ScoutedSites = scoutedSites;
+            WarningEndTick = warningEndTick;
+            SiegeEndTick = siegeEndTick;
+            TargetSiteId = targetSiteId;
+            EndTick = endTick;
+            Used = used;
+        }
     }
 
     /// <summary>현재 관측 가능한 고정 반응 영역이다. 숨은 시전자 정보는 포함하지 않는다.</summary>

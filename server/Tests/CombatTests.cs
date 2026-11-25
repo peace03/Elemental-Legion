@@ -164,6 +164,7 @@ public sealed class CombatTests
     {
         var data = GameRulesTests.Data().Root;
         data["world"]!["visionRadius"] = 130;
+        data["neutral"]!["walkSpacingSeconds"] = 30;
         data["neutral"]!["energyZoneFraction"] = 0.1;
         data["neutral"]!["energyGroupRatio"] = 0.5;
         data["neutral"]!["soloChance"] = 1;

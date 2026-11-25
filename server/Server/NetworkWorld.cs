@@ -28,14 +28,15 @@ public sealed class NetworkWorld
     public NetworkWorld(GameRules rules, NetworkSettings settings, string scenario = "normal")
         : this(rules, settings, scenario, waitingRoom: false) { }
 
-    internal NetworkWorld(GameRules rules, NetworkSettings settings, string scenario, bool waitingRoom)
+    internal NetworkWorld(GameRules rules, NetworkSettings settings, string scenario, bool waitingRoom, bool mainMap = false)
     {
         this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         if (scenario is not ("normal" or "m3-demo" or "m4-demo" or "m5-demo"))
             throw new ArgumentException("알 수 없는 서버 시나리오입니다.", nameof(scenario));
         m4Demo = scenario is "m4-demo" or "m5-demo";
-        var setup = new WorldSetup { CameraVisibility = true };
+        var setup = new WorldSetup { CameraVisibility = true,
+            MapLayoutVersion = mainMap && scenario == "normal" && !waitingRoom ? WorldMapLayout.CurrentVersion : (byte)0 };
         if (scenario == "m3-demo")
         {
             m3Owners = new int[rules.MaxPlayers];
@@ -50,7 +51,9 @@ public sealed class NetworkWorld
                 setup.Units.Add(new UnitSpawn(-1, "fire", second, converted: true));
             }
         }
-        World = new SimulationWorld(rules, setup, 1);
+        // 새 일반 전장마다 중립 위치를 다시 뽑는다. 복원 경로는 저장된 시드를 쓴다.
+        int seed = setup.MapLayoutVersion == 0 ? 1 : Random.Shared.Next(1, int.MaxValue);
+        World = new SimulationWorld(rules, setup, seed);
         if (m3Owners == null && !waitingRoom)
             World.EnableEcology(rules.RoomPlayers == 0 ? settings.MinBaseDistance : rules.RoomMinBaseDistance, legacyPlacement: m4Demo);
         ownerRemoved = owner => !World.TryGetView(owner, out _);

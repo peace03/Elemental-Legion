@@ -72,13 +72,15 @@ public sealed class HostMigrationIntegrationTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task RealTlsRoomMigratesInLobbyAndGameWithoutDisconnectingRemainingPlayers(bool crash, bool inGame)
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task RealTlsRoomMigratesInLobbyAndGameWithoutDisconnectingRemainingPlayers(bool crash, bool inGame, bool mainMap)
     {
-        await using var fixture = await MigrationRoom.Create();
+        await using var fixture = await MigrationRoom.Create(mainMap: mainMap);
         await using Player host = await fixture.Join(fixture.Creator, "방장");
         await host.Lobby(_ => true);
         await fixture.WaitUntil(async () => (await fixture.Rooms())[0].GetProperty("count").GetInt32() == 1);
@@ -94,12 +96,13 @@ public sealed class HostMigrationIntegrationTests
         await guest.StandbyReady.Task.WaitAsync(fixture.Stop);
 
         int hostId = -1, guestId = -1;
+        byte layout = mainMap ? WorldMapLayout.CurrentVersion : (byte)0;
         if (inGame)
         {
             await host.Send([(byte)PacketKind.LobbyReady, (byte)fixture.Element, 1]);
             await host.Send([(byte)PacketKind.LobbyStart]);
-            hostId = Owner(await host.Read(PacketKind.Welcome, 1));
-            guestId = Owner(await guest.Read(PacketKind.Welcome, 1));
+            hostId = Owner(await host.Read(PacketKind.Welcome, 1), layout);
+            guestId = Owner(await guest.Read(PacketKind.Welcome, 1), layout);
             Assert.NotEqual(hostId, guestId);
             Protocol.WriteMove(writer, 1, Vector2.UnitX);
             await guest.Send(writer.CopyData());
@@ -116,8 +119,8 @@ public sealed class HostMigrationIntegrationTests
 
         if (inGame)
         {
-            Assert.Equal(guestId, Owner(await guest.Read(PacketKind.Welcome, 2)));
-            if (crash) Assert.Equal(hostId, Owner(await host.Read(PacketKind.Welcome, 2)));
+            Assert.Equal(guestId, Owner(await guest.Read(PacketKind.Welcome, 2), layout));
+            if (crash) Assert.Equal(hostId, Owner(await host.Read(PacketKind.Welcome, 2), layout));
             else
             {
                 Protocol.WriteMove(writer, 1, Vector2.UnitY);
@@ -490,9 +493,10 @@ public sealed class HostMigrationIntegrationTests
         }
     }
 
-    private static int Owner(byte[] welcome)
+    private static int Owner(byte[] welcome, byte layout = 0)
     {
-        Assert.True(Protocol.TryReadWelcome(new NetDataReader(welcome), out int owner, out _, out _, out _));
+        Assert.True(Protocol.TryReadWelcome(new NetDataReader(welcome), out int owner, out _, out _, out _, out _, out byte actualLayout));
+        Assert.Equal(layout, actualLayout);
         return owner;
     }
 
@@ -516,21 +520,23 @@ public sealed class HostMigrationIntegrationTests
         public Runtime Original { get; private set; } = null!;
         public CancellationToken Stop => lifetime.Token;
         public int Element => Rules.StartingElements[0];
+        public bool MainMap { get; }
 
-        private MigrationRoom(TimeProvider? clock = null)
+        private MigrationRoom(TimeProvider? clock, bool mainMap)
         {
+            MainMap = mainMap;
             var request = new CertificateRequest("CN=127.0.0.1", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var names = new SubjectAlternativeNameBuilder();
             names.AddIpAddress(IPAddress.Loopback);
             request.CertificateExtensions.Add(names.Build());
             using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddMinutes(10));
             certificate = X509CertificateLoader.LoadPkcs12(generated.Export(X509ContentType.Pkcs12), null);
-            relay = OnlineGameServer.Build(Rules, Settings, 0, certificate, directory, timeProvider: clock);
+            relay = OnlineGameServer.Build(Rules, Settings, 0, certificate, directory, timeProvider: clock, mainMap: mainMap);
         }
 
-        public static async Task<MigrationRoom> Create(bool startOriginal = true, TimeProvider? clock = null)
+        public static async Task<MigrationRoom> Create(bool startOriginal = true, TimeProvider? clock = null, bool mainMap = false)
         {
-            var fixture = new MigrationRoom(clock);
+            var fixture = new MigrationRoom(clock, mainMap);
             try
             {
                 await fixture.relay.StartAsync(fixture.Stop);
@@ -649,7 +655,7 @@ public sealed class HostMigrationIntegrationTests
             Reader = new StreamReader(pipe.Reader.AsStream());
             startup = new StringReader(input);
             Execution = PlayerHostedServer.Run(room.Rules, room.Settings, startup, writer, Stop.Token,
-                () => { Interlocked.Increment(ref openedSockets); return room.Socket(); });
+                () => { Interlocked.Increment(ref openedSockets); return room.Socket(); }, mainMap: room.MainMap);
         }
         public async ValueTask DisposeAsync()
         {

@@ -58,6 +58,7 @@ namespace ElementalLegion.Shared.Sim
     /// <summary>자기 상태와 시야 안의 정보만 담는다. 내용은 다음 Step에서 갱신된다.</summary>
     public sealed class WorldView
     {
+        internal WorldMapLayout MapLayout { get; set; }
         internal readonly List<UnitView> UnitBuffer = new List<UnitView>();
         internal readonly List<CoreView> CoreBuffer = new List<CoreView>();
         internal readonly List<SimEvent> EventBuffer = new List<SimEvent>();
@@ -72,6 +73,7 @@ namespace ElementalLegion.Shared.Sim
         public byte RecallSquad { get; internal set; }
         public long RecallEndTick { get; internal set; }
         public long RecallReadyTick { get; internal set; }
+        public EvacuationView Evacuation { get; internal set; }
         public ReadOnlyCollection<Vector2> RecallArrivalSlots { get; internal set; } = Array.AsReadOnly(Array.Empty<Vector2>());
         internal int[] ElementBuffer = Array.Empty<int>();
         private List<Vector2> visionSources;

@@ -40,7 +40,7 @@ namespace ElementalLegion.Shared.Sim
                 BuildingState building = world.Buildings[index];
                 if (building.Health > 0) continue;
                 PlayerState owner = world.PlayerById[building.OwnerId];
-                if (!building.IsUnderConstruction)
+                if (!building.IsUnderConstruction && !building.Abandoned)
                 {
                     owner.BuildingCount--;
                     if (building.Kind == BuildingKind.Dome) owner.Dome = null;
@@ -49,7 +49,7 @@ namespace ElementalLegion.Shared.Sim
                         bool nature = building.Kind == BuildingKind.NatureForge;
                         if (nature) owner.NatureForge = false;
                         else owner.EnergyForge = false;
-                        TrainingSystem.LoseForge(world, owner, nature ? Data.ElementGroup.Nature : Data.ElementGroup.Energy);
+                        TrainingSystem.LoseUnavailableForges(world, owner);
                     }
                 }
                 world.BuildingById.Remove(building.Id);

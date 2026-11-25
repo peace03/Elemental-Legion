@@ -3,7 +3,7 @@ using ElementalLegion.Shared.Data;
 
 namespace ElementalLegion.Shared.Sim
 {
-    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12 }
+    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13 }
     public enum CommandAdmission { Accepted, UnknownPlayer, InvalidInput, StaleSequence, RateLimited, QueueFull }
     public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted }
     public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced }
@@ -27,14 +27,16 @@ namespace ElementalLegion.Shared.Sim
         public int BuildingId { get; }
         public FacilityUpgradeBranch UpgradeBranch { get; }
         public byte TargetRank { get; }
+        public int EvacuationSiteId { get; }
         private SimCommand(CommandKind kind, ulong sequence, Vector2 direction, string element, BuildingKind buildingKind = default, int cellX = 0, int cellZ = 0, int towerElement = -1, ulong trainingOrderId = 0, byte squadMask = 0, byte fromSquad = 0, byte targetSquad = 0, int count = 0,
-            int buildingId = 0, FacilityUpgradeBranch upgradeBranch = default, byte targetRank = 0)
+            int buildingId = 0, FacilityUpgradeBranch upgradeBranch = default, byte targetRank = 0, int evacuationSiteId = 0)
         {
             Kind = kind; Sequence = sequence; Direction = direction; Element = element;
             BuildingKind = buildingKind; CellX = cellX; CellZ = cellZ; TowerElement = towerElement;
             TrainingOrderId = trainingOrderId;
             SquadMask = squadMask; FromSquad = fromSquad; TargetSquad = targetSquad; Count = count;
             BuildingId = buildingId; UpgradeBranch = upgradeBranch; TargetRank = targetRank;
+            EvacuationSiteId = evacuationSiteId;
         }
         public static SimCommand Move(ulong sequence, Vector2 direction) => Move(sequence, 1, direction);
         public static SimCommand Move(ulong sequence, byte mask, Vector2 direction) => new SimCommand(CommandKind.MoveDir, sequence, direction, null, squadMask: mask);
@@ -45,6 +47,8 @@ namespace ElementalLegion.Shared.Sim
             => new SimCommand(CommandKind.QuickTransfer, sequence, Vector2.Zero, null, fromSquad: from, targetSquad: to);
         public static SimCommand Focus(ulong sequence, byte anchor) => new SimCommand(CommandKind.Focus, sequence, Vector2.Zero, null, targetSquad: anchor);
         public static SimCommand Recall(ulong sequence, byte squad) => new SimCommand(CommandKind.Recall, sequence, Vector2.Zero, null, targetSquad: squad);
+        public static SimCommand Evacuate(ulong sequence, int siteId) =>
+            new SimCommand(CommandKind.Evacuate, sequence, Vector2.Zero, null, evacuationSiteId: siteId);
         public static SimCommand AcknowledgeJourney(ulong sequence) => new SimCommand(CommandKind.AcknowledgeJourney, sequence, Vector2.Zero, null);
         public static SimCommand Train(ulong sequence, string element) => Train(sequence, element, 1, 4);
         public static SimCommand Train(ulong sequence, string element, int count, byte targetSquad)

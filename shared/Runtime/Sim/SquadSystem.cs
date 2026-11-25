@@ -184,6 +184,7 @@ namespace ElementalLegion.Shared.Sim
         private static bool IsFreeCenter(WorldState world, Vector2 point)
         {
             if (point.X < 0 || point.Y < 0 || point.X > world.Rules.MapSize || point.Y > world.Rules.MapSize) return false;
+            if (world.MapLayout?.OverlapsObstacle(point, 0) == true) return false;
             foreach (BuildingState building in world.Buildings)
                 if (building.BlocksMovement && Vector2.DistanceSquared(point, building.Position) <= building.Radius * building.Radius) return false;
             return true;

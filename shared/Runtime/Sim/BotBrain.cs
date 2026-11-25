@@ -260,6 +260,7 @@ namespace ElementalLegion.Shared.Sim
 
         private static bool CanBuildAt(WorldView view, Vector2 point, float radius)
         {
+            if (view.MapLayout?.OverlapsObstacle(point, radius) == true) return false;
             foreach (BuildingView building in view.Buildings)
             {
                 float clearance = building.Radius + radius;
@@ -277,6 +278,14 @@ namespace ElementalLegion.Shared.Sim
             Vector2 origin = SquadPosition(view);
             Vector2 delta = target - origin;
             Vector2 direction = delta.LengthSquared() <= rules.CorePickupRadius * rules.CorePickupRadius ? Vector2.Zero : Vector2.Normalize(delta);
+            if (direction != Vector2.Zero && view.MapLayout != null)
+                foreach (MapObstacle obstacle in view.MapLayout.Obstacles)
+                {
+                    if (CircleCollision.Limit(origin, delta, obstacle.Position, obstacle.Radius) == 1) continue;
+                    var squad = view.Squads[destinationSquad - 1];
+                    if (squad.Order == SquadOrderKind.MoveTo && squad.Destination == target) return null;
+                    return SimCommand.MoveTo(++sequence, (byte)(1 << (destinationSquad - 1)), target);
+                }
             if (playMatch && direction != Vector2.Zero)
                 foreach (BuildingView building in view.Buildings)
                 {

@@ -10,6 +10,7 @@ namespace ElementalLegion.Shared.Sim
         public List<UnitSpawn> Units { get; } = new List<UnitSpawn>();
         public List<CoreSpawn> Cores { get; } = new List<CoreSpawn>();
         public bool CollectTimings { get; set; }
+        public byte MapLayoutVersion { get; set; }
         /// <summary>플레이어가 카메라로 보는 영역을 관측에 포함한다.</summary>
         public bool CameraVisibility { get; set; }
     }

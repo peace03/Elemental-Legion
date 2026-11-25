@@ -65,7 +65,8 @@ public sealed class GameRulesTests
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.A, 5, out _));
         Assert.Equal(120, rules.CollectorIntervalTicks);
         Assert.Equal(1, rules.CollectorCoresPerCycle);
-        Assert.Equal(210d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.Equal(140d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.Equal(70d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
         Assert.Equal(5, rules.ExplorationBundlesPerMinute);
         Assert.Equal(120d, rules.ExplorationCoreLifetime);
     }
@@ -118,6 +119,7 @@ public sealed class GameRulesTests
     [InlineData("facilityUpgrades.forge_nature.a[3].effect", 100)]
     [InlineData("facilityUpgrades.forge_energy.b[3].effect", 101)]
     [InlineData("neutral.walkSpacingSeconds", 0)]
+    [InlineData("economy.mapCoreWalkSpacingSeconds", 0)]
     [InlineData("economy.opening.explorationBundlesPerMinute", 1200)]
     [InlineData("economy.opening.explorationCoreLifetimeSeconds", 0)]
     [InlineData("economy.opening.explorationCoreLifetimeSeconds", 0.05)]

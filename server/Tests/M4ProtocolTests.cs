@@ -460,8 +460,8 @@ public sealed class M4ProtocolTests
         // 마지막 시설 뒤에는 빈 핵·영역·전향 후보·사건 개수만 있다.
         int productionOffset = intact.Length - 16 - sizeof(long);
         byte[] forged = (byte[])intact.Clone();
-        forged[productionOffset - 2] = (byte)FacilityUpgradeBranch.A;
-        forged[productionOffset - 1] = 1;
+        forged[productionOffset - 3] = (byte)FacilityUpgradeBranch.A;
+        forged[productionOffset - 2] = 1;
         Assert.False(Reads(forged));
         forged = (byte[])intact.Clone();
         BitConverter.GetBytes(observer.Tick + 1).CopyTo(forged, productionOffset);

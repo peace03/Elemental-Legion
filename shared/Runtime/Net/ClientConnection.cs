@@ -71,6 +71,7 @@ namespace ElementalLegion.Shared.Net
         public bool Victorious { get; private set; }
         public JourneyResultView FinalJourney { get; private set; }
         public LobbyState? Lobby { get; private set; }
+        public byte MapLayoutVersion { get; private set; }
         public LobbyError? LastLobbyError { get; private set; }
         public byte[] IssuedAccountKey { get; private set; }
         public bool Resumed { get; private set; }
@@ -296,6 +297,13 @@ namespace ElementalLegion.Shared.Net
             Protocol.WriteQuickTransfer(writer, sequence, from, to); Send();
         }
 
+        public void SendEvacuate(ulong sequence, int siteId)
+        {
+            if (State != ConnectionState.Connected || IsMigrating || MapLayoutVersion == 0) return;
+            Protocol.WriteEvacuate(writer, sequence, siteId);
+            Send();
+        }
+
         public void SendFocus(ulong sequence, byte anchor)
         {
             if (State != ConnectionState.Connected || IsMigrating) return;
@@ -406,6 +414,7 @@ namespace ElementalLegion.Shared.Net
             peer = null;
             Error = error;
             Lobby = null;
+            MapLayoutVersion = 0;
             LastLobbyError = null;
             latestPose = -1;
             HostGeneration = 0; IsHostServer = false; MigrationStatus = MigrationPhase.None;
@@ -423,7 +432,8 @@ namespace ElementalLegion.Shared.Net
 
         private void AdvertiseHosting()
         {
-            if (webSocket == null || HostGeneration == 0 || State != ConnectionState.Connected && State != ConnectionState.Lobby) return;
+            if (webSocket == null || HostGeneration == 0 ||
+                State != ConnectionState.Connected && State != ConnectionState.Lobby) return;
             if (advertisedHosting == hostingCapable && advertisedGeneration == HostGeneration) return;
             HostMigrationProtocol.WriteCapability(writer, hostingCapable); Send();
             advertisedHosting = hostingCapable; advertisedGeneration = HostGeneration;
@@ -445,7 +455,11 @@ namespace ElementalLegion.Shared.Net
             {
                 HostGeneration = notice.Generation;
                 if (State == ConnectionState.Connected && !AwaitingHostLeave && notice.Reason != "left") BeginMigrationBaseline();
-                else if (State == ConnectionState.Lobby) MigrationStatus = MigrationPhase.Resyncing;
+                else if (State == ConnectionState.Lobby)
+                {
+                    State = ConnectionState.Lobby;
+                    MigrationStatus = MigrationPhase.Resyncing;
+                }
             }
             IsHostServer = notice.IsHost;
             if (stagingMigration && commit) MigrationStatus = MigrationPhase.Resyncing;
@@ -588,12 +602,14 @@ namespace ElementalLegion.Shared.Net
             if (kind == PacketKind.HostMigration && HostMigrationProtocol.TryReadMigration(reader, out HostMigrationNotice notice))
             { AcceptMigration(notice); return; }
             if (kind == PacketKind.Welcome && method == DeliveryMethod.ReliableOrdered && (State != ConnectionState.Connected || stagingMigration) &&
-                Protocol.TryReadWelcome(reader, out int player, out bool resumed, out byte[] accountKey, out int roomPlayers, out float mapSize))
+                Protocol.TryReadWelcome(reader, out int player, out bool resumed, out byte[] accountKey, out int roomPlayers, out float mapSize,
+                    out byte mapLayoutVersion))
             {
                 if (roomPlayers > rules.MaxPlayers || mapSize > rules.MapSize) return;
-                bool changed = roomPlayers != WorldRules.RoomPlayers || mapSize != WorldRules.MapSize;
-                if (stagingMigration && changed) { Disconnect(); Error = "승계 중 전장 크기가 변경됐습니다."; return; }
+                bool changed = roomPlayers != WorldRules.RoomPlayers || mapSize != WorldRules.MapSize || mapLayoutVersion != MapLayoutVersion;
+                if (stagingMigration && changed) { Disconnect(); Error = "승계 중 전장 배치가 변경됐습니다."; return; }
                 if (changed) ConfigureWorld(rules.ForRoom(roomPlayers, mapSize));
+                MapLayoutVersion = mapLayoutVersion;
                 if (player <= 0 || !fog.BindPlayer(player) || !gameplay.BindPlayer(player)) return;
                 if (stagingMigration && PlayerId != player) { Disconnect(); Error = "승계 중 플레이어 ID가 변경됐습니다."; return; }
                 PlayerId = player;
@@ -615,6 +631,15 @@ namespace ElementalLegion.Shared.Net
             }
             else if (kind == PacketKind.LobbyError && method == DeliveryMethod.ReliableOrdered &&
                 M5Protocol.TryReadLobbyError(reader, out LobbyError lobbyError)) LastLobbyError = lobbyError;
+            else if (kind == PacketKind.JoinError && method == DeliveryMethod.ReliableOrdered &&
+                State == ConnectionState.Connecting && reader.AvailableBytes == 2)
+            {
+                reader.GetByte();
+                byte failure = reader.GetByte();
+                if (failure == 0 || failure > (byte)JoinFailure.StorageUnavailable) return;
+                JoinFailure = (JoinFailure)failure;
+                Disconnect();
+            }
             else if (kind == PacketKind.SessionEnded && method == DeliveryMethod.ReliableOrdered && State == ConnectionState.Connected &&
                 Protocol.TryReadSessionEnded(reader,PlayerId,out var reason,out var journey))
             {

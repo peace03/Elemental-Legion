@@ -32,10 +32,10 @@ public static class PlayerHostedServer
         string[]? Accounts, ulong? BackupNumber, long? Tick);
 
     public static Task Run(GameRules rules, NetworkSettings settings, TextReader input, TextWriter output, CancellationToken stop)
-        => Run(rules, settings, input, output, stop, connectSocketFactory: null);
+        => Run(rules, settings, input, output, stop, connectSocketFactory: null, mainMap: true);
 
     internal static async Task Run(GameRules rules, NetworkSettings settings, TextReader input, TextWriter output,
-        CancellationToken stop, Func<ClientWebSocket>? connectSocketFactory, NetworkLoadTrace? trace = null)
+        CancellationToken stop, Func<ClientWebSocket>? connectSocketFactory, NetworkLoadTrace? trace = null, bool mainMap = false)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -57,7 +57,7 @@ public static class PlayerHostedServer
                 OnlineRooms.ValidateRoom(rules, ready.Title, minimum, capacity) != ready.Title)
                 throw new InvalidDataException("중계가 유효한 방 생성 정보를 보내지 않았습니다.");
 
-            await using var session = new RuntimeSession(rules, settings, request, control, connectSocketFactory, trace);
+            await using var session = new RuntimeSession(rules, settings, request, control, connectSocketFactory, trace, mainMap);
             if (!request.Standby)
             {
                 if (session.Rooms.Create(creator, ready.Title, minimum, capacity, out _, hostedId: request.RoomId) != null)
@@ -105,6 +105,7 @@ public static class PlayerHostedServer
         private readonly WebSocket control;
         private readonly Func<ClientWebSocket>? factory;
         private readonly NetworkLoadTrace? trace;
+        private readonly bool mainMap;
         private readonly SemaphoreSlim send = new(1, 1);
         private readonly SemaphoreSlim backup = new(1, 1);
         private readonly TaskCompletionSource<Task> tickStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -115,7 +116,7 @@ public static class PlayerHostedServer
         internal OnlineRooms Rooms { get; private set; }
 
         internal RuntimeSession(GameRules rules, NetworkSettings settings, StartRequest request, WebSocket control,
-            Func<ClientWebSocket>? factory, NetworkLoadTrace? trace)
+            Func<ClientWebSocket>? factory, NetworkLoadTrace? trace, bool mainMap)
         {
             this.rules = rules;
             this.settings = settings;
@@ -123,7 +124,8 @@ public static class PlayerHostedServer
             this.control = control;
             this.factory = factory;
             this.trace = trace;
-            Rooms = new OnlineRooms(rules, settings) { LoadTrace = trace };
+            this.mainMap = mainMap;
+            Rooms = new OnlineRooms(rules, settings, mainMap) { LoadTrace = trace };
         }
 
         internal async Task Activate(CancellationToken stop)
@@ -261,7 +263,7 @@ public static class PlayerHostedServer
                                 throw new InvalidDataException("준비할 새 방장 계정이 잘못됐습니다.");
                             if (message.Accounts == null || message.Accounts.Any(accountId => !IsId(accountId)))
                                 throw new InvalidDataException("준비할 현재 참가자가 없습니다.");
-                            var prepared = new OnlineRooms(rules, settings) { LoadTrace = trace };
+                            var prepared = new OnlineRooms(rules, settings, mainMap) { LoadTrace = trace };
                             try { prepared.RestoreHostedMigration(staged, restoredCreator, message.Accounts); }
                             catch { prepared.Dispose(); throw; }
                             OnlineRooms previous = Rooms;

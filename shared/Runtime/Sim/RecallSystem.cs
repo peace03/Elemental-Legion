@@ -23,7 +23,7 @@ namespace ElementalLegion.Shared.Sim
 
         internal static CommandFailure Start(WorldState world, PlayerState player, SimCommand command)
         {
-            if (player.RecallSquad != 0 || player.RecallReadyTick > world.Tick) return CommandFailure.Busy;
+            if (player.RecallSquad != 0 || player.RecallReadyTick > world.Tick || player.EvacuationSite != 0) return CommandFailure.Busy;
             if (player.BaseDestroyed || player.GhostEndTick != 0 || SquadSystem.JoinedCount(world, player, command.TargetSquad) == 0)
                 return CommandFailure.RecallInterrupted;
             player.RecallSquad = command.TargetSquad;
@@ -76,17 +76,25 @@ namespace ElementalLegion.Shared.Sim
                 squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FormationDirty = false;
                 squad.MovementRevision++;
                 for (int i = 0; i < members.Count; i++)
-                {
-                    UnitState unit = members[i];
-                    unit.Position = arrivals[i]; unit.Home = arrivals[i]; unit.MoveStart = arrivals[i];
-                    unit.Slot = arrivals[i] - squad.Position; unit.Separation = Vector2.Zero; unit.MoveStep = 0;
-                    unit.Detour = null; unit.DetourSide = 0; unit.CatchingUp = false;
-                    unit.Target = null; unit.BuildingTarget = null; unit.MovementRevision++;
-                }
+                    RelocateUnit(members[i], arrivals[i], squad.Position);
                 player.RecallReadyTick = world.Tick + world.Rules.RecallCooldownTicks;
                 ClearCast(player);
                 gridReady = false;
             }
+        }
+
+        internal static void RelocateUnit(UnitState unit, Vector2 destination, Vector2 squadCenter)
+        {
+            unit.Position = unit.Home = unit.MoveStart = destination;
+            unit.Slot = destination - squadCenter;
+            unit.Separation = Vector2.Zero;
+            unit.MoveStep = 0;
+            unit.Detour = null;
+            unit.DetourSide = 0;
+            unit.CatchingUp = false;
+            unit.Target = null;
+            unit.BuildingTarget = null;
+            unit.MovementRevision++;
         }
 
         private void FindExtraArrivals(WorldState world, PlayerState player)
@@ -160,6 +168,7 @@ namespace ElementalLegion.Shared.Sim
         {
             float radius = world.Rules.MinimumSeparation * 0.5f;
             if (point.X < radius || point.Y < radius || point.X > world.Rules.MapSize - radius || point.Y > world.Rules.MapSize - radius) return false;
+            if (world.MapLayout?.OverlapsObstacle(point, radius) == true) return false;
             foreach (BuildingState building in world.Buildings)
                 if (building.BlocksMovement && Overlaps(point, building.Position, building.Radius + radius)) return false;
             return true;

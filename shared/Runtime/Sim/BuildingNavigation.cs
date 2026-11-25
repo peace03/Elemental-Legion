@@ -8,6 +8,7 @@ namespace ElementalLegion.Shared.Sim
     {
         private const int Sides = 16, MaxObstacles = 16, MaxNodes = Sides * MaxObstacles + 2, EdgeBudget = 8192;
         private const float Clearance = 0.001f;
+        private const float TerrainRouteClearance = 0.01f;
 
         internal static Vector2 Next(WorldState world, Vector2 start, Vector2 goal, Vector2 guardOrigin, float guardRadius,
             out Vector2 following, PlayerState observer = null)
@@ -58,7 +59,7 @@ namespace ElementalLegion.Shared.Sim
                         if (known || obstacleCount == MaxObstacles) continue;
                         obstacles[obstacleCount++] = blocking.Id;
                         // 외접 다각형의 변도 원 밖에 두어 좌표 반올림으로 건물 안에 들어가지 않게 한다.
-                        float radius = blocking.Radius / MathF.Cos(MathF.PI / Sides) + Clearance;
+                        float radius = RoutingRadius(blocking) / MathF.Cos(MathF.PI / Sides) + Clearance;
                         for (int i = 0; i < Sides; i++)
                         {
                             float angle = i * (2 * MathF.PI / Sides);
@@ -77,7 +78,7 @@ namespace ElementalLegion.Shared.Sim
 
         /// <summary>빈 중심은 직전 완성된 관측과 자기 건물만 사용하며 원격 충돌로 정보를 얻지 않는다.</summary>
         internal static bool BlocksFor(BuildingState building, PlayerState observer)
-            => building.BlocksMovement && (observer == null || building.OwnerId == observer.Id || observer.View.CanSeePoint(building.Position));
+            => building.BlocksMovement && (building.Id < 0 || observer == null || building.OwnerId == observer.Id || observer.View.CanSeePoint(building.Position));
 
         internal static Vector2 ResolveCenter(WorldState world, Vector2 center, PlayerState owner, float guardRadius, bool observedOnly = true)
         {
@@ -85,8 +86,9 @@ namespace ElementalLegion.Shared.Sim
             if (Legal(world, center, owner.BasePosition, guardRadius, observer)) return center;
             Vector2 closest = center; float best = float.PositiveInfinity;
             // 건물 안의 중심을 가까운 합법 경계로 옮긴다. 목적지와 분대 소속은 바꾸지 않는다.
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
             {
+                BuildingState building = world.ObstacleAt(index);
                 if (!BlocksFor(building, observer)) continue;
                 Vector2 radial = center - building.Position;
                 if (radial == Vector2.Zero) radial = owner.BasePosition - building.Position;
@@ -110,21 +112,35 @@ namespace ElementalLegion.Shared.Sim
         {
             if (point.X < 0 || point.Y < 0 || point.X > world.Rules.MapSize || point.Y > world.Rules.MapSize ||
                 guardRadius > 0 && Vector2.DistanceSquared(point, guardOrigin) > guardRadius * guardRadius + Clearance) return false;
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
+            {
+                BuildingState building = world.ObstacleAt(index);
                 if (BlocksFor(building, observer) && Vector2.DistanceSquared(point, building.Position) < building.Radius * building.Radius) return false;
+            }
             return true;
         }
 
         private static BuildingState Blocking(WorldState world, Vector2 start, Vector2 end, PlayerState observer)
         {
             float fraction = 1; BuildingState obstacle = null;
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
             {
+                BuildingState building = world.ObstacleAt(index);
                 if (!BlocksFor(building, observer)) continue;
-                float limit = CircleCollision.Limit(start, end - start, building.Position, building.Radius, fraction);
+                float radius = building.Radius;
+                // 큰 지형에서는 접선 부근에서 틱마다 좌표를 반올림하므로 경로가 직선과 우회를 반복하지 않게 여유를 둔다.
+                if (building.Id < 0)
+                {
+                    float routeRadius = RoutingRadius(building);
+                    if (Vector2.DistanceSquared(start, building.Position) >= routeRadius * routeRadius &&
+                        Vector2.DistanceSquared(end, building.Position) >= routeRadius * routeRadius) radius = routeRadius;
+                }
+                float limit = CircleCollision.Limit(start, end - start, building.Position, radius, fraction);
                 if (limit < fraction) { fraction = limit; obstacle = building; }
             }
             return obstacle;
         }
+
+        private static float RoutingRadius(BuildingState building) => building.Radius + (building.Id < 0 ? TerrainRouteClearance : 0);
     }
 }

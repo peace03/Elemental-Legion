@@ -65,6 +65,7 @@ public sealed class OpeningRouteTests
         double baselineExpiry = world.Metrics.Tick * rules.DeltaTime + rules.CoreLifetime;
         var baseline = cores.Where(core => (double)core["Expires"]! <= baselineExpiry).ToArray();
         Assert.Equal(20, baseline.Sum(core => (int)core["Amount"]!));
+        Assert.Equal(baseline.Length, baseline.Select(core => Position(core["Position"]!)).Distinct().Count());
         Assert.Equal(12, baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) <= rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
         Assert.Equal(8, baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) > rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
     }
@@ -149,22 +150,28 @@ public sealed class OpeningRouteTests
         var ecology = Snapshot(world)["Ecology"]!;
         var schedule = ecology["Schedules"]![0]!;
         Vector2 shared = Position(schedule["SharedPosition"]!);
+        float spread = Math.Max(rules.CorePickupRadius, rules.OpeningFirstCoreMaxDistance - rules.OpeningFirstCoreMinDistance);
         long spawnedAt = 0;
         int bundleId = 0;
+        Vector2 destination = default;
         while (world.Metrics.Tick < 60 * rules.TickRate && spawnedAt == 0)
         {
             long before = world.Metrics.EcologyCoreSpawns;
             world.Step();
             if (world.Metrics.EcologyCoreSpawns == before) continue;
-            JToken? bundle = Snapshot(world)["Cores"]!.FirstOrDefault(core => Position(core["Position"]!) == shared);
+            double supplyExpiry = world.Metrics.Tick * rules.DeltaTime + rules.CoreLifetime;
+            JToken? bundle = Snapshot(world)["Cores"]!.FirstOrDefault(core => (double)core["Expires"]! <= supplyExpiry &&
+                Vector2.DistanceSquared(Position(core["Position"]!), shared) <= spread * spread);
             if (bundle != null)
             {
                 spawnedAt = world.Metrics.Tick;
                 bundleId = (int)bundle["Id"]!;
+                destination = Position(bundle["Position"]!);
             }
         }
         Assert.True(spawnedAt > 0);
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.MoveTo(1, 1, shared)));
+        Assert.NotEqual(shared, destination);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.MoveTo(1, 1, destination)));
         long expiresAt = spawnedAt + (long)Math.Ceiling(rules.CoreLifetime * rules.TickRate);
         while (world.Metrics.Tick < expiresAt && !world.GetView(1).Events.Any(e => e.Kind == SimEventKind.CorePickedUp && e.EntityId == bundleId))
             world.Step();
