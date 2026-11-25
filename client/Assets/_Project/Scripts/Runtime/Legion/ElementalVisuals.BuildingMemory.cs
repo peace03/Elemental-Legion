@@ -41,7 +41,9 @@ namespace ElementalLegion.Client.Legion
         private void DrawRememberedBuildings()
         {
             if (buildingMemory == null || buildingMemory.Records.Count == 0) return;
-            GeometryUtility.CalculateFrustumPlanes(targetCamera, rememberedFrustum);
+            bool useSpace = UseSpaceFacilities;
+            float seconds = Now;
+            if (!useSpace) GeometryUtility.CalculateFrustumPlanes(targetCamera, rememberedFrustum);
             if (rememberedFacility == null)
             {
                 rememberedFacility = new MaterialPropertyBlock();
@@ -57,15 +59,21 @@ namespace ElementalLegion.Client.Legion
             {
                 BuildingView building = record.Building;
                 if (buildingMemory.IsVisible(building.Id)) continue;
-                Vector3 center = new Vector3(building.Position.X, .08f, building.Position.Y);
-                float height = VisualBuildingHeight(building) + building.Radius;
-                var bounds = new Bounds(center + Vector3.up * (height * .5f),
-                    new Vector3(building.Radius * 2, height, building.Radius * 2));
-                if (!GeometryUtility.TestPlanesAABB(rememberedFrustum, bounds)) continue;
+                Vector3 center = new Vector3(building.Position.X, GroundHeight(building.Position.X, building.Position.Y) + .08f, building.Position.Y);
                 Color tint = Color.Lerp(new Color(.52f, .57f, .64f), record.Color, .32f);
                 float opacity = Mathf.Clamp01(rememberedBuildingOpacity);
                 if (building.GhostEndTick > record.LastSeenTick) opacity = Mathf.Min(opacity, ghostOpacity);
                 else if (building.IsUnderConstruction) opacity = Mathf.Min(opacity, unfinishedOpacity);
+                if (useSpace)
+                {
+                    DrawSpaceFacility(building.Kind, center, building.Radius, seconds, tint, opacity, false, building.TowerElement);
+                    continue;
+                }
+
+                float height = VisualBuildingHeight(building) + building.Radius;
+                var bounds = new Bounds(center + Vector3.up * (height * .5f),
+                    new Vector3(building.Radius * 2, height, building.Radius * 2));
+                if (!GeometryUtility.TestPlanesAABB(rememberedFrustum, bounds)) continue;
                 rememberedFacility.SetColor(TeamColor, tint);
                 rememberedFacility.SetFloat(Opacity, opacity);
                 rememberedSilhouette.SetColor(BaseColor, tint);

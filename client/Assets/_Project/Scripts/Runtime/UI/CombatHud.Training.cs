@@ -19,13 +19,19 @@ namespace ElementalLegion.Client.UI
         private Button trainingConfirm;
         private TMP_Text trainingConfirmLabel, trainingDetail;
         private RectTransform trainingProgress;
+        private Sprite[] tacticalTrainingEmblems;
         private int trainingQuantity = 1, hoveredTrainingElement = -1;
-        private byte trainingDestination = 4;
+        private const byte GarrisonTrainingDestination = 4;
+        private byte trainingDestination = GarrisonTrainingDestination;
         private ElementGroup trainingGroup;
+        private int OrderQuantity => useElementalHudFrame ? 1 : trainingQuantity;
+        private byte OrderDestination => useElementalHudFrame ? GarrisonTrainingDestination : trainingDestination;
 
         private void BuildTrainingPanel(ObservatoryUi ui, GameRules gameRules)
         {
             trainingPanel = (RectTransform)train[0].transform.parent;
+            Transform legacyRallyButton = trainingPanel.Find("Rally");
+            if (legacyRallyButton != null) legacyRallyButton.gameObject.SetActive(false);
             var background = trainingPanel.GetComponent<Image>();
             background.color = ObservatoryUi.Surface;
             background.raycastTarget = true;
@@ -61,6 +67,41 @@ namespace ElementalLegion.Client.UI
                 hover.triggers.Add(exit);
             }
 
+            if (!useElementalHudFrame) BuildTrainingOrderControls(ui, gameRules);
+            composition.transform.SetParent(trainingPanel, false);
+            ObservatoryUi.Place(composition.rectTransform, Vector2.up, new Vector2(12, -347), new Vector2(324, 25));
+            composition.fontSize = 12;
+            composition.raycastTarget = false;
+            RectTransform track = ObservatoryUi.Panel(trainingPanel, "Training progress track", 12, 374, 324, 3, ObservatoryUi.Raised);
+            trainingProgress = ObservatoryUi.Panel(track, "Training progress", 0, 0, 0, 0, ObservatoryUi.Accent);
+            ObservatoryUi.Fill(trainingProgress);
+
+            GameObject queueRoot = RuntimeUiControls.CreateScrollView();
+            queueRoot.name = "Training orders";
+            queueRoot.transform.SetParent(trainingPanel, false);
+            queueRoot.GetComponent<Image>().color = ObservatoryUi.Background;
+            trainingQueueScroll = queueRoot.GetComponent<ScrollRect>();
+            trainingQueueScroll.horizontalScrollbar.gameObject.SetActive(false);
+            trainingQueueScroll.horizontalScrollbar = null;
+            trainingQueueScroll.horizontal = false;
+            trainingQueueScroll.movementType = ScrollRect.MovementType.Clamped;
+            ObservatoryUi.StyleScroll(trainingQueueScroll);
+            trainingQueue = ui.Label(trainingQueueScroll.content, "Training queue", "", 12, 6, 0, 300, 20, ObservatoryUi.Muted);
+            if (useElementalHudFrame)
+            {
+                tacticalTrainingEmblems = new Sprite[gameRules.Elements.Count];
+                for (int index = 0; index < tacticalTrainingEmblems.Length; index++)
+                {
+                    string id = gameRules.Elements[index].Id;
+                    tacticalTrainingEmblems[index] = Resources.Load<Sprite>($"MapTestHud/TrainingEmblems/{id}") ?? ui.Art.Element(id);
+                }
+                BuildTacticalTrainingLayout(ui, gameRules);
+            }
+            ResetTrainingSelection();
+        }
+
+        private void BuildTrainingOrderControls(ObservatoryUi ui, GameRules gameRules)
+        {
             ui.Label(trainingPanel, "Quantity", "수량", 13, 12, 203, 160, 23, ObservatoryUi.Muted);
             ui.Label(trainingPanel, "Destination", "목적 분대", 13, 176, 203, 160, 23, ObservatoryUi.Muted);
             trainingQuantities = new Button[gameRules.MaxTrainingBatchCount];
@@ -80,41 +121,23 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Fill(trainingDestinations[index].GetComponentInChildren<TMP_Text>().rectTransform);
             }
 
-            trainingDetail = ui.Label(trainingPanel, "Training detail", "", 12, 12, 257, 324, 38);
-            trainingConfirm = ui.Button(trainingPanel, "양성 확정", 12, 296, 324, 35, () =>
+            trainingDetail = ui.Label(trainingPanel, "Training detail", "", 12, 12, 257, 324, 50);
+            trainingConfirm = ui.Button(trainingPanel, "양성 확정", 12, 308, 324, 35, () =>
             {
                 if (CurrentPanel == HudPanelKind.Training) RequestTraining(lastTrainingChoice[(int)trainingGroup]);
             }, true);
             trainingConfirmLabel = trainingConfirm.GetComponentInChildren<TMP_Text>();
-            composition.transform.SetParent(trainingPanel, false);
-            ObservatoryUi.Place(composition.rectTransform, Vector2.up, new Vector2(12, -335), new Vector2(324, 25));
-            composition.fontSize = 12;
-            composition.raycastTarget = false;
-            RectTransform track = ObservatoryUi.Panel(trainingPanel, "Training progress track", 12, 362, 324, 3, ObservatoryUi.Raised);
-            trainingProgress = ObservatoryUi.Panel(track, "Training progress", 0, 0, 0, 0, ObservatoryUi.Accent);
-            ObservatoryUi.Fill(trainingProgress);
-
-            GameObject queueRoot = RuntimeUiControls.CreateScrollView();
-            queueRoot.name = "Training orders";
-            queueRoot.transform.SetParent(trainingPanel, false);
-            queueRoot.GetComponent<Image>().color = ObservatoryUi.Background;
-            trainingQueueScroll = queueRoot.GetComponent<ScrollRect>();
-            trainingQueueScroll.horizontalScrollbar.gameObject.SetActive(false);
-            trainingQueueScroll.horizontalScrollbar = null;
-            trainingQueueScroll.horizontal = false;
-            trainingQueueScroll.movementType = ScrollRect.MovementType.Clamped;
-            ObservatoryUi.StyleScroll(trainingQueueScroll);
-            trainingQueue = ui.Label(trainingQueueScroll.content, "Training queue", "", 12, 6, 0, 300, 20, ObservatoryUi.Muted);
-            ResetTrainingSelection();
         }
 
+        private Sprite TrainingEmblem(int element) => tacticalTrainingEmblems[element];
+
         private void LayoutTrainingQueue(float panelHeight) =>
-            ObservatoryUi.Place((RectTransform)trainingQueueScroll.transform, Vector2.up, new Vector2(12, -372), new Vector2(324, panelHeight - 384));
+            ObservatoryUi.Place((RectTransform)trainingQueueScroll.transform, Vector2.up, new Vector2(12, -384), new Vector2(324, panelHeight - 396));
 
         private void ResetTrainingSelection()
         {
             trainingQuantity = 1;
-            trainingDestination = 4;
+            trainingDestination = GarrisonTrainingDestination;
             for (int index = 0; index < lastTrainingChoice.Length; index++) lastTrainingChoice[index] = -1;
             if (trainingPanel != null) SetTrainingGroup(ElementGroup.Nature);
         }
@@ -134,25 +157,41 @@ namespace ElementalLegion.Client.UI
             lastTrainingChoice[(int)trainingGroup] = element;
             hoveredTrainingElement = -1;
             RefreshTrainingChoices();
+            if (useElementalHudFrame) RequestTraining(element);
         }
 
         private void RefreshTrainingChoices()
         {
             int selected = lastTrainingChoice[(int)trainingGroup];
-            for (int index = 0; index < trainingTabs.Length; index++) SetButtonAccent(trainingTabs[index], index == (int)trainingGroup);
-            for (int index = 0; index < trainingQuantities.Length; index++) SetButtonAccent(trainingQuantities[index], index + 1 == trainingQuantity);
-            for (int index = 0; index < trainingDestinations.Length; index++) SetButtonAccent(trainingDestinations[index], index + 1 == trainingDestination);
-            for (int index = 0; index < train.Length; index++) SetButtonAccent(train[index], index == selected);
+            for (int index = 0; index < trainingTabs.Length; index++) SetTrainingButtonAccent(trainingTabs[index], index == (int)trainingGroup);
+            if (!useElementalHudFrame)
+            {
+                for (int index = 0; index < trainingQuantities.Length; index++) SetButtonAccent(trainingQuantities[index], index + 1 == trainingQuantity);
+                for (int index = 0; index < trainingDestinations.Length; index++) SetButtonAccent(trainingDestinations[index], index + 1 == trainingDestination);
+            }
+            for (int index = 0; index < train.Length; index++) SetTrainingButtonAccent(train[index], index == selected);
             RefreshTrainingDetails();
+        }
+
+        private void SetTrainingButtonAccent(Button button, bool selected)
+        {
+            if (useElementalHudFrame) StyleTacticalTrainingButton(button, selected);
+            else SetButtonAccent(button, selected);
         }
 
         private void RefreshTrainingDetails()
         {
             int selected = lastTrainingChoice[(int)trainingGroup];
+            int shown = hoveredTrainingElement >= 0 ? hoveredTrainingElement : selected;
+            if (useElementalHudFrame)
+            {
+                bool available = TryGetTraining(shown, out _, out double unitSeconds, out _);
+                RefreshTacticalTrainingDetails(available ? shown : -1, unitSeconds);
+                return;
+            }
             bool found = TryGetTraining(selected, out long cost, out double seconds, out string reason);
             trainingConfirm.interactable = found && reason == null;
             trainingConfirmLabel.text = selected < 0 ? "양성 확정" : $"{names[selected]} {trainingQuantity}기 양성 · {cost:N0}핵";
-            int shown = hoveredTrainingElement >= 0 ? hoveredTrainingElement : selected;
             if (shown != selected) found = TryGetTraining(shown, out cost, out seconds, out reason);
             if (!found)
             {
@@ -161,8 +200,23 @@ namespace ElementalLegion.Client.UI
             }
 
             string role = TrainingRole(rules.Elements[shown].Role);
-            string detail = $"{names[shown]} · {role} · 총 {cost:N0}핵 · {seconds:0.#}초/기";
+            string detail = $"{names[shown]} · {role} · 총 {cost:N0}핵 · {seconds:0.#}초/기\n{TrainingCombatText(rules, observation, shown)}";
             trainingDetail.text = reason == null ? detail : $"{detail}\n{reason}";
+        }
+
+        internal static string TrainingCombatText(GameRules rules, GameplayFrame frame, int element)
+        {
+            var (heals, power, range) = TrainingCombatValues(rules, frame, element);
+            return heals ? $"회복 거리 {range:0.##}m · 회복량 {power:0.##}" : $"사거리 {range:0.##}m · 공격력 {power:0.##}";
+        }
+
+        private static (bool Heals, float Power, float Range) TrainingCombatValues(GameRules rules, GameplayFrame frame, int element)
+        {
+            ElementDefinition definition = rules.Elements[element];
+            if (definition.Effect == EffectKind.Heal) return (true, definition.Heal, definition.Range);
+            float bonus = TryGetTrainingForge(rules, frame, element, out BuildingView forge)
+                ? rules.TrainingAttackBonus(forge.Kind, forge.UpgradeBranch, forge.UpgradeRank) : 0;
+            return (false, definition.Attack * (1 + bonus), definition.Range);
         }
 
         private static string TrainingRole(UnitRole role) => role switch
@@ -179,20 +233,21 @@ namespace ElementalLegion.Client.UI
             seconds = 0;
             reason = null;
             GameplayFrame frame = observation;
+            int quantity = OrderQuantity;
             if (frame == null || element < 0 || element >= rules.Elements.Count ||
-                trainingQuantity < 1 || trainingQuantity > rules.MaxTrainingBatchCount) return false;
+                quantity < 1 || quantity > rules.MaxTrainingBatchCount) return false;
 
             bool hasForge = TryGetForgePrice(rules, frame, element, out int unitCost);
-            cost = (long)unitCost * trainingQuantity;
+            cost = (long)unitCost * quantity;
             seconds = rules.TrainingSeconds(element, frame.MainElement);
             bool nature = rules.Elements[element].Group == ElementGroup.Nature;
             if (!rules.IsUnlocked(frame.BaseLevel, nature ? "forge_nature" : "forge_energy") || !hasForge)
                 reason = "미해금 · 양성소 필요";
-            else if (frame.Population + frame.ReservedPopulation + trainingQuantity > frame.PopulationCap)
+            else if (frame.Population + frame.ReservedPopulation + quantity > frame.PopulationCap)
                 reason = "인구 상한";
-            else if (trainingDestination == 4 && (frame.BaseLevel < 1 || frame.BaseLevel > rules.MaxBaseLevel || frame.Squads.Length != 4 ||
+            else if (OrderDestination == GarrisonTrainingDestination && (frame.BaseLevel < 1 || frame.BaseLevel > rules.MaxBaseLevel || frame.Squads.Length != 4 ||
                 frame.Squads[3].JoinedCount + frame.Squads[3].ReinforcingCount + frame.Squads[3].ReservedPopulation +
-                trainingQuantity > rules.GarrisonCap(frame.BaseLevel)))
+                quantity > rules.GarrisonCap(frame.BaseLevel)))
                 reason = "수비대 상한";
             else if (frame.CoreBalance < cost)
                 reason = "핵 부족";
@@ -201,14 +256,22 @@ namespace ElementalLegion.Client.UI
 
         internal static bool TryGetForgePrice(GameRules rules, GameplayFrame frame, int element, out int price)
         {
-            BuildingKind forge = rules.Elements[element].Group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
+            bool found = TryGetTrainingForge(rules, frame, element, out BuildingView forge);
+            price = rules.TrainingCost(element, frame.MainElement, forge.UpgradeBranch, forge.UpgradeRank);
+            return found;
+        }
+
+        private static bool TryGetTrainingForge(GameRules rules, GameplayFrame frame, int element, out BuildingView forge)
+        {
+            BuildingKind kind = rules.Elements[element].Group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
             foreach (BuildingView building in frame.Buildings)
-                if (building.OwnerId == frame.PlayerId && building.Kind == forge && !building.IsUnderConstruction)
+                if (building.OwnerId == frame.PlayerId && building.Kind == kind && !building.IsUnderConstruction &&
+                    !building.Abandoned && building.Health > 0)
                 {
-                    price = rules.TrainingCost(element, frame.MainElement, building.UpgradeBranch, building.UpgradeRank);
+                    forge = building;
                     return true;
                 }
-            price = rules.TrainingCost(element, frame.MainElement);
+            forge = default;
             return false;
         }
 
@@ -235,9 +298,18 @@ namespace ElementalLegion.Client.UI
 
             float amount = frame.TrainingElement < 0 ? 0 : frame.TrainingEndTick == frame.TrainingStartTick ? 1 :
                 Mathf.Clamp01((float)(frame.Tick - frame.TrainingStartTick) / (frame.TrainingEndTick - frame.TrainingStartTick));
-            trainingProgress.anchorMax = new Vector2(amount, 1);
+            if (useElementalHudFrame)
+            {
+                RefreshTacticalTrainingProgress(frame, amount);
+                if (lastTrainingChoice[(int)ElementGroup.Nature] < 0 && rules.Elements[frame.MainElement].Group == ElementGroup.Nature)
+                {
+                    lastTrainingChoice[(int)ElementGroup.Nature] = frame.MainElement;
+                    if (trainingGroup == ElementGroup.Nature) RefreshTrainingChoices();
+                }
+            }
+            else trainingProgress.anchorMax = new Vector2(amount, 1);
             for (int index = 0; index < labels.Length; index++)
-                labels[index].text = index == frame.MainElement ? $"{names[index]} (주력)" : names[index];
+                labels[index].text = !useElementalHudFrame && index == frame.MainElement ? $"{names[index]} (주력)" : names[index];
             UpdateTrainingQueue(frame.TrainingQueue);
             RefreshTrainingDetails();
         }

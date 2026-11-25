@@ -1,55 +1,153 @@
 using System;
-using ElementalLegion.Shared.Sim;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using UnityEngine;
 
 namespace ElementalLegion.Client.Legion
 {
-    /// <summary>허용된 사건만 재생하는 세션별 음성 풀과 Master/SFX/UI 볼륨 버스다.</summary>
+    /// <summary>시야로 거른 전장 소리와 소유자 피드백을 재생한다.</summary>
     [ExecuteAlways]
     public sealed class CombatAudio : MonoBehaviour
     {
-        [SerializeField,Tooltip("공격·피격·전향·사망·양성·UI·회복 순서의 효과음입니다.")] private AudioClip[] clips;
-        [SerializeField,Range(1,128),Tooltip("동시 음성 수 상한입니다.")] private int maxVoices=32;
-        [SerializeField,Range(0,1),Tooltip("전체 음량입니다.")] private float master=0.7f;
-        [SerializeField,Range(0,1),Tooltip("월드 효과음 음량입니다.")] private float sfx=0.7f;
-        [SerializeField,Range(0,1),Tooltip("UI 효과음 음량입니다.")] private float ui=0.5f;
-        [SerializeField,Tooltip("전체 음소거입니다.")] private bool masterMute;
-        [SerializeField,Tooltip("효과음 음소거입니다.")] private bool sfxMute;
-        [SerializeField,Tooltip("UI 음소거입니다.")] private bool uiMute;
-        [SerializeField,Min(1),Tooltip("월드 효과음 최대 거리(m)입니다. 게임 시야와 무관합니다.")] private float maxDistance=65;
-        [SerializeField, Range(0, 127), Tooltip("본진 경보의 우선순위입니다. 작은 숫자가 더 높으며 일반 전투보다 우선합니다.")] private int defensePriority = 32;
+        [SerializeField, Tooltip("공격·피격·전향·사망·양성·UI·회복 순서의 기본 효과음입니다.")] private AudioClip[] clips;
+        [SerializeField, Tooltip("메인 전장에서 사용하는 VARCO 음원 목록입니다.")] private VarcoAudioCatalog varcoCatalog;
+        [SerializeField, Range(1, 128), Tooltip("동시 단발 음성 수 상한입니다.")] private int maxVoices = 32;
+        [SerializeField, Range(1, 32), Tooltip("동시 공간 반복음 수 상한입니다.")] private int maxLoops = 12;
+        [SerializeField, Range(0, 1), Tooltip("전체 음량입니다.")] private float master = .7f;
+        [SerializeField, Range(0, 1), Tooltip("월드 효과음 음량입니다.")] private float sfx = .7f;
+        [SerializeField, Range(0, 1), Tooltip("UI 효과음 음량입니다.")] private float ui = .5f;
+        [SerializeField, Tooltip("전체 음소거입니다.")] private bool masterMute;
+        [SerializeField, Tooltip("효과음 음소거입니다.")] private bool sfxMute;
+        [SerializeField, Tooltip("UI 음소거입니다.")] private bool uiMute;
+        [SerializeField, Min(1), Tooltip("월드 효과음 최대 거리(m)입니다. 게임 시야와 무관합니다.")] private float maxDistance = 65;
+        [SerializeField, Range(0, 127), Tooltip("본진 경보의 우선순위입니다. 작은 숫자가 더 높습니다.")] private int defensePriority = 32;
         [SerializeField, Range(0, 1), Tooltip("UI 음량에 곱하는 본진 경보 음량입니다.")] private float defenseVolume = 1;
         [SerializeField, Range(.1f, 5), Tooltip("반복되는 본진 경보를 합치는 시간(초)입니다.")] private float defenseRepeatInterval = 1;
+        [SerializeField, Range(0, 1), Tooltip("효과음 음량에 곱하는 전장 음악 음량입니다.")] private float musicVolume = .35f;
+        [SerializeField, Range(0, 1), Tooltip("효과음 음량에 곱하는 전장 배경음 음량입니다.")] private float ambienceVolume = .24f;
+        [SerializeField, Range(0, 1), Tooltip("효과음 음량에 곱하는 시설과 영역 반복음 음량입니다.")] private float loopVolume = .20f;
+
         private double nextDefenseAlert;
         private bool[] defenseVoices;
         private AudioSource[] sources;
         private bool[] userInterface;
         private ObservedEntityId[] entities;
-        public int ActiveVoices {get;private set;}
-        public int DroppedVoices {get;private set;}
-        public int MaxVoices=>maxVoices;
-        public float Master=>master;public float Sfx=>sfx;public float Ui=>ui;
+        private AudioSource[] loopSources;
+        private ObservedEntityId[] loopEntities;
+        private AudioListener listener;
+        private AudioSource music;
+        private AudioSource ambience;
+
+        public int ActiveVoices { get; private set; }
+        public int DroppedVoices { get; private set; }
+        public int MaxVoices => maxVoices;
+        public float Master => master;
+        public float Sfx => sfx;
+        public float Ui => ui;
+        internal VarcoAudioCatalog Catalog => varcoCatalog;
+        private float WorldGain => masterMute || sfxMute ? 0 : master * sfx;
+        private float UiGain => masterMute || uiMute ? 0 : master * ui;
+
         public void Initialize()
         {
-            if(clips==null||clips.Length!=7)throw new InvalidOperationException("CombatAudio 효과음 참조가 없습니다.");
-            foreach(var clip in clips)if(clip==null)throw new InvalidOperationException("효과음 파일이 없습니다.");
-            if(sources!=null)return;sources=new AudioSource[Mathf.Clamp(maxVoices,1,128)];userInterface=new bool[sources.Length];entities=new ObservedEntityId[sources.Length];defenseVoices=new bool[sources.Length];
-            for(int index=0;index<sources.Length;index++)
-            {
-                var go=new GameObject("Combat Voice "+index);go.transform.SetParent(transform,false);var source=go.AddComponent<AudioSource>();source.playOnAwake=false;source.loop=false;
-                source.rolloffMode=AudioRolloffMode.Linear;source.minDistance=8;source.maxDistance=maxDistance;source.dopplerLevel=0;sources[index]=source;
-            }
+            if (clips == null || clips.Length != 7) throw new InvalidOperationException("CombatAudio 효과음 참조가 없습니다.");
+            foreach (var clip in clips)
+                if (clip == null) throw new InvalidOperationException("효과음 파일이 없습니다.");
+            if (sources != null && sources.Length > 0 && loopEntities != null && loopEntities.Length > 0) return;
+            sources = new AudioSource[Mathf.Clamp(maxVoices, 1, 128)];
+            userInterface = new bool[sources.Length];
+            entities = new ObservedEntityId[sources.Length];
+            defenseVoices = new bool[sources.Length];
+            loopSources = new AudioSource[Mathf.Clamp(maxLoops, 1, 32)];
+            loopEntities = new ObservedEntityId[loopSources.Length];
+            listener = GetComponentInChildren<AudioListener>(true);
+            for (int index = 0; index < sources.Length; index++)
+                sources[index] = CreateSource("Combat Voice " + index, false);
         }
-        public void Volumes(float masterValue,float sfxValue,float uiValue,bool muteMaster,bool muteSfx,bool muteUi)
-        {master=Mathf.Clamp01(masterValue);sfx=Mathf.Clamp01(sfxValue);ui=Mathf.Clamp01(uiValue);masterMute=muteMaster;sfxMute=muteSfx;uiMute=muteUi;UpdateVolumes();}
-        public void Play(SimEventKind kind,Vector3 point,ObservedEntityId entity=default)
+
+        private AudioSource CreateSource(string sourceName, bool loop)
         {
-            int clip=kind==SimEventKind.Attack?0:kind==SimEventKind.Converted?2:kind==SimEventKind.Death?3:kind==SimEventKind.Trained?4:kind==SimEventKind.Healed||kind==SimEventKind.ShieldPulse?6:1;
-            PlayClip(clip,point,false,entity);
+            var holder = new GameObject(sourceName);
+            holder.transform.SetParent(transform, false);
+            var source = holder.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.loop = loop;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            source.minDistance = Mathf.Min(8, maxDistance);
+            source.maxDistance = maxDistance;
+            source.dopplerLevel = 0;
+            return source;
         }
-        public void Click()=>PlayClip(5,Vector3.zero,true);
-        /// <summary>공격자의 위치와 무관한 2D 피격 효과음을 UI 음량으로 재생한다.</summary>
+
+        public void Volumes(float masterValue, float sfxValue, float uiValue, bool muteMaster, bool muteSfx, bool muteUi)
+        {
+            master = Mathf.Clamp01(masterValue);
+            sfx = Mathf.Clamp01(sfxValue);
+            ui = Mathf.Clamp01(uiValue);
+            masterMute = muteMaster;
+            sfxMute = muteSfx;
+            uiMute = muteUi;
+            UpdateVolumes();
+        }
+
+        public void Play(SimEventKind kind, Vector3 point, ObservedEntityId entity = default)
+        {
+            (int fallback, string cue) = kind switch
+            {
+                SimEventKind.Attack => (0, "unit_basic_ranged_attack_launched"),
+                SimEventKind.Converted => (2, "enemy_or_neutral_converted_to_ally"),
+                SimEventKind.Death => (3, "unit_destroyed"),
+                SimEventKind.Trained => (4, "element_unit_training_completed"),
+                SimEventKind.Healed => (6, "ally_healed"),
+                SimEventKind.ShieldPulse => (6, "unit_barrier_applied"),
+                SimEventKind.CoreDropped => (1, "core_dropped_on_ground"),
+                SimEventKind.CorePickedUp => (1, "core_picked_up"),
+                SimEventKind.CoresProduced => (1, "collector_produced_core"),
+                _ => (1, "unit_took_damage"),
+            };
+            AudioClip clip = varcoCatalog?.Find(cue);
+            float pitch = clip != null ? 1 : fallback == 2 ? 1.35f : fallback == 3 ? .8f : 1;
+            PlayClip(clip ?? clips?[fallback], point, false, entity, pitch);
+        }
+
+        public void Click() => PlayClip(varcoCatalog?.Find("menu_button_click") ?? clips?[5], Vector3.zero, true);
+        internal bool PlayUi(string cue) => PlayClip(varcoCatalog?.Find(cue), Vector3.zero, true);
+        internal bool PlayWorld(string cue, Vector3 point, ObservedEntityId entity = default) =>
+            PlayClip(varcoCatalog?.Find(cue), point, false, entity);
+
+        internal void StopCue(string cue)
+        {
+            AudioClip clip = varcoCatalog?.Find(cue);
+            if (sources == null || clip == null) return;
+            foreach (AudioSource source in sources)
+                if (source.clip == clip) source.Stop();
+        }
+
+        private bool PlayClip(AudioClip clip, Vector3 point, bool isUi, ObservedEntityId entity = default, float pitch = 1)
+        {
+            float gain = isUi ? UiGain : WorldGain;
+            if (sources == null || clip == null || gain <= 0) return false;
+            for (int index = 0; index < sources.Length; index++)
+            {
+                AudioSource source = sources[index];
+                if (source.isPlaying) continue;
+                userInterface[index] = isUi;
+                defenseVoices[index] = false;
+                entities[index] = entity;
+                source.transform.position = point;
+                source.spatialBlend = isUi ? 0 : 1;
+                source.clip = clip;
+                source.priority = 128;
+                source.volume = gain;
+                source.pitch = pitch;
+                source.Play();
+                return true;
+            }
+            DroppedVoices++;
+            return false;
+        }
+
+        /// <summary>공격자와 무관하게 소유자에게 들리는 우선순위가 높은 경보다.</summary>
         internal void DefenseAlert()
         {
             if (sources == null || masterMute || uiMute || Time.realtimeSinceStartupAsDouble < nextDefenseAlert) return;
@@ -62,27 +160,174 @@ namespace ElementalLegion.Client.Legion
             }
             if (chosen < 0) { DroppedVoices++; return; }
             AudioSource source = sources[chosen];
-            source.Stop(); userInterface[chosen] = defenseVoices[chosen] = true; entities[chosen] = default;
-            source.transform.position = Vector3.zero; source.spatialBlend = 0; source.clip = clips[1];
-            source.priority = defensePriority; source.volume = master * ui * defenseVolume; source.pitch = 1; source.Play();
+            source.Stop();
+            userInterface[chosen] = defenseVoices[chosen] = true;
+            entities[chosen] = default;
+            source.transform.position = Vector3.zero;
+            source.spatialBlend = 0;
+            source.clip = varcoCatalog?.Find("own_base_under_attack_alert") ?? clips[1];
+            source.priority = defensePriority;
+            source.volume = UiGain * defenseVolume;
+            source.pitch = 1;
+            source.Play();
             nextDefenseAlert = Time.realtimeSinceStartupAsDouble + defenseRepeatInterval;
         }
+
         internal static bool CanReplaceForAlert(int currentPriority, int alertPriority) => currentPriority > alertPriority;
-        private void PlayClip(int clip,Vector3 point,bool isUi,ObservedEntityId entity=default)
+        internal void SetMusic(string cue) => SetBed(ref music, cue, "Battle Music", musicVolume);
+        internal void SetAmbience(string cue) => SetBed(ref ambience, cue, "Battle Ambience", ambienceVolume);
+
+        private void SetBed(ref AudioSource source, string cue, string sourceName, float gain)
         {
-            if(sources==null||masterMute||isUi&&uiMute||!isUi&&sfxMute)return;
-            for(int index=0;index<sources.Length;index++)if(!sources[index].isPlaying)
-            {
-                AudioSource source=sources[index];userInterface[index]=isUi;defenseVoices[index]=false;entities[index]=entity;source.transform.position=point;source.spatialBlend=isUi?0:1;source.clip=clips[clip];source.priority=128;
-                source.volume=master*(isUi?ui:sfx);source.pitch=clip==2?1.35f:clip==3?0.8f:1;source.Play();return;
-            }
-            DroppedVoices++;
+            AudioClip clip = varcoCatalog?.Find(cue);
+            if (source == null && clip != null && sources != null) source = CreateSource(sourceName, true);
+            if (source == null || source.clip == clip) return;
+            Stop(source);
+            if (clip == null) return;
+            source.clip = clip;
+            source.volume = WorldGain * gain;
+            source.priority = 96;
+            source.Play();
         }
-        private void UpdateVolumes(){if(sources==null)return;for(int index=0;index<sources.Length;index++){bool muted=masterMute||(userInterface[index]?uiMute:sfxMute);sources[index].volume=muted?0:master*(userInterface[index]?ui:sfx)*(defenseVoices[index]?defenseVolume:1);}}
-        private void Update(){ActiveVoices=0;if(sources!=null)foreach(var source in sources)if(source.isPlaying)ActiveVoices++;}
-        public void Clear(){if(sources!=null)foreach(var source in sources)source.Stop();ActiveVoices=0;nextDefenseAlert=0;}
-        public void Forget(ObservedEntityId entity){if(sources!=null)for(int index=0;index<sources.Length;index++)if(entities[index].Equals(entity))sources[index].Stop();}
-        private void OnDisable(){Clear();if(sources!=null)foreach(var source in sources)if(source!=null){if(Application.isPlaying)Destroy(source.gameObject);else DestroyImmediate(source.gameObject);}sources=null;}
-        private void OnValidate(){maxVoices=Mathf.Clamp(maxVoices,1,128);defensePriority=Mathf.Clamp(defensePriority,0,127);defenseVolume=Mathf.Clamp01(defenseVolume);defenseRepeatInterval=Mathf.Clamp(defenseRepeatInterval,.1f,5);}
+
+        internal void SetLoop(ObservedEntityId key, string cue, Vector3 point)
+        {
+            if (loopSources == null || key.Id == 0) return;
+            AudioClip clip = varcoCatalog?.Find(cue);
+            if (clip == null) return;
+            bool hasListener = listener != null && listener.isActiveAndEnabled;
+            Vector3 listenerPosition = hasListener ? listener.transform.position : Vector3.zero;
+            float distance = (point - listenerPosition).sqrMagnitude;
+            if (hasListener && distance >= maxDistance * maxDistance)
+            {
+                StopLoop(key);
+                return;
+            }
+
+            int slot = -1;
+            int vacant = -1;
+            int farthest = -1;
+            float farthestDistance = distance;
+            for (int index = 0; index < loopSources.Length; index++)
+            {
+                if (loopEntities[index].Equals(key)) { slot = index; break; }
+                if (loopEntities[index].Id == 0)
+                {
+                    if (vacant < 0) vacant = index;
+                    continue;
+                }
+                if (!hasListener) continue;
+                float otherDistance = (loopSources[index].transform.position - listenerPosition).sqrMagnitude;
+                if (otherDistance > farthestDistance)
+                {
+                    farthest = index;
+                    farthestDistance = otherDistance;
+                }
+            }
+            // 관측 중인 시설이 많아도 더 가까운 반복음에 자리를 내준다.
+            if (slot < 0) slot = vacant >= 0 ? vacant : farthest;
+            if (slot < 0) return;
+            AudioSource source = loopSources[slot] ??= CreateSource("Battle Loop " + slot, true);
+            source.transform.position = point;
+            bool sameEntity = loopEntities[slot].Equals(key);
+            loopEntities[slot] = key;
+            if (sameEntity && source.clip == clip) return;
+            source.Stop();
+            source.clip = clip;
+            source.spatialBlend = 1;
+            source.volume = WorldGain * loopVolume;
+            source.priority = 180;
+            source.Play();
+        }
+
+        internal void StopLoop(ObservedEntityId key)
+        {
+            if (loopSources == null || key.Id == 0) return;
+            for (int index = 0; index < loopSources.Length; index++)
+                if (loopEntities[index].Equals(key))
+                {
+                    loopEntities[index] = default;
+                    Stop(loopSources[index]);
+                    return;
+                }
+        }
+
+        private void UpdateVolumes()
+        {
+            if (sources == null) return;
+            for (int index = 0; index < sources.Length; index++)
+                sources[index].volume = userInterface[index] ? UiGain * (defenseVoices[index] ? defenseVolume : 1) : WorldGain;
+            foreach (AudioSource source in loopSources)
+                if (source != null) source.volume = WorldGain * loopVolume;
+            if (music != null) music.volume = WorldGain * musicVolume;
+            if (ambience != null) ambience.volume = WorldGain * ambienceVolume;
+        }
+
+        private void Update()
+        {
+            ActiveVoices = 0;
+            if (sources != null)
+                foreach (AudioSource source in sources)
+                    if (source.isPlaying) ActiveVoices++;
+        }
+
+        public void Clear()
+        {
+            if (sources != null)
+                foreach (AudioSource source in sources) Stop(source);
+            if (loopSources != null)
+                foreach (AudioSource source in loopSources) Stop(source);
+            if (loopEntities != null)
+                Array.Clear(loopEntities, 0, loopEntities.Length);
+            Stop(music);
+            Stop(ambience);
+            ActiveVoices = 0;
+            nextDefenseAlert = 0;
+        }
+
+        public void Forget(ObservedEntityId entity)
+        {
+            if (sources == null || entity.Id == 0) return;
+            StopLoop(entity);
+            for (int index = 0; index < sources.Length; index++)
+                if (entities[index].Equals(entity)) Stop(sources[index]);
+        }
+
+        private static void Stop(AudioSource source)
+        {
+            if (source == null) return;
+            source.Stop();
+            source.clip = null;
+        }
+
+        private void OnDisable()
+        {
+            Clear();
+            if (sources != null)
+                foreach (AudioSource source in sources) DestroySource(source);
+            if (loopSources != null)
+                foreach (AudioSource source in loopSources) DestroySource(source);
+            DestroySource(music);
+            DestroySource(ambience);
+            sources = loopSources = null;
+            music = ambience = null;
+            listener = null;
+        }
+
+        private static void DestroySource(AudioSource source)
+        {
+            if (source == null) return;
+            if (Application.isPlaying) Destroy(source.gameObject);
+            else DestroyImmediate(source.gameObject);
+        }
+
+        private void OnValidate()
+        {
+            maxVoices = Mathf.Clamp(maxVoices, 1, 128);
+            maxLoops = Mathf.Clamp(maxLoops, 1, 32);
+            defensePriority = Mathf.Clamp(defensePriority, 0, 127);
+            defenseVolume = Mathf.Clamp01(defenseVolume);
+            defenseRepeatInterval = Mathf.Clamp(defenseRepeatInterval, .1f, 5);
+        }
     }
 }

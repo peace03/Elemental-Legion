@@ -1,5 +1,6 @@
 using System;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using UnityEngine;
 
 namespace ElementalLegion.Client.Legion
@@ -25,9 +26,12 @@ namespace ElementalLegion.Client.Legion
         private Mesh groundMesh;
         private float groundSize;
 
-        public void ConfigureGround(float size)
+        public void ConfigureGround(float size, WorldMapLayout layout = null)
         {
-            if (battlefield != null) { battlefield.Initialize(visuals.TargetCamera, size); return; }
+            var camera = visuals != null ? visuals.TargetCamera : null;
+            if (camera != null && camera.TryGetComponent(out MapTestSpacePreview space))
+                space.ConfigureWorldSize(size);
+            if (battlefield != null) { battlefield.Initialize(camera, size, layout); return; }
             if (groundMaterial == null || groundSize == size) return;
             var corners = new[] { Vector3.zero, new Vector3(size, 0, 0), new Vector3(size, 0, size), new Vector3(0, 0, size) };
             groundSize = size;
@@ -97,7 +101,7 @@ namespace ElementalLegion.Client.Legion
 
         private void Set(int index, System.Numerics.Vector2 position, Color color, float size, float height)
         {
-            particles[index].position = new Vector3(position.X, height, position.Y);
+            particles[index].position = new Vector3(position.X, visuals.GroundHeight(position.X, position.Y) + height, position.Y);
             particles[index].startColor = color; particles[index].startSize = size;
             particles[index].startLifetime = 1000000; particles[index].remainingLifetime = 1000000;
         }

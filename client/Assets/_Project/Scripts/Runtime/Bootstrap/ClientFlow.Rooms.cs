@@ -62,12 +62,14 @@ namespace ElementalLegion.Client.Bootstrap
             var holder = new GameObject("Observatory screen");
             SceneManager.MoveGameObjectToScene(holder, primary);
             screen = holder.AddComponent<ClientScreen>();
+            screen.UseCelestialMenu = true;
             screen.Initialize(ui, 20);
             screen.Scale(preferences.Display.UiPercent);
         }
 
         private void ShowBrowser(string detail = "")
         {
+            SetMenuMusic("title_menu_background_music");
             showingRoomForm = false;
             NewScreen();
             if (roomTab == RoomTab.Saved)
@@ -85,6 +87,7 @@ namespace ElementalLegion.Client.Bootstrap
         private void SelectRoomTab(int index)
         {
             if (busy || (int)roomTab == index) return;
+            PlayMenuCue("menu_selection_changed");
             roomTab = (RoomTab)index;
             roomCards = Array.Empty<ClientScreen.RoomCard>();
             ShowBrowser();
@@ -152,6 +155,7 @@ namespace ElementalLegion.Client.Bootstrap
                 RoomTab source = lan ? RoomTab.Lan : RoomTab.Internet;
                 if (roomTab != source) roomCards = Array.Empty<ClientScreen.RoomCard>();
                 roomTab = source;
+                PlayMenuCue("room_created");
                 StartCoroutine(ConnectToRoom(target));
             }, "방을 만드는 중…"));
         }
@@ -181,7 +185,6 @@ namespace ElementalLegion.Client.Bootstrap
                 return;
             }
             showingRoomForm = true;
-            NewScreen();
             screen.BuildRoomPassword(room.title, password => JoinOnlineRoom(room, password), ServerBack);
             screen.Focus();
         }
@@ -194,7 +197,7 @@ namespace ElementalLegion.Client.Bootstrap
                 var join = await new OnlineRoomService(onlineServiceUrl).Join(
                     room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token, password);
                 return new JoinTarget { Online = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
-            }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…"));
+            }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…", "room_join_rejected"));
         }
 
         private void BeginLanJoin(string host, int port, bool remember, bool recoverWaitingRoom = false)
@@ -217,10 +220,11 @@ namespace ElementalLegion.Client.Bootstrap
                     Address = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString(), Port = port,
                     Remember = remember, RecoverWaitingRoom = recoverWaitingRoom
                 };
-            }, target => StartCoroutine(ConnectToRoom(target)), "서버 주소 확인 중…"));
+            }, target => StartCoroutine(ConnectToRoom(target)), "서버 주소 확인 중…", retryDirect: remember));
         }
 
-        private IEnumerator RoomRequest<T>(Func<CancellationToken, Task<T>> request, Action<T> apply, string progress) where T : class
+        private IEnumerator RoomRequest<T>(Func<CancellationToken, Task<T>> request, Action<T> apply, string progress,
+            string failureCue = null, bool retryDirect = false) where T : class
         {
             busy = joining = true;
             cancelled = false;
@@ -246,7 +250,11 @@ namespace ElementalLegion.Client.Bootstrap
                 screen.SetConnecting(false, "");
                 apply(task.Result);
             }
-            else screen.SetConnecting(false, RoomRequestError(failure ?? task?.Exception?.GetBaseException()));
+            else
+            {
+                if (failureCue != null) PlayMenuCue(failureCue);
+                screen.ShowRoomFailure(RoomRequestError(failure ?? task?.Exception?.GetBaseException()), retryDirect);
+            }
         }
 
         private IEnumerator ConnectToRoom(JoinTarget target)
@@ -274,9 +282,10 @@ namespace ElementalLegion.Client.Bootstrap
             LobbyMember[] members = null;
             LobbyError? lobbyError = null;
             MigrationPhase shownMigration = MigrationPhase.None;
-            while (!cancelled && error == null && (transport.State == ConnectionState.Connecting || transport.State == ConnectionState.Lobby))
+            while (!cancelled && error == null && transport.State is ConnectionState.Connecting or ConnectionState.Lobby)
             {
                 transport.Poll();
+                UpdateLobbyMigrationAudio(shownMigration, transport.MigrationStatus);
                 if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
                     target.DetachHost();
                 // 새 대기방이 같은 포트를 다시 사용했을 때만 신규 입장을 한 번 시도한다.
@@ -288,6 +297,9 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 if (transport.Lobby is LobbyState lobby && (lobby.Members != members || lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                 {
+                    UpdateLobbyAudio(members, lobby);
+                    if (transport.LastLobbyError.HasValue && lobbyError != transport.LastLobbyError)
+                        PlayMenuCue("menu_action_unavailable");
                     if (members == null)
                     {
                         NewScreen();
@@ -303,9 +315,9 @@ namespace ElementalLegion.Client.Bootstrap
                     }
                     members = lobby.Members;
                     lobbyError = transport.LastLobbyError;
-                    shownMigration = transport.MigrationStatus;
                     screen.SetLobby(lobby, elementNames, rules.StartingElements, lobbyError, transport.IsMigrating);
                 }
+                shownMigration = transport.MigrationStatus;
                 yield return null;
             }
             if (!cancelled && error == null && transport.State == ConnectionState.Connected && transport.IssuedAccountKey != null)
@@ -321,11 +333,35 @@ namespace ElementalLegion.Client.Bootstrap
             if (!cancelled && error == null && transport.State == ConnectionState.Connected)
             {
                 if (target.Remember) RememberAddress(address);
-                if (members != null) screen.SetInteractive(false);
-                else if (transport.Resumed) screen.SetConnecting(true, "이전 군단으로 복귀하는 중…");
-                yield return LoadField(transport);
+                if (members != null)
+                {
+                    screen.SetInteractive(false);
+                }
+                else if (transport.Resumed)
+                {
+                    screen.SetConnecting(true, "이전 군단으로 복귀하는 중…");
+                }
+                yield return LoadField(transport, members != null ? "match_start_announced" :
+                    transport.Resumed ? "reconnection_succeeded" : null);
             }
-            else ShowBrowser(cancelled ? "접속을 취소했습니다." : error ?? ClientBootstrap.FailureText(transport.JoinFailure, transport.Error));
+            else
+            {
+                if (!cancelled)
+                {
+                    bool failedRecovery = shownMigration is MigrationPhase.Recovering or MigrationPhase.Resyncing or MigrationPhase.Failed ||
+                        transport.MigrationStatus is MigrationPhase.Recovering or MigrationPhase.Resyncing or MigrationPhase.Failed;
+                    if (failedRecovery) PlayMenuCue("reconnection_failed");
+                    else if (members != null && transport.State == ConnectionState.Disconnected) PlayMenuCue("connection_lost");
+                    else PlayMenuCue(resumeAttempted || target.RequireResume ? "reconnection_failed" : "room_join_rejected");
+                }
+                if (cancelled) ShowBrowser("접속을 취소했습니다.");
+                else
+                {
+                    ShowBrowser();
+                    screen.ShowRoomFailure(error ?? ClientBootstrap.FailureText(transport.JoinFailure, transport.Error),
+                        retryDirect: target.Remember && members == null);
+                }
+            }
             if (game == null) { DisposeHostMigration(); transport.Dispose(); }
             pendingConnection = null;
             pendingRoomTarget = null;

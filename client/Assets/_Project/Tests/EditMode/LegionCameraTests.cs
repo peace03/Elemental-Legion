@@ -186,6 +186,68 @@ namespace ElementalLegion.Client.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        [TestCase(1f)]
+        [TestCase(4f)]
+        public void PerspectiveCameraFitsGroundCornersAndDolliesAtFixedFieldOfView(float aspect)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
+            var root = Object.Instantiate(prefab);
+            try
+            {
+                var camera = root.GetComponentInChildren<LegionCamera>(true);
+                var settings = new SerializedObject(camera);
+                settings.FindProperty("usePerspective").boolValue = true;
+                settings.FindProperty("height").floatValue = 48;
+                settings.FindProperty("backward").floatValue = 25;
+                settings.FindProperty("viewSize").floatValue = 100;
+                settings.FindProperty("minimumViewSize").floatValue = 8;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                camera.View.aspect = aspect;
+                camera.View.fieldOfView = 52;
+                typeof(LegionCamera).GetMethod("Awake", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(camera, null);
+
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                camera.ConfigureVision(rules);
+                var origin = new WorldPoint(100, 100);
+                camera.SnapFollow(origin, origin);
+                Assert.That(camera.View.orthographic, Is.False);
+                AssertCenter(camera, origin);
+
+                float maxX = 0, maxZ = 0;
+                var plane = new Plane(Vector3.up, Vector3.zero);
+                for (int v = 0; v < 2; v++)
+                for (int u = 0; u < 2; u++)
+                {
+                    Ray ray = camera.View.ViewportPointToRay(new Vector3(u, v));
+                    Assert.That(plane.Raycast(ray, out float distance), Is.True);
+                    Vector3 corner = ray.GetPoint(distance);
+                    maxX = Mathf.Max(maxX, Mathf.Abs(corner.x - origin.X));
+                    maxZ = Mathf.Max(maxZ, Mathf.Abs(corner.z - origin.Y));
+                }
+
+                float widthUse = maxX / (rules.CameraVisionHalfSize.X - rules.CameraVisionPadding);
+                float depthUse = maxZ / (rules.CameraVisionHalfSize.Y - rules.CameraVisionPadding);
+                Assert.That(Mathf.Max(widthUse, depthUse), Is.EqualTo(1).Within(.001f));
+
+                Vector3 cameraStart = camera.View.transform.position;
+                camera.ZoomByWheel(1);
+                Assert.That(camera.View.transform.position.y, Is.LessThan(cameraStart.y));
+                Assert.That(camera.View.fieldOfView, Is.EqualTo(52).Within(.001f));
+                AssertCenter(camera, origin);
+
+                Vector3 near = camera.View.WorldToViewportPoint(new Vector3(100, 0, 100));
+                Vector3 far = camera.View.WorldToViewportPoint(new Vector3(100, -100, 100));
+                var moved = new WorldPoint(105, 100);
+                camera.SnapFollow(moved, moved);
+                float nearShift = near.x - camera.View.WorldToViewportPoint(new Vector3(100, 0, 100)).x;
+                float farShift = far.x - camera.View.WorldToViewportPoint(new Vector3(100, -100, 100)).x;
+                Assert.That(farShift, Is.GreaterThan(0).And.LessThan(nearShift));
+                AssertCenter(camera, moved);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         [Test]
         public void MinimapClickPinsTheViewAndCenterButtonReturnsToTheMovingLegion()
         {

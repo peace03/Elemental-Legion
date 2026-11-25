@@ -138,16 +138,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalCameraData
   m_RenderShadows: 1
   m_RequiresDepthTextureOption: 2
-  m_RequiresOpaqueTextureOption: 2
+  m_RequiresOpaqueTextureOption: 1
   m_CameraType: 0
   m_Cameras: []
   m_RendererIndex: -1
   m_VolumeLayerMask:
     serializedVersion: 2
-    m_Bits: 1
+    m_Bits: 1073741825
   m_VolumeTrigger: {fileID: 0}
   m_VolumeFrameworkUpdateModeOption: 2
-  m_RenderPostProcessing: 0
+  m_RenderPostProcessing: 1
   m_Antialiasing: 0
   m_AntialiasingQuality: 2
   m_StopNaN: 0
@@ -168,6 +168,55 @@ MonoBehaviour:
     m_VarianceClampScale: 0.9
     m_ContrastAdaptiveSharpening: 0
   m_Version: 2
+--- !u!1 &1169880571
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1169880572}
+  - component: {fileID: 1169880573}
+  m_Layer: 30
+  m_Name: Legion Space Bloom
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1169880572
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1169880571}
+  serializedVersion: 2
+  m_LocalRotation: {x: -0.5186837, y: -0, z: -0, w: 0.8549662}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 2811328110620213555}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1169880573
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1169880571}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.Volume
+  m_IsGlobal: 1
+  priority: 20
+  blendDistance: 0
+  weight: 1
+  sharedProfile: {fileID: 11400000, guid: d0f8a6552d514cb45aabc8c6ccdd47a9, type: 2}
 --- !u!1 &1591510678 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 3980542606898557277, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
@@ -210,6 +259,14 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 384740949382370360, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: battlefieldFont
+      value: 
+      objectReference: {fileID: 12800000, guid: caa4966d784a4863804ca1768fc2e415, type: 3}
+    - target: {fileID: 384740949382370360, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: useElementalHudFrame
+      value: 1
+      objectReference: {fileID: 0}
     - target: {fileID: 434142528309053980, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
       value: 0
@@ -221,6 +278,14 @@ PrefabInstance:
     - target: {fileID: 967493147174528620, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1030997056309238128, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: battlefield
+      value: 
+      objectReference: {fileID: 0}
+    - target: {fileID: 1030997056309238128, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: groundMaterial
+      value: 
       objectReference: {fileID: 0}
     - target: {fileID: 1677452324982960723, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_fontColor32.rgba
@@ -257,6 +322,14 @@ PrefabInstance:
     - target: {fileID: 5401058363325995716, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6016860930959646059, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: orthographic
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6016860930959646059, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: field of view
+      value: 52
       objectReference: {fileID: 0}
     - target: {fileID: 6296360586803489285, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
@@ -338,17 +411,65 @@ PrefabInstance:
       propertyPath: m_TextStyleHashCode
       value: -1183493901
       objectReference: {fileID: 0}
+    - target: {fileID: 9018478051954386186, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      propertyPath: usePerspective
+      value: 1
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
-    m_AddedGameObjects: []
+    m_AddedGameObjects:
+    - targetCorrespondingSourceObject: {fileID: 4473082303091636885, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1169880572}
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 372958324918575441, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1101713542}
+    - targetCorrespondingSourceObject: {fileID: 372958324918575441, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2811328110620213556}
     - targetCorrespondingSourceObject: {fileID: 3980542606898557277, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1591510680}
   m_SourcePrefab: {fileID: 100100000, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+--- !u!4 &2811328110620213555 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 4473082303091636885, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+  m_PrefabInstance: {fileID: 2811328110620213554}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &2811328110620213556
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1101713536}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7d87733dd89972542957c57f0cc51467, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.MapTestSpacePreview
+  spaceMaterial: {fileID: 2100000, guid: e9ea0e5536df68d47bf8df3b4f5cf381, type: 2}
+  sphereCenter: {x: 840, y: -1050, z: 840}
+  centerOnWorld: 1
+  sphereRadius: 2350
+  fogSteps: 24
+  burstOffset: {x: 860, y: 1400}
+  burstDepth: 2550
+  burstExtent: 1180
+  burstFollow: 0.36
+  starDepth: 4400
+  starTileSize: 6600
+  starFollow: 0.9
+  controlCamera: 0
+  minimumViewSize: 270
+  maximumViewSize: 1600
+  zoomStep: 0.14
+  keyboardPanSpeed: 0.42
+  automaticTourOnPlay: 0
+  tourDuration: 16
+  tourDistance: 510
+  tourClosestView: 0.66
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

@@ -7,13 +7,15 @@ namespace ElementalLegion.Client.Camera
     public sealed class LegionCamera : MonoBehaviour
     {
         [SerializeField, Tooltip("따라갈 실제 카메라 참조입니다.")] private UnityEngine.Camera view;
-        [SerializeField, Min(1), Tooltip("군단 위 카메라 높이(m)입니다.")] private float height = 48;
-        [SerializeField, Min(0), Tooltip("군단 뒤쪽 카메라 거리(m)입니다.")] private float backward = 25;
-        [SerializeField, Min(1), Tooltip("축소 시 최대 직교 반높이(m)입니다. 서버 시야에 맞춰 더 낮아질 수 있습니다.")] private float viewSize = 30;
-        [SerializeField, Min(1), Tooltip("확대 시 최소 직교 반높이(m)입니다.")] private float minimumViewSize = 10;
+        [SerializeField, Tooltip("원근 투영과 실제 카메라 이동으로 확대합니다. 화각은 Camera 컴포넌트에서 설정합니다.")]
+        private bool usePerspective;
+        [SerializeField, Min(1), Tooltip("군단 위 카메라 높이(m)입니다. 원근 모드에서는 뒤쪽 거리와 함께 각도를 정합니다.")] private float height = 48;
+        [SerializeField, Min(0), Tooltip("군단 뒤쪽 카메라 거리(m)입니다. 원근 모드에서는 높이와 함께 각도를 정합니다.")] private float backward = 25;
+        [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최대 반높이(m)입니다. 서버 시야에 맞춰 더 낮아질 수 있습니다.")] private float viewSize = 30;
+        [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최소 반높이(m)입니다.")] private float minimumViewSize = 10;
         [SerializeField, Range(.05f, .5f), Tooltip("마우스 휠 한 단계의 배율 변화입니다.")] private float zoomStep = .2f;
         [SerializeField, Min(0.01f), Tooltip("카메라가 중심을 따라가는 시간(초)입니다.")] private float followSeconds = 0.12f;
-        private Vector3 target, confirmed;
+        private Vector3 target, confirmed, placedOffset;
         private Vector3? inspectionCenter;
         private Vector2 visionHalfSize;
         private float visionPadding, mapSize;
@@ -73,24 +75,24 @@ namespace ElementalLegion.Client.Camera
             float step = 1 + zoomStep;
             float next = Mathf.Clamp(scroll > 0 ? current / step : current * step, minimum, maximum);
             requestedViewSize = next < maximum ? next : 0;
-            view.orthographicSize = next;
+            if (usePerspective) Place(transform.position - placedOffset, next);
+            else view.orthographicSize = next;
         }
 
         private void Awake()
         {
             if (view == null) { Debug.LogError("LegionCamera.view 참조가 없습니다.", this); enabled = false; return; }
-            view.orthographic = true; view.orthographicSize = viewSize;
+            view.orthographic = !usePerspective;
+            view.orthographicSize = viewSize;
+            // 원근 화면의 위쪽 끝도 이동 기준면과 만나도록 화각을 내려다보는 각도 안에 둔다.
+            if (usePerspective) view.fieldOfView = Mathf.Min(view.fieldOfView, Mathf.Atan2(height, backward) * Mathf.Rad2Deg);
         }
 
         private void LateUpdate()
         {
             if (!initialized) return;
-            float maximum = MaximumViewSize();
-            float size = requestedViewSize > 0 ? Mathf.Clamp(requestedViewSize, Mathf.Min(minimumViewSize, maximum), maximum) : maximum;
-            if (view.orthographicSize != size) view.orthographicSize = size;
-            Vector3 offset = new Vector3(0, height, -backward);
             Vector3 center = inspectionCenter ?? ClampToVision(
-                Vector3.Lerp(transform.position - offset, target, 1 - Mathf.Exp(-Time.unscaledDeltaTime / followSeconds)));
+                Vector3.Lerp(transform.position - placedOffset, target, 1 - Mathf.Exp(-Time.unscaledDeltaTime / followSeconds)));
             Place(center);
         }
 
@@ -105,15 +107,27 @@ namespace ElementalLegion.Client.Camera
 
         private void Place(Vector3 center)
         {
-            var offset = new Vector3(0, height, -backward);
-            transform.SetPositionAndRotation(center + offset, Quaternion.LookRotation(-offset, Vector3.up));
+            float maximum = MaximumViewSize();
+            float size = requestedViewSize > 0 ? Mathf.Clamp(requestedViewSize, Mathf.Min(minimumViewSize, maximum), maximum) : maximum;
+            Place(center, size);
         }
+
+        private void Place(Vector3 center, float size)
+        {
+            Vector3 offset = new Vector3(0, height, -backward);
+            placedOffset = usePerspective ? offset.normalized * (size / PerspectiveSlope()) : offset;
+            if (!usePerspective && view.orthographicSize != size) view.orthographicSize = size;
+            transform.SetPositionAndRotation(center + placedOffset, Quaternion.LookRotation(-offset, Vector3.up));
+        }
+
+        private float PerspectiveSlope() => Mathf.Tan(view.fieldOfView * .5f * Mathf.Deg2Rad);
 
         private float MaximumViewSize()
         {
-            // 사선 카메라의 세로 길이는 지면에 더 길게 투영된다.
-            float depthLimit = (visionHalfSize.y - visionPadding) * height / Mathf.Sqrt(height * height + backward * backward);
-            float widthLimit = (visionHalfSize.x - visionPadding) / view.aspect;
+            // 화면 위쪽 모서리는 사선으로 더 멀리 보인다. 그 지점의 폭과 깊이를 서버 시야에 맞춘다.
+            float cornerHeight = usePerspective ? height - backward * PerspectiveSlope() : height;
+            float depthLimit = (visionHalfSize.y - visionPadding) * cornerHeight / Mathf.Sqrt(height * height + backward * backward);
+            float widthLimit = (visionHalfSize.x - visionPadding) * (cornerHeight / height) / view.aspect;
             return Mathf.Max(.1f, Mathf.Min(viewSize, Mathf.Min(depthLimit, widthLimit)));
         }
 

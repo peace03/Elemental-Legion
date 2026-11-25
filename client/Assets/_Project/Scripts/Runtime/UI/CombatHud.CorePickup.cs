@@ -20,7 +20,7 @@ namespace ElementalLegion.Client.UI
         [SerializeField, Range(0, 16), Tooltip("+N이 떠오르는 거리(Canvas 픽셀)입니다.")]
         private float corePickupRise = 10;
 
-        private static readonly Vector2 CorePickupLabelOrigin = new Vector2(44, -49);
+        private Vector2 CorePickupLabelOrigin => useElementalHudFrame ? new Vector2(112, -125) : new Vector2(44, -49);
         private RectTransform corePickupIcon;
         private LegionUiFrame corePickupGlow;
         private TMP_Text corePickupLabel;
@@ -30,18 +30,20 @@ namespace ElementalLegion.Client.UI
 
         private void BuildCorePickupFeedback(ObservatoryUi ui)
         {
-            var center = new Vector2(24, -22);
-            Color glow = ObservatoryUi.Accent;
+            var center = useElementalHudFrame ? new Vector2(18, -23) : new Vector2(24, -22);
+            float iconSize = useElementalHudFrame ? 12 : 30;
+            Color accent = useElementalHudFrame ? TacticalHudFrame.Accent : ObservatoryUi.Accent;
+            Color glow = accent;
             glow.a = .12f;
-            corePickupGlow = ObservatoryUi.Panel(hudHeader, "Core pickup glow", 0, 0, 34, 34, glow).GetComponent<LegionUiFrame>();
-            corePickupGlow.Style(10, 1.25f, ObservatoryUi.Accent);
+            corePickupGlow = ObservatoryUi.Panel(hudHeader, "Core pickup glow", 0, 0, iconSize + 4, iconSize + 4, glow).GetComponent<LegionUiFrame>();
+            corePickupGlow.Style(useElementalHudFrame ? 4 : 10, 1.25f, accent);
             corePickupGlow.rectTransform.pivot = Vector2.one * .5f;
             corePickupGlow.rectTransform.anchoredPosition = center;
-            corePickupIcon = ui.Icon(hudHeader, "Core emblem", ui.Art.Building(BuildingKind.Base), 0, 0, 30, 30).rectTransform;
+            corePickupIcon = ui.Icon(hudHeader, "Core emblem", ui.Art.Building(BuildingKind.Base), 0, 0, iconSize, iconSize).rectTransform;
             corePickupIcon.pivot = Vector2.one * .5f;
             corePickupIcon.anchoredPosition = center;
             corePickupLabel = ui.Label(hudHeader, "Core pickup amount", string.Empty, 18, CorePickupLabelOrigin.x,
-                -CorePickupLabelOrigin.y, 246, 34, ObservatoryUi.Accent);
+                -CorePickupLabelOrigin.y, 246, 34, accent);
             corePickupLabel.fontStyle = FontStyles.Bold;
             HideCorePickupFeedback();
         }

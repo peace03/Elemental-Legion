@@ -13,7 +13,7 @@ using UnityEngine.UI;
 namespace ElementalLegion.Client.UI
 {
     /// <summary>시설 선택과 배치 미리보기를 관리하고 건설 의도를 전달한다.</summary>
-    internal sealed class ConstructionPanel
+    internal sealed partial class ConstructionPanel
     {
         private static readonly BuildingKind[] Kinds =
         {
@@ -31,6 +31,7 @@ namespace ElementalLegion.Client.UI
         private readonly int[][] towerElements = new int[2][];
         private readonly TMP_Dropdown[] towerOptions = new TMP_Dropdown[2];
         private readonly TMP_Text[] towerOptionLabels = new TMP_Text[2];
+        private readonly bool tactical;
         private readonly RectTransform[] facilityIcons = new RectTransform[Kinds.Length];
         private readonly Button close;
         private readonly string[] availability = new string[Kinds.Length];
@@ -38,6 +39,7 @@ namespace ElementalLegion.Client.UI
         private readonly Button place;
         private readonly TMP_Text placeLabel, heading, detail, status;
         private readonly Action<BuildingKind, int, int, int> request;
+        private readonly Action<string> playUiCue;
         private readonly List<RaycastResult> pointerHits = new List<RaycastResult>();
         private EventSystem pointerSystem;
         private PointerEventData pointer;
@@ -46,6 +48,7 @@ namespace ElementalLegion.Client.UI
         private int previousLevel = -1;
         private long previousCores;
         internal bool IsOpen => panel.gameObject.activeSelf;
+        internal RectTransform Window => panel;
         internal HudPanelKind WorldInfoKind => worldInfo.Kind;
 
         internal void ConfigureWorld(GameRules worldRules)
@@ -57,12 +60,16 @@ namespace ElementalLegion.Client.UI
 
         internal ConstructionPanel(ObservatoryUi ui, Transform parent, GameRules rules, string[] elements,
             Action<BuildingKind, int, int, int> request, Action upgradeRequested, Action closeRequested = null,
-            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null)
+            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flarePrefab = null,
+            bool tactical = false, Action<string> playUiCue = null)
         {
             this.ui = ui;
             this.rules = rules;
             this.request = request;
+            this.playUiCue = playUiCue;
+            this.tactical = tactical;
             panel = ObservatoryUi.Panel(parent, "Construction", 0, 0, 348, 465, ObservatoryUi.Surface, true);
+            if (flarePrefab != null) ObservatoryUi.PrepareFlareSurface(panel);
             heading = ui.Label(panel, "Heading", "건설", 18, 12, 7, 280, 29, ObservatoryUi.Gold);
             close = ui.Button(panel, "×", 306, 8, 30, 28, closeRequested ?? (() => SetOpen(false)));
             TMP_Text closeLabel = close.GetComponentInChildren<TMP_Text>();
@@ -87,13 +94,27 @@ namespace ElementalLegion.Client.UI
             placeLabel.fontSize = 15;
             status = ui.Label(panel, "Construction status", "", 13, 12, 421, 324, 34, ObservatoryUi.Accent);
             status.textWrappingMode = TextWrappingModes.Normal;
-            worldInfo = new WorldInfoCards(ui, (RectTransform)parent, rules, elements, upgradeRequested, upgradeFacility);
+            if (tactical) BuildTacticalLayout(elements);
+            worldInfo = new WorldInfoCards(ui, (RectTransform)parent, rules, elements, upgradeRequested, upgradeFacility, flarePrefab);
             Layout(348, 465, new Vector2(-16, -70));
+            LayoutWorldInfo(348, 465, new Vector2(-16, -70));
             panel.gameObject.SetActive(false);
         }
 
-        /// <summary>관리 창과 소개 카드를 HUD의 같은 오른쪽 영역에 맞춘다.</summary>
-        internal void Layout(float width, float height, Vector2 topRightOffset, float? cardBottomOffset = null)
+        internal void Layout(float width, float height, Vector2 topRightOffset)
+        {
+            if (tactical) LayoutTactical(width, height, topRightOffset);
+            else LayoutLegacy(width, height, topRightOffset);
+        }
+
+        internal void LayoutWorldInfo(float width, float height, Vector2 topRightOffset, float? cardBottomOffset = null)
+        {
+            var cardOffset = topRightOffset;
+            if (cardBottomOffset.HasValue) cardOffset.y = cardBottomOffset.Value + height;
+            worldInfo.Layout(width, height, cardOffset);
+        }
+
+        private void LayoutLegacy(float width, float height, Vector2 topRightOffset)
         {
             ObservatoryUi.Place(panel, Vector2.one, topRightOffset, new Vector2(width, height));
             ObservatoryUi.Place(heading.rectTransform, Vector2.up, new Vector2(12, -7), new Vector2(width - 64, 29));
@@ -115,9 +136,6 @@ namespace ElementalLegion.Client.UI
             ObservatoryUi.Place((RectTransform)place.transform, Vector2.up, new Vector2(12, 72 - height), new Vector2(width - 24, 33));
             ObservatoryUi.Place(placeLabel.rectTransform, Vector2.up, Vector2.zero, new Vector2(width - 24, 33));
             ObservatoryUi.Place(status.rectTransform, Vector2.up, new Vector2(12, 36 - height), new Vector2(width - 24, 32));
-            var cardOffset = topRightOffset;
-            if (cardBottomOffset.HasValue) cardOffset.y = cardBottomOffset.Value + height;
-            worldInfo.Layout(width, height, cardOffset);
         }
 
         private void AddTowerOptions(ObservatoryUi ui, string[] names, ElementGroup group, string label)
@@ -131,14 +149,17 @@ namespace ElementalLegion.Client.UI
                 options.Add(names[index]);
             }
             towerElements[(int)group] = indices.ToArray();
+            if (tactical) return;
             towerOptionLabels[(int)group] = ui.Label(panel, label, label, 14, 12, 333, 92, 31, ObservatoryUi.Muted);
             towerOptions[(int)group] = ui.Dropdown(panel, options.ToArray(), 0, 108, 333, 228);
+            towerOptions[(int)group].onValueChanged.AddListener(_ => RefreshDetail());
         }
 
         private int SelectedTowerElement(BuildingKind kind)
         {
             int group = kind == BuildingKind.NatureTower ? (int)ElementGroup.Nature : (int)ElementGroup.Energy;
-            return BuildingTooltip.IsTower(kind) ? towerElements[group][towerOptions[group].value] : -1;
+            if (!BuildingTooltip.IsTower(kind) || towerElements[group].Length == 0) return -1;
+            return towerElements[group][tactical ? tacticalElementSelection[group] : towerOptions[group].value];
         }
 
         internal void SetOpen(bool open)
@@ -162,7 +183,11 @@ namespace ElementalLegion.Client.UI
             {
                 int[] nature = towerElements[(int)ElementGroup.Nature];
                 int main = Array.IndexOf(nature, frame.MainElement);
-                if (main >= 0) towerOptions[(int)ElementGroup.Nature].SetValueWithoutNotify(main);
+                if (main >= 0)
+                {
+                    if (tactical) tacticalElementSelection[(int)ElementGroup.Nature] = main;
+                    else towerOptions[(int)ElementGroup.Nature].SetValueWithoutNotify(main);
+                }
             }
             observation = frame;
             if (IsOpen) RefreshControls();
@@ -196,7 +221,7 @@ namespace ElementalLegion.Client.UI
             {
                 ClearSelection();
                 chosen = kind;
-                ui.StyleButton(build[Array.IndexOf(Kinds, kind)], true);
+                if (!tactical) ui.StyleButton(build[Array.IndexOf(Kinds, kind)], true);
             }
             status.text = string.Empty;
             RefreshDetail();
@@ -205,16 +230,17 @@ namespace ElementalLegion.Client.UI
         private void ClearSelection()
         {
             CancelPlacement();
-            if (chosen.HasValue) ui.StyleButton(build[Array.IndexOf(Kinds, chosen.Value)]);
+            if (!tactical && chosen.HasValue) ui.StyleButton(build[Array.IndexOf(Kinds, chosen.Value)]);
             chosen = null;
             hovered = null;
         }
 
         private void BeginOrCancelPlacement()
         {
-            if (CancelPlacement()) return;
+            if (CancelPlacement()) { playUiCue?.Invoke("menu_cancel_back"); return; }
             if (!IsOpen || !chosen.HasValue || !place.interactable) return;
             selected = chosen;
+            playUiCue?.Invoke("placement_mode_started");
             placeLabel.text = "배치 취소";
             status.text = selected == BuildingKind.Dome
                 ? "자기권은 본진에 설치됩니다. 전장을 좌클릭해 확정"
@@ -249,7 +275,10 @@ namespace ElementalLegion.Client.UI
                             break;
                         }
                 if (hover != hovered) { hovered = hover; RefreshDetail(); }
+                if (tactical) UpdateTacticalElementTip(uiTarget);
                 if (selected.HasValue && ray.HasValue) PlaceAtPointer(visuals, selected.Value, ray.Value, click);
+                else if (!selected.HasValue && click && ray.HasValue && worldInfo.ShowClickedBuilding(visuals, observation, cursor, ray.Value))
+                    SetOpen(false);
             }
             else if (worldInfoAllowed)
                 worldInfo.TickPointer(visuals, observation, cursor, ray, uiTarget, click);
@@ -350,6 +379,13 @@ namespace ElementalLegion.Client.UI
             {
                 previousLevel = -1;
                 foreach (Button button in build) button.interactable = false;
+                if (tactical)
+                {
+                    SetTacticalHeader(0, 0, 0, 0);
+                    Array.Clear(availability, 0, availability.Length);
+                    for (int index = 0; index < Kinds.Length; index++)
+                        SetTacticalCard(index, rules.BuildingCost(Kinds[index]), false, 0, false, false);
+                }
                 RefreshDetail();
                 return;
             }
@@ -357,7 +393,7 @@ namespace ElementalLegion.Client.UI
             int towers = 0;
             foreach (BuildingView building in observation.Buildings)
             {
-                if (building.OwnerId != observation.PlayerId) continue;
+                if (building.OwnerId != observation.PlayerId || building.Abandoned) continue;
                 int index = Array.IndexOf(Kinds, building.Kind);
                 if (index >= 0) counts[index]++;
                 if (BuildingTooltip.IsTower(building.Kind)) towers++;
@@ -368,19 +404,29 @@ namespace ElementalLegion.Client.UI
             previousCores = observation.CoreBalance;
             Array.Copy(counts, previousCounts, counts.Length);
             int slots = rules.TowerSlots(observation.BaseLevel);
-            heading.text = $"건설 · 본진 {observation.BaseLevel}단계 · 위성 {towers}/{slots}";
+            if (tactical) SetTacticalHeader(observation.BaseLevel, towers, slots, observation.CoreBalance);
+            else heading.text = $"건설 · 본진 {observation.BaseLevel}단계 · 위성 {towers}/{slots}";
             for (int index = 0; index < Kinds.Length; index++)
             {
                 BuildingKind kind = Kinds[index];
                 bool isTower = BuildingTooltip.IsTower(kind);
                 int cost = rules.BuildingCost(kind);
                 bool unlocked = rules.IsBuildingUnlocked(observation.BaseLevel, kind);
-                bool full = isTower ? towers >= slots : counts[index] > 0;
+                int limit = kind == BuildingKind.Collector ? rules.CollectorSlots : 1;
+                bool full = isTower ? towers >= slots : counts[index] >= limit;
                 build[index].interactable = unlocked && !full && observation.CoreBalance >= cost;
-                availability[index] = !unlocked ? UnlockReason(kind, observation.BaseLevel) : full ? (isTower ? "위성 슬롯 가득 참" : "설치됨") :
+                int unlockLevel = unlocked ? 0 : FindUnlockLevel(kind, observation.BaseLevel);
+                availability[index] = !unlocked ? (unlockLevel > 0 ? $"본진 {unlockLevel}단계 해금" : "해금되지 않음") :
+                    full ? (isTower ? "위성 슬롯 가득 참" : kind == BuildingKind.Collector ? "포집기 한도 가득 참" : "설치됨") :
                     observation.CoreBalance < cost ? $"핵 {cost - observation.CoreBalance}개 부족" : null;
-                string suffix = !unlocked ? " · 잠김" : full ? " · 한도" : observation.CoreBalance < cost ? " · 부족" : string.Empty;
-                buildLabels[index].text = $"{BuildingTooltip.Name(kind)}\n<size=11>{cost}핵{suffix}</size>";
+                if (tactical) SetTacticalCard(index, cost, !unlocked, unlockLevel,
+                    !isTower && kind != BuildingKind.Collector && counts[index] > 0 && unlocked,
+                    unlocked && !full && observation.CoreBalance < cost);
+                else
+                {
+                    string suffix = !unlocked ? " · 잠김" : full ? " · 한도" : observation.CoreBalance < cost ? " · 부족" : string.Empty;
+                    buildLabels[index].text = $"{BuildingTooltip.Name(kind)}\n<size=11>{cost}핵{suffix}</size>";
+                }
             }
             if (selected.HasValue && !build[Array.IndexOf(Kinds, selected.Value)].interactable) CancelPlacement();
             RefreshDetail();
@@ -388,6 +434,7 @@ namespace ElementalLegion.Client.UI
 
         private void RefreshDetail()
         {
+            if (tactical) { RefreshTacticalDetail(); return; }
             place.gameObject.SetActive(chosen.HasValue);
             for (int index = 0; index < towerOptions.Length; index++)
             {
@@ -401,14 +448,20 @@ namespace ElementalLegion.Client.UI
             BuildingKind kind = item.Value;
             string reason = availability[Array.IndexOf(Kinds, kind)];
             string terms = BuildingTooltip.BuildTerms(rules, kind);
-            detail.text = $"{terms}{(reason == null ? string.Empty : $" · {reason}")}\n{BuildingTooltip.Function(rules, kind)}";
+            string description = BuildingTooltip.Function(rules, kind);
+            if (BuildingTooltip.IsTower(kind) && SelectedTowerElement(kind) is int element && element >= 0)
+            {
+                rules.GetTowerCombatStats(kind, element, FacilityUpgradeBranch.None, 0, out float range, out float damage);
+                description = $"사거리 {range:0.##}m · 공격력 {damage:0.##}\n범위 안의 가장 가까운 적 또는 중립 원소를 공격합니다.";
+            }
+            detail.text = $"{terms}{(reason == null ? string.Empty : $" · {reason}")}\n{description}";
         }
 
-        private string UnlockReason(BuildingKind kind, int level)
+        private int FindUnlockLevel(BuildingKind kind, int level)
         {
             for (int next = level + 1; next <= rules.MaxBaseLevel; next++)
-                if (rules.IsBuildingUnlocked(next, kind)) return $"본진 {next}단계 해금";
-            return "해금되지 않음";
+                if (rules.IsBuildingUnlocked(next, kind)) return next;
+            return 0;
         }
 
     }

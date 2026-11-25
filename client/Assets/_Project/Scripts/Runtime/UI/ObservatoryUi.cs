@@ -9,7 +9,7 @@ namespace ElementalLegion.Client.UI
     internal sealed class ObservatoryUi
     {
         internal static readonly Color Background = new Color32(6, 13, 25, 255);
-        internal static readonly Color Surface = new Color32(10, 23, 38, 244);
+        internal static readonly Color Surface = new Color32(10, 23, 38, 238);
         internal static readonly Color Raised = new Color32(19, 36, 53, 255);
         internal static readonly Color TextColor = new Color32(239, 241, 230, 255);
         internal static readonly Color Muted = new Color32(164, 181, 197, 255);
@@ -18,11 +18,22 @@ namespace ElementalLegion.Client.UI
         internal static readonly Color Danger = new Color32(255, 133, 112, 255);
         internal readonly TMP_FontAsset Font;
         internal readonly LegionUiArt Art;
-        internal bool ReduceMotion { get; set; }
+        private readonly ObservatoryUi motionSource;
+        private bool reduceMotion;
+        internal bool MenuPresentation { get; set; }
+        internal Action<string> MenuCue { get; set; }
+        internal bool ReduceMotion
+        {
+            get => motionSource?.ReduceMotion ?? reduceMotion;
+            set => reduceMotion = value;
+        }
 
-        internal ObservatoryUi(TMP_FontAsset font)
+        internal ObservatoryUi(TMP_FontAsset font) : this(font, null) { }
+
+        internal ObservatoryUi(TMP_FontAsset font, ObservatoryUi motionSource)
         {
             Font = font;
+            this.motionSource = motionSource;
             // 메뉴가 비어 있는 씬에 동적으로 만들어지므로 공용 그림을 한 곳에서 명시적으로 읽는다.
             Art = Resources.Load<LegionUiArt>(LegionUiArt.ResourcePath);
             if (Art == null) throw new InvalidOperationException("UI 아트 설정이 없습니다. UiArtSetup.Configure를 실행하세요.");
@@ -87,6 +98,7 @@ namespace ElementalLegion.Client.UI
             colors.fadeDuration = ReduceMotion ? 0 : 0.1f;
             button.colors = colors;
             button.GetComponentInChildren<TMP_Text>().color = TextColor;
+            if (MenuPresentation) MenuUiArt.Style(button, selected: primary);
         }
 
         private void StyleControl(Selectable control)
@@ -96,9 +108,10 @@ namespace ElementalLegion.Client.UI
             Fill(rect);
             rect.SetAsFirstSibling();
             var frame = rect.gameObject.AddComponent<LegionUiFrame>();
-            frame.color = Raised;
+            frame.color = MenuPresentation ? MenuUiArt.Raised : Raised;
             frame.raycastTarget = false;
-            frame.Style(Art.CornerCut * 0.6f, Art.LineWidth, new Color(Gold.r, Gold.g, Gold.b, 0.65f));
+            frame.Style(Art.CornerCut * 0.6f, Art.LineWidth,
+                MenuPresentation ? MenuUiArt.Rule : new Color(Gold.r, Gold.g, Gold.b, 0.65f));
             control.targetGraphic = frame;
             ColorBlock colors = control.colors;
             colors.normalColor = Color.white;
@@ -138,6 +151,12 @@ namespace ElementalLegion.Client.UI
 
         internal void ApplyMotion(Transform root)
         {
+            foreach (LegionUiFrame frame in root.GetComponentsInChildren<LegionUiFrame>(true))
+                if (frame.color == Surface) frame.SetSurfaceMotion(ReduceMotion);
+            foreach (SolarFlareHudFrame frame in root.GetComponentsInChildren<SolarFlareHudFrame>(true))
+                frame.SetReducedMotion(ReduceMotion);
+            foreach (SolarFlareWindowEffect effect in root.GetComponentsInChildren<SolarFlareWindowEffect>(true))
+                effect.SetReducedMotion(ReduceMotion);
             foreach (Selectable control in root.GetComponentsInChildren<Selectable>(true))
             {
                 var colors = control.colors;
@@ -178,6 +197,16 @@ namespace ElementalLegion.Client.UI
             return rect;
         }
 
+        /// <summary>플레어가 창을 그리는 동안에도 기존 창의 포인터 차단을 유지한다.</summary>
+        internal static void PrepareFlareSurface(RectTransform rect)
+        {
+            var frame = rect.GetComponent<UnityEngine.UI.Image>();
+            if (frame == null) return;
+            frame.color = Color.clear;
+            frame.canvasRenderer.cullTransparentMesh = false;
+            if (frame is LegionUiFrame legacy) legacy.Style(0f, 0f, Color.clear);
+        }
+
         internal TMP_Text Label(Transform parent, string name, string value, float size, float x, float y, float width, float height, Color? color = null)
         {
             var label = Rect(parent, name, x, y, width, height).gameObject.AddComponent<TextMeshProUGUI>();
@@ -209,16 +238,44 @@ namespace ElementalLegion.Client.UI
             badge.Style(3, selected ? 2 : 1, selected ? Accent : alert ? Danger : Muted);
         }
 
-        internal UnityEngine.UI.Button Button(Transform parent, string caption, float x, float y, float width, float height, Action pressed, bool primary = false)
+        internal UnityEngine.UI.Button Button(Transform parent, string caption, float x, float y, float width, float height,
+            Action pressed, bool primary = false, string cue = "menu_button_click")
         {
             RectTransform rect = Panel(parent, caption, x, y, width, height, Raised, true);
             var button = rect.gameObject.AddComponent<UnityEngine.UI.Button>();
+            SetupButton(button, rect, caption, width, height, primary);
+            AddMenuButtonCue(parent, button, cue);
+            if (pressed != null) button.onClick.AddListener(() => pressed());
+            return button;
+        }
+
+        /// <summary>클릭 위치를 넘기고 키보드와 직접 호출은 버튼 중심에서 시작한다.</summary>
+        internal SolarFlarePreviewButton PointerButton(Transform parent, string caption, float x, float y, float width, float height,
+            Action<Vector2> pressed, bool primary = false, string cue = "menu_button_click")
+        {
+            RectTransform rect = Panel(parent, caption, x, y, width, height, Raised, true);
+            var button = rect.gameObject.AddComponent<SolarFlarePreviewButton>();
+            SetupButton(button, rect, caption, width, height, primary);
+            bool menu = IsMenuControl(parent);
+            button.Pressed = menu && pressed != null ? point => { if (cue != null) MenuCue?.Invoke(cue); pressed(point); } : pressed;
+            if (pressed != null) button.onClick.AddListener(() => button.Pressed(button.ScreenCenter));
+            return button;
+        }
+
+        private bool IsMenuControl(Transform parent) => MenuCue != null && parent != null &&
+            (parent.GetComponentInParent<ClientScreen>() != null || parent.GetComponentInParent<ClientSettingsScreen>() != null);
+
+        private void AddMenuButtonCue(Transform parent, UnityEngine.UI.Button button, string cue)
+        {
+            if (cue != null && IsMenuControl(parent)) button.onClick.AddListener(() => MenuCue?.Invoke(cue));
+        }
+
+        private void SetupButton(UnityEngine.UI.Button button, RectTransform rect, string caption, float width, float height, bool primary)
+        {
             button.targetGraphic = rect.GetComponent<UnityEngine.UI.Image>();
             TMP_Text label = Label(rect, "Label", caption, 17, 12, 0, width - 24, height, TextColor);
             label.alignment = TextAlignmentOptions.Center;
             StyleButton(button, primary);
-            if (pressed != null) button.onClick.AddListener(() => pressed());
-            return button;
         }
 
         internal TMP_InputField Input(Transform parent, string value, float x, float y, float width)
@@ -268,6 +325,7 @@ namespace ElementalLegion.Client.UI
             dropdown.AddOptions(new System.Collections.Generic.List<string>(options));
             dropdown.SetValueWithoutNotify(value);
             dropdown.RefreshShownValue();
+            if (IsMenuControl(parent)) dropdown.onValueChanged.AddListener(_ => MenuCue?.Invoke("menu_selection_changed"));
             StyleControl(dropdown);
             Transform arrow = root.transform.Find("Arrow");
             if (arrow != null)

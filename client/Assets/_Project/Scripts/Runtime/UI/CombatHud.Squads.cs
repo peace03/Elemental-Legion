@@ -11,18 +11,17 @@ namespace ElementalLegion.Client.UI
     public sealed partial class CombatHud
     {
         internal event Action<byte> SquadSelected;
-        internal event Action<byte, int> TransferRequested;
         private readonly Button[] squadButtons = new Button[5];
         private readonly TMP_Text[] squadLabels = new TMP_Text[5];
+        private readonly TMP_Text[] tacticalRomanLabels = new TMP_Text[5];
+        private readonly TMP_Text[] tacticalSquadKeys = new TMP_Text[5];
         private readonly LegionUiFrame[] battlefieldSquadBadges = new LegionUiFrame[4];
-        private TMP_Text transferStatus;
-        private TMP_Dropdown transferTarget;
-        private TMP_InputField transferCount;
-        private Button transfer;
-        private Button guardReturn;
-        private TMP_Text guardReturnLabel;
         private byte selectedSquadMask = 1;
         private readonly string[] squadHotkeys = { "1", "2", "3", "4", "5" };
+        [SerializeField, Min(.01f), Tooltip("유닛 전송 빛이 닿은 칸을 밝히는 시간(초)입니다.")] private float transferArrivalSeconds = .42f;
+        private SolarFlareWindowEffect quickTransferFlare;
+        private LegionUiFrame quickTransferArrival;
+        private double quickTransferArrivedAt;
         [Header("양자 이동 표시")]
         [SerializeField, Min(24), Tooltip("귀환 버튼과 상태 표시의 행 높이(화면 단위)입니다.")] private float recallRowHeight = 40;
         [SerializeField, Min(0), Tooltip("귀환 버튼과 상태 표시 사이의 간격(화면 단위)입니다.")] private float recallRowSpacing = 6;
@@ -95,11 +94,18 @@ namespace ElementalLegion.Client.UI
 
         private void BuildSquadControls(ObservatoryUi ui)
         {
+            bool compact = useElementalHudFrame;
             float rowHeight = Mathf.Clamp(recallRowHeight, 34, 44);
             float statusTop = rowHeight + Mathf.Clamp(recallRowSpacing, 0, 8);
             const float statusHeight = 34;
-            RectTransform panel = squadPanel = ObservatoryUi.Panel(content.transform, "Squad commands", 0, 0, 526,
-                statusTop + statusHeight + 3, ObservatoryUi.Surface, true);
+            RectTransform panel = squadPanel = compact
+                ? ObservatoryUi.Rect(hudFooter, "Squad commands", 0, 0, 526, tacticalFooterHeight)
+                : BuildFlowingHudFrame("Squad commands", 526, statusTop + statusHeight + 3, .78f);
+            if (compact)
+            {
+                BuildTacticalSquadRail(panel, "Squad rail top", 1, -8);
+                BuildTacticalSquadRail(panel, "Squad rail bottom", 0, 2);
+            }
             for (int index = 0; index < 5; index++)
             {
                 byte mask = index == 4 ? (byte)7 : (byte)(1 << index);
@@ -109,63 +115,138 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Fill(squadLabels[index].rectTransform);
                 squadLabels[index].enableAutoSizing = true;
                 squadLabels[index].fontSizeMin = 9;
-                squadLabels[index].fontSizeMax = 12;
+                squadLabels[index].fontSizeMax = compact ? 14 : 12;
+                if (compact)
+                {
+                    ApplyTacticalButtonFrame(squadButtons[index], index == 4 ? TacticalFrameKind.AllSquads : TacticalFrameKind.SquadSlot);
+                    RectTransform slot = (RectTransform)squadButtons[index].transform;
+                    slot.anchorMin = new Vector2(index / 5f, 0);
+                    slot.anchorMax = new Vector2((index + 1) / 5f, 1);
+                    slot.offsetMin = new Vector2(index == 4 ? 4 : 0, 3);
+                    slot.offsetMax = new Vector2(0, -8);
+                    squadLabels[index].rectTransform.anchorMax = new Vector2(1, .45f);
+                    squadLabels[index].rectTransform.offsetMin = new Vector2(3, 0);
+                    squadLabels[index].rectTransform.offsetMax = new Vector2(-3, 0);
+                    squadLabels[index].textWrappingMode = TextWrappingModes.NoWrap;
+
+                    TMP_Text roman = tacticalRomanLabels[index] = ui.Label(slot, "Squad numeral", TacticalUiGlyph.Roman(index + 1),
+                        20, 0, 0, 48, 24, TacticalHudFrame.Accent);
+                    roman.alignment = TextAlignmentOptions.Center;
+                    ObservatoryUi.Fill(roman.rectTransform);
+                    roman.rectTransform.anchorMin = new Vector2(0, .42f);
+                    TMP_Text key = tacticalSquadKeys[index] = ui.Label(slot, "Squad key", "", 10, 0, 0, 65, 14, TacticalHudFrame.Text);
+                    key.alignment = TextAlignmentOptions.Center;
+                    key.textWrappingMode = TextWrappingModes.NoWrap;
+                    key.enableAutoSizing = true;
+                    key.fontSizeMin = 7;
+                    key.fontSizeMax = 10;
+                    ObservatoryUi.Place(key.rectTransform, new Vector2(.5f, 1), new Vector2(0, 14), new Vector2(65, 14));
+                    key.gameObject.SetActive(false);
+                }
             }
 
-            recall = ui.Button(panel, "", 352, 7, 166, rowHeight - 7, () =>
+            void RequestRecall()
             {
                 if (TryGetRecall(out _)) RecallRequested?.Invoke();
-            });
-            recallLabel = recall.GetComponentInChildren<TMP_Text>();
-            recallLabel.fontSize = Mathf.Max(11, recallFontSize);
-            recallLabel.enableAutoSizing = true;
-            recallLabel.fontSizeMin = 9;
-            recallLabel.fontSizeMax = recallLabel.fontSize;
-            recallStatus = ui.Label(panel, "Recall status", "", Mathf.Max(11, recallFontSize), 352,
-                statusTop, 166, statusHeight, ObservatoryUi.Accent);
-            recallStatus.alignment = TextAlignmentOptions.Center;
+            }
+            if (compact)
+            {
+                recall = BuildTacticalMapShortcut(ui, "Recall", "Recall", recallKey, 47, RequestRecall, out recallLabel);
+                recallStatus = ui.Label(mapPanel, "Recall status", "", Mathf.Max(11, recallFontSize), 0, 0, 230,
+                    statusHeight, TacticalHudFrame.Text);
+                ObservatoryUi.Place(recallStatus.rectTransform, Vector2.up, new Vector2(4, statusHeight + 5),
+                    new Vector2(230, statusHeight));
+            }
+            else
+            {
+                recall = ui.Button(panel, "", 352, 7, 166, rowHeight - 7, RequestRecall);
+                SetButtonAccent(recall, false, quiet: true);
+                recallLabel = recall.GetComponentInChildren<TMP_Text>();
+                recallLabel.fontSize = Mathf.Max(11, recallFontSize);
+                recallLabel.enableAutoSizing = true;
+                recallLabel.fontSizeMin = 9;
+                recallLabel.fontSizeMax = recallLabel.fontSize;
+                recallStatus = ui.Label(panel, "Recall status", "", Mathf.Max(11, recallFontSize), 352,
+                    statusTop, 166, statusHeight, ObservatoryUi.Accent);
+                recallStatus.alignment = TextAlignmentOptions.Center;
+            }
             recallStatus.enableAutoSizing = true;
             recallStatus.fontSizeMin = 10;
             recallStatus.fontSizeMax = recallStatus.fontSize;
             RectTransform quick = ObservatoryUi.Panel(panel, "Quick transfer", 0, 0, 380, 32, ObservatoryUi.Surface);
-            ObservatoryUi.Place(quick, new Vector2(.5f, 1), new Vector2(0, 39), quick.sizeDelta);
+            ObservatoryUi.Place(quick, new Vector2(.5f, 1), new Vector2(0, FlarePrefab != null ? 66 : 39), quick.sizeDelta);
             quickTransferFeedback = ui.Label(quick, "Quick transfer feedback", "", 14, 8, 0, 364, 32, ObservatoryUi.Accent);
             quickTransferFeedback.alignment = TextAlignmentOptions.Center;
             quick.gameObject.SetActive(false);
+            quickTransferFlare = SolarFlareWindowEffect.Create(FlarePrefab, FlareLayer, ui.ReduceMotion);
+            if (quickTransferFlare != null)
+            {
+                quickTransferFlare.name = "Squad Transfer Effect";
+                RectTransform arrival = ObservatoryUi.Panel(panel, "Transfer Arrival", 0, 0, 64, rowHeight + 15,
+                    new Color32(35, 120, 126, 95));
+                quickTransferArrival = arrival.GetComponent<LegionUiFrame>();
+                quickTransferArrival.Style(11f * PreviewToBattlefield, 2.5f * PreviewToBattlefield, new Color32(145, 255, 251, 245));
+                arrival.gameObject.SetActive(false);
+            }
             RefreshSquads();
             RefreshSquadButtonAccents();
         }
 
-        private void BuildTransferControls(ObservatoryUi ui)
+        private static void BuildTacticalSquadRail(RectTransform panel, string name, float anchorY, float offset)
         {
-            transferTarget = ui.Dropdown(rearrangement, new[] { "1번으로", "2번으로", "3번으로", "수비대로" }, 1, 0, 0, 114);
-            transferCount = ui.Input(rearrangement, "1", 120, 0, 46);
-            transferCount.contentType = TMP_InputField.ContentType.IntegerNumber;
-            transferCount.characterLimit = 5;
-            ((TMP_Text)transferCount.placeholder).text = "수량";
-            transfer = ui.Button(rearrangement, "지정 수량 재편", 172, 0, 152, 40, () =>
-            {
-                if (transfer.interactable && int.TryParse(transferCount.text, out int count))
-                    TransferRequested?.Invoke((byte)(transferTarget.value + 1), count);
-            });
-            transfer.GetComponentInChildren<TMP_Text>().fontSize = 13;
-            transferStatus = ui.Label(rearrangement, "Transfer status", "", 12, 0, 43, 175, 43, ObservatoryUi.Muted);
-            guardReturn = ui.Button(rearrangement, "수비대로 복귀", 182, 44, 142, 40, () =>
-            {
-                if (!TryGetGuardReturn(out int count)) return;
-                TransferRequested?.Invoke(4, count);
-                feedback.SetText($"수비대로 복귀 {count}기 요청");
-            });
-            guardReturn.name = "Guard return";
-            guardReturnLabel = guardReturn.GetComponentInChildren<TMP_Text>();
-            guardReturnLabel.fontSize = 12;
-            transferTarget.onValueChanged.AddListener(_ => RefreshSquads());
-            transferCount.onValueChanged.AddListener(_ => RefreshSquads());
+            RectTransform line = ObservatoryUi.Panel(panel, name, 0, 0, 1, 1, TacticalHudFrame.Divider);
+            line.anchorMin = new Vector2(0, anchorY);
+            line.anchorMax = new Vector2(.8f, anchorY);
+            line.offsetMin = new Vector2(0, offset);
+            line.offsetMax = new Vector2(0, offset + .9f);
+        }
+
+        /// <summary>서버가 유닛 전송을 확정한 두 분대 칸을 실제 화면 위치로 연결한다.</summary>
+        internal void PlayQuickTransfer(byte from, byte to)
+        {
+            if (quickTransferFlare == null || from < 1 || from > 4 || to < 1 || to > 4 || from == to) return;
+            ClearQuickTransferEffect();
+            var source = (RectTransform)squadButtons[from - 1].transform;
+            var destination = (RectTransform)squadButtons[to - 1].transform;
+            quickTransferFlare.PlayTransfer(source, destination, () => ShowQuickTransferArrival(destination));
+        }
+
+        internal void ClearQuickTransferEffect()
+        {
+            quickTransferFlare?.Stop();
+            if (quickTransferArrival != null) quickTransferArrival.gameObject.SetActive(false);
+        }
+
+        private void ShowQuickTransferArrival(RectTransform destination)
+        {
+            RectTransform rect = quickTransferArrival.rectTransform;
+            rect.SetParent(destination, false);
+            ObservatoryUi.Fill(rect);
+            rect.SetAsFirstSibling();
+            quickTransferArrivedAt = Time.unscaledTimeAsDouble;
+            quickTransferArrival.gameObject.SetActive(true);
+            quickTransferArrival.canvasRenderer.SetAlpha(1f);
+        }
+
+        private void TickQuickTransferArrival(double now)
+        {
+            if (quickTransferArrival == null || !quickTransferArrival.gameObject.activeSelf) return;
+            float time = (float)((now - quickTransferArrivedAt) / Mathf.Max(.01f, transferArrivalSeconds));
+            if (time >= 1f) quickTransferArrival.gameObject.SetActive(false);
+            else quickTransferArrival.canvasRenderer.SetAlpha(skin.ReduceMotion ? 1f : 1f - time);
         }
 
         private void ApplySquadBindings(ControlBindings controls)
         {
-            for (int index = 0; index < 5; index++) squadHotkeys[index] = controls.Label(ControlBindings.Squad1 + index);
+            for (int index = 0; index < squadHotkeys.Length; index++)
+            {
+                int binding = ControlBindings.Squad1 + index;
+                squadHotkeys[index] = controls.Label(binding);
+                if (tacticalSquadKeys[index] == null) continue;
+                tacticalSquadKeys[index].text = squadHotkeys[index];
+                var defaultKey = (UnityEngine.InputSystem.Key)((int)UnityEngine.InputSystem.Key.Digit1 + index);
+                tacticalSquadKeys[index].gameObject.SetActive(controls[binding] != defaultKey);
+            }
             recallKey = controls.Label(ControlBindings.Recall);
             RefreshSquads();
         }
@@ -175,15 +256,18 @@ namespace ElementalLegion.Client.UI
         {
             squad = selectedSquadMask == 1 ? (byte)1 : selectedSquadMask == 2 ? (byte)2 : selectedSquadMask == 4 ? (byte)3 : (byte)0;
             return squad != 0 && observation != null && observation.Tick >= 0 && observation.Squads.Length == 4 &&
-                observation.Squads[squad - 1].JoinedCount > 0 && observation.RecallSquad == 0 && observation.RecallReadyTick <= observation.Tick;
+                observation.Squads[squad - 1].JoinedCount > 0 && observation.RecallSquad == 0 && observation.RecallReadyTick <= observation.Tick &&
+                observation.Evacuation.TargetSiteId == 0;
         }
 
         private void RefreshRecall()
         {
             if (recall == null) return;
-            recallLabel.text = $"양자 이동 · 본진 귀환 [{recallKey}]";
+            recallLabel.text = useElementalHudFrame ? recallKey : $"양자 이동 · 본진 귀환 [{recallKey}]";
             recall.interactable = TryGetRecall(out _);
+            if (useElementalHudFrame) recallLabel.color = recall.interactable ? TacticalHudFrame.Text : ObservatoryUi.Muted;
             if (observation == null || observation.Tick < 0) recallStatus.text = "";
+            else if (observation.Evacuation.TargetSiteId != 0) recallStatus.text = "원시핵 철수 시전 중";
             else if (observation.RecallSquad != 0)
                 recallStatus.text = $"{observation.RecallSquad}번 귀환 시전 · {Math.Max(0, observation.RecallEndTick - observation.Tick) * rules.DeltaTime:0.0}초\n이동 입력·피격 시 취소";
             else if (observation.RecallReadyTick > observation.Tick)
@@ -191,6 +275,12 @@ namespace ElementalLegion.Client.UI
             else if (selectedSquadMask != 1 && selectedSquadMask != 2 && selectedSquadMask != 4)
                 recallStatus.text = "귀환할 야전 분대 하나를 선택하세요.";
             else recallStatus.text = recall.interactable ? "선택 분대의 합류 원소가 본진으로 귀환" : "합류한 원소가 없습니다.";
+            if (useElementalHudFrame)
+            {
+                bool running = observation != null && observation.Tick >= 0 && (observation.RecallSquad != 0 ||
+                    observation.RecallReadyTick > observation.Tick || observation.Evacuation.TargetSiteId != 0);
+                recallStatus.gameObject.SetActive(running);
+            }
         }
 
         internal void RecallFailed(CommandFailure failure) => feedback.SetText(failure switch
@@ -202,6 +292,8 @@ namespace ElementalLegion.Client.UI
 
         internal void SelectSquad(byte mask)
         {
+            bool changed = selectedSquadMask != mask;
+            if (changed) squadPanel?.GetComponent<LegionUiFrame>()?.Pulse(skin.ReduceMotion);
             selectedSquadMask = mask;
             Map?.SetSelectedSquads(mask);
             RefreshBattlefieldBadgeStyle();
@@ -232,42 +324,29 @@ namespace ElementalLegion.Client.UI
         private void RefreshSquads()
         {
             RefreshRecall();
-            if (guardReturn != null)
-            {
-                guardReturn.interactable = TryGetGuardReturn(out int count);
-                guardReturnLabel.text = $"수비대로 복귀 · {count}기";
-            }
             if (squadButtons[0] == null) return;
             int total = 0;
             for (int index = 0; index < 4; index++)
             {
                 SquadView squad = observation != null && observation.Squads.Length == 4 ? observation.Squads[index] : default;
-                string title = index == 3 ? "수비" : (index + 1) + "번";
-                squadLabels[index].text = $"[{squadHotkeys[index]}]\n{title} {squad.MemberCount}기";
-                if (CurrentPanel == HudPanelKind.Forces)
-                    forceRows[index].text = $"{title} {squad.MemberCount}기  ·  합류 {squad.JoinedCount}기  ·  증원 {squad.ReinforcingCount}기  ·  예약 {squad.ReservedPopulation}기\n" +
-                        SquadOrderText(squad);
+                SetSquadCaption(index, squad.MemberCount);
                 if (index < 3) total += squad.MemberCount;
             }
-            squadLabels[4].text = $"[{squadHotkeys[4]}]\n전체 {total}기";
-            bool single = selectedSquadMask != 7;
-            int selected = selectedSquadMask == 8 ? 3 : selectedSquadMask == 4 ? 2 : selectedSquadMask == 2 ? 1 : 0;
-            bool ready = observation != null && observation.Squads.Length == 4;
-            SquadView current = ready ? observation.Squads[selected] : default;
-            bool nearBase = ready && System.Numerics.Vector2.DistanceSquared(current.Position, observation.BasePosition) <= rules.GarrisonRadius * rules.GarrisonRadius;
-            bool validCount = int.TryParse(transferCount.text, out int amount) && amount > 0 && amount <= current.JoinedCount;
-            transfer.interactable = ready && single && (nearBase || transferTarget.value == 3) && validCount && transferTarget.value != selected;
-            transferStatus.text = !single ? "재편할 분대 하나를 선택하세요." : !nearBase ? "재편은 본진 근처에서\n수비대 복귀는 본진으로 이동" :
-                "선택 분대 → 대상 분대 · 수량 지정";
-            RefreshRoster();
+            SetSquadCaption(4, total);
         }
 
-        private static string SquadOrderText(SquadView squad) => squad.Order switch
+        private void SetSquadCaption(int index, int count)
         {
-            SquadOrderKind.MoveTo => $"목적지 {squad.Destination.X:0}, {squad.Destination.Y:0}",
-            SquadOrderKind.MoveDir => "직접 이동 중",
-            _ => "대기 중"
-        };
+            if (useElementalHudFrame)
+            {
+                squadLabels[index].SetText("{0}기", count);
+            }
+            else
+            {
+                string title = index == 4 ? "전체" : index == 3 ? "수비" : (index + 1) + "번";
+                squadLabels[index].text = $"[{squadHotkeys[index]}]\n{title} {count}기";
+            }
+        }
 
         private void RefreshSquadButtonAccents()
         {
@@ -275,26 +354,18 @@ namespace ElementalLegion.Client.UI
             {
                 if (squadButtons[index] == null) break;
                 bool selected = index == 4 ? selectedSquadMask == 7 : selectedSquadMask == 1 << index;
-                Color? outline = null;
-                if (quickTransferSource == index + 1) outline = ObservatoryUi.Gold;
-                else if (quickTransferTarget == index + 1) outline = new Color32(175, 139, 255, 255);
-                SetButtonAccent(squadButtons[index], selected, outline);
-                squadLabels[index].color = quickTransferSource == index + 1 ? ObservatoryUi.Gold : ObservatoryUi.TextColor;
-                if (index < forceRowButtons.Length && forceRowButtons[index] != null)
-                    SetButtonAccent(forceRowButtons[index], (selectedSquadMask & 1 << index) != 0);
+                bool awaitingDestination = FlarePrefab == null && quickTransferSource == index + 1;
+                Color transfer = useElementalHudFrame ? TacticalHudFrame.Accent : ObservatoryUi.Gold;
+                SetButtonAccent(squadButtons[index], selected, awaitingDestination ? transfer : null, quiet: true);
+                if (useElementalHudFrame)
+                {
+                    tacticalRomanLabels[index].color = selected || awaitingDestination ? TacticalHudFrame.Accent : TacticalHudFrame.Text;
+                    squadLabels[index].color = tacticalRomanLabels[index].color;
+                }
+                else squadLabels[index].color = awaitingDestination ? transfer : selected && FlarePrefab != null
+                    ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
             }
         }
 
-        private bool TryGetGuardReturn(out int count)
-        {
-            count = 0;
-            int selected = selectedSquadMask == 1 ? 0 : selectedSquadMask == 2 ? 1 : selectedSquadMask == 4 ? 2 : -1;
-            if (selected < 0 || rules == null || observation == null || observation.Tick < 0 || observation.Squads.Length != 4 ||
-                observation.BaseLevel < 1 || observation.BaseLevel > rules.MaxBaseLevel) return false;
-            SquadView guards = observation.Squads[3];
-            int free = Math.Max(0, rules.GarrisonCap(observation.BaseLevel) - guards.JoinedCount - guards.ReinforcingCount - guards.ReservedPopulation);
-            count = Math.Min(observation.Squads[selected].JoinedCount, free);
-            return count > 0;
-        }
     }
 }

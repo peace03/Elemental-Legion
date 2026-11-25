@@ -21,11 +21,13 @@ namespace ElementalLegion.Client.UI
         }
 
         [SerializeField, Tooltip("글자와 버튼을 포함하지 않는 우주 배경입니다.")] private Texture2D backdrop;
+        [SerializeField, Tooltip("전장 밖 메뉴의 한글 글꼴입니다.")] private Font menuTypeface;
         [SerializeField, Tooltip("공유 데이터의 원소 ID와 대응하는 14종 아이콘입니다.")] private ElementIcon[] elementIcons;
         [SerializeField, Tooltip("원시핵·포집기·응집로·점화로·수호 위성·자기권 순서의 아이콘입니다.")] private Sprite[] buildingIcons;
         [SerializeField, Range(0, 24), Tooltip("패널 모서리를 잘라 내는 길이(UI 기준 픽셀)입니다.")] private float cornerCut = 10;
         [SerializeField, Range(0.5f, 3), Tooltip("프레임 테두리 두께(UI 기준 픽셀)입니다.")] private float lineWidth = 1;
         public Texture2D Backdrop => backdrop;
+        internal Font MenuTypeface => menuTypeface;
         internal float CornerCut => cornerCut;
         internal float LineWidth => lineWidth;
 

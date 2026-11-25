@@ -3,6 +3,7 @@
     [switch]$Online,
     [switch]$InternetTest,
     [switch]$MigrateWorld,
+    [switch]$MapTest,
     [switch]$ReportNetwork,
     [switch]$ReportGameplay,
     [switch]$BuildOnly,
@@ -19,6 +20,7 @@ if($SelectScenario) {
     Write-Host '[7] 메인 월드 확보·구출 시험 (15 AI, 측정 후 종료)'
     Write-Host '[8] 메인 월드 최대 부하 시험 (15 AI, 측정 후 종료)'
     Write-Host '[9] 구형 월드 저장을 새 폴더로 변환'
+    Write-Host '[10] Unity MapTest 미리보기 서버 (UDP 27946)'
     Write-Host '[0] 종료'
     do {
         $choice=Read-Host '실행할 서버 번호'
@@ -32,12 +34,19 @@ if($SelectScenario) {
             '7' {$Scenario='main-world-recovery'}
             '8' {$Scenario='main-world-dense'}
             '9' {$MigrateWorld=$true}
+            '10' {$MapTest=$true}
             '0' {exit 0}
-            default {Write-Host '0~9 중 하나를 입력하세요.'}
+            default {Write-Host '0~10 중 하나를 입력하세요.'}
         }
-    } while($choice -notin @('1','2','3','4','5','6','7','8','9'))
+    } while($choice -notin @('1','2','3','4','5','6','7','8','9','10'))
     if($MigrateWorld) { Write-Host '선택한 작업: 구형 월드 저장 변환' }
-    elseif(!$InternetTest) { Write-Host "선택한 서버: $Scenario" }
+    elseif(!$InternetTest -and !$MapTest) { Write-Host "선택한 서버: $Scenario" }
+}
+if($MapTest) {
+    if($Online -or $InternetTest -or $MigrateWorld -or $Scenario -ne 'normal') {throw 'MapTest는 다른 서버 모드와 함께 지정할 수 없습니다.'}
+    $Scenario='m3-demo'
+    # MapTest.unity의 MapTestPlay.localPreviewPort와 일치해야 한다.
+    $mapTestPort=27946
 }
 $clientRoot=Split-Path $PSScriptRoot -Parent
 $repositoryRoot=Split-Path $clientRoot -Parent
@@ -62,6 +71,8 @@ if(-not(Test-Path -LiteralPath $selected)) {
 $project=Join-Path $repositoryRoot 'server/Server/ElementalLegion.Server.csproj'
 $artifacts=if($InternetTest) {
     Join-Path $repositoryRoot '.artifacts/relay-test/build'
+} elseif($MapTest) {
+    Join-Path $clientRoot 'Temp/ServerRun/maptest-dotnet-artifacts'
 } else {
     Join-Path $clientRoot 'Temp/ServerRun/dotnet-artifacts'
 }
@@ -86,6 +97,10 @@ if($MigrateWorld) {
     $serverArgs=@('--online','--save-dir',(Join-Path $repositoryRoot '.server-data/online'))
 } else {
     $serverArgs=@('--listen','--scenario',$Scenario)
+    if($MapTest) {
+        $serverArgs+=@('--port',"$mapTestPort")
+        Write-Host "Unity MapTest 접속 주소: 127.0.0.1:$mapTestPort"
+    }
     if($Scenario -in @('normal','m5-demo')) {
         $serverArgs+=@('--save-dir',(Join-Path $repositoryRoot ".server-data/$Scenario"))
     }

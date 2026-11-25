@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using ElementalLegion.Client.Bootstrap;
 using ElementalLegion.Client.Editor;
@@ -165,63 +166,29 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void ManagementButtonsOpenOnePanelAndResetClosesIt()
+        public void OnlyTrainingAndConstructionButtonsOpenOnePanelAndResetClosesIt()
         {
             hud.Apply(frame);
-            var buttons = hud.GetComponentsInChildren<UnityEngine.UI.Button>(true);
+            var buttons = Field<RectTransform>("commands").GetComponentsInChildren<UnityEngine.UI.Button>(true);
             var training = Field<RectTransform>("trainingPanel").gameObject;
-            var forces = Field<RectTransform>("forcesPanel").gameObject;
-            Assert.That(training.activeSelf || forces.activeSelf, Is.False);
+            var construction = Field<ConstructionPanel>("construction");
+            Assert.That(buttons.Select(button => button.name), Is.EqualTo(new[] { "양성", "건설" }));
+            var obsoleteButtons = hud.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                .Where(button => button.name == "지정 재편" || button.name == "Guard return" ||
+                    button.name == "Rally" && button.gameObject.activeSelf);
+            Assert.That(obsoleteButtons, Is.Empty);
+            Assert.That(training.activeSelf || construction.IsOpen, Is.False);
             Array.Find(buttons, button => button.name == "양성").onClick.Invoke();
             Assert.That(training.activeSelf, Is.True);
-            Array.Find(buttons, button => button.name == "병력").onClick.Invoke();
+            Array.Find(buttons, button => button.name == "건설").onClick.Invoke();
             Assert.That(training.activeSelf, Is.False);
-            Assert.That(forces.activeSelf, Is.True);
-            Array.Find(buttons, button => button.name == "병력").onClick.Invoke();
-            Assert.That(forces.activeSelf, Is.False);
+            Assert.That(construction.IsOpen, Is.True);
+            Array.Find(buttons, button => button.name == "건설").onClick.Invoke();
+            Assert.That(construction.IsOpen, Is.False);
             Array.Find(buttons, button => button.name == "양성").onClick.Invoke();
             hud.ResetHud();
             hud.Apply(frame);
-            Assert.That(training.activeSelf || forces.activeSelf, Is.False);
-        }
-
-        [Test]
-        public void GuardReturnSendsSelectedMembersAndCountsIncomingReservations()
-        {
-            hud.Apply(frame);
-            var button = Array.Find(hud.GetComponentsInChildren<UnityEngine.UI.Button>(true), item => item.name == "Guard return");
-            Assert.That(button, Is.Not.Null, "선택한 야전 병력을 본진으로 보내는 버튼이 있어야 합니다.");
-            byte target = 0;
-            int requested = 0;
-            hud.TransferRequested += (squad, count) => { target = squad; requested = count; };
-            Assert.That(button.interactable, Is.True);
-            button.onClick.Invoke();
-            Assert.That(target, Is.EqualTo(4));
-            Assert.That(requested, Is.EqualTo(3));
-
-            int cap = rules.GarrisonCap(1);
-            Buffer<SquadView>("SquadBuffer")[3] = new SquadView(4, new Point(100), default, default,
-                default, SquadOrderKind.Hold, 0, cap - 2, 1, 0);
-            hud.Apply(frame);
-            button.onClick.Invoke();
-            Assert.That(requested, Is.EqualTo(1), "복귀 중인 병력도 수비대 자리를 차지합니다.");
-            Buffer<SquadView>("SquadBuffer")[3] = new SquadView(4, new Point(100), default, default,
-                default, SquadOrderKind.Hold, 0, cap - 2, 1, 1);
-            hud.Apply(frame);
-            Assert.That(button.interactable, Is.False);
-            hud.SelectSquad(7);
-            Assert.That(button.interactable, Is.False);
-            hud.SelectSquad(8);
-            Assert.That(button.interactable, Is.False);
-        }
-
-        [Test]
-        public void GuardReturnWaitsForAnInitializedBaseLevel()
-        {
-            Set("BaseLevel", 0);
-            Assert.DoesNotThrow(() => hud.Apply(frame));
-            var button = Array.Find(hud.GetComponentsInChildren<UnityEngine.UI.Button>(true), item => item.name == "Guard return");
-            Assert.That(button.interactable, Is.False);
+            Assert.That(training.activeSelf || construction.IsOpen, Is.False);
         }
 
         [Test]
@@ -234,10 +201,20 @@ namespace ElementalLegion.Client.Tests
                 new Point(140, 150), SquadOrderKind.MoveTo, 0, 4, 2, 3);
             hud.SelectSquad(2);
             hud.Apply(frame);
-            hud.SetPanel(HudPanelKind.Forces);
             Assert.That(Field<TMP_Text>("mapStatus").text, Does.Contain("250/1,000").And.Not.Contain("9,000"));
             Assert.That(Field<TMP_Text[]>("squadLabels")[1].text, Does.Contain("2번 6기"));
-            Assert.That(Field<TMP_Text[]>("forceRows")[1].text, Does.Contain("2번 6기").And.Contain("합류 4").And.Contain("증원 2").And.Contain("예약 3").And.Contain("140"));
+            Buffer<int>("Composition")[rules.ElementIndex("water")] = 6;
+            Set("Population", 6);
+            var screen = root.AddComponent<ClientScreen>();
+            screen.Initialize(new ObservatoryUi(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(
+                "Assets/_Project/Settings/UI/LegionUiSDF.asset")), 60, false);
+            screen.BuildDashboard(null, null, "Tab");
+            screen.Observe(frame, rules, rules.Elements.Select(element => element.Id).ToArray(), 2);
+            var dashboardText = screen.GetComponentsInChildren<TMP_Text>(true).Select(label => label.text).ToArray();
+            Assert.That(dashboardText, Has.Some.Matches<string>(text => text.Contains("2번 6기") &&
+                text.Contains("합류 4") && text.Contains("증원 2") && text.Contains("예약 3") && text.Contains("140")));
+            Assert.That(dashboardText, Has.Some.EqualTo("원소 구성 · 6기"));
+            Assert.That(dashboardText, Has.Some.EqualTo("water 6"));
             hud.RecallFailed(CommandFailure.InvalidPlacement);
             Assert.That(Field<TMP_Text>("feedback").text, Does.Contain("귀환 공간"));
             Set("RecallSquad", (byte)2); Set("RecallEndTick", 160L); hud.Apply(frame);
@@ -245,9 +222,6 @@ namespace ElementalLegion.Client.Tests
             Set("RecallSquad", (byte)0); Set("RecallEndTick", 0L); Set("RecallReadyTick", 1300L); hud.Apply(frame);
             Assert.That(Field<TMP_Text>("recallStatus").text, Does.Contain("60.0"));
             Assert.That(Field<byte>("selectedSquadMask"), Is.EqualTo(2));
-            hud.ShowRally(2, 3, null, true);
-            Assert.That(Field<TMP_Text>("mapStatus").text, Does.Contain("250/1,000"));
-            Assert.That(Field<TMP_Text>("rallyStatus").text, Does.Contain("이동 중 증원 2기").And.Contain("본진 대기 3기"));
         }
 
         [Test]
@@ -277,7 +251,7 @@ namespace ElementalLegion.Client.Tests
             Assert.That(hud.TryGetRecall(out byte squad), Is.True);
             Assert.That(squad, Is.EqualTo(2));
             hud.ShowBaseUnderAttack(Time.unscaledTimeAsDouble);
-            Assert.That(Field<TMP_Text>("defenseAlert").gameObject.activeSelf, Is.True);
+            Assert.That(Field<TMP_Text>("defenseAlert").transform.parent.gameObject.activeSelf, Is.True);
             hud.SetGuidanceEnabled(true);
             Assert.That(guidance.text, Does.Contain("실제 경보").And.Contain("F6"));
         }
@@ -388,7 +362,6 @@ namespace ElementalLegion.Client.Tests
             Buffer<BuildingView>("BuildingBuffer")[0] = Base(1, 2000, 2000);
             Count("BuildingCount", 1);
             hud.Apply(frame);
-            hud.ShowRally(20, 20, null, true);
             AssertFits(Field<TMP_Text>("mapStatus"));
             foreach (TMP_Text label in Field<TMP_Text[]>("squadLabels")) AssertFits(label);
             for (int element = 0; element < rules.Elements.Count; element++)

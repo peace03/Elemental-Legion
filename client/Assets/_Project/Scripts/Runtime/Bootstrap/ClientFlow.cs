@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using ElementalLegion.Client.Input;
+using ElementalLegion.Client.Legion;
 using ElementalLegion.Client.UI;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
@@ -28,11 +29,13 @@ namespace ElementalLegion.Client.Bootstrap
         [SerializeField, Tooltip("메뉴 조작에 사용하는 기존 입력 자산입니다.")] private InputActionAsset actions;
         [SerializeField, Tooltip("한글 메뉴에 사용할 글꼴입니다.")] private Font menuFont;
         [SerializeField, Tooltip("닉네임 입력과 음량 설정에 사용할 UI 효과음입니다.")] private AudioClip previewClip;
+        [SerializeField, Tooltip("관측소의 VARCO 음원 목록입니다.")] private VarcoAudioCatalog varcoCatalog;
 
         private readonly List<string> addresses = new List<string> { LocalAddress };
         private readonly List<InputActionReference> uiActions = new List<InputActionReference>();
         private Scene primary, overlay;
         private ClientScreen screen, pause, dashboard, defeat;
+        private SolarFlareWindowEffect dashboardFlare;
         private ClientSettingsScreen settings;
         private ClientBootstrap game;
         private ClientPreferences preferences;
@@ -51,6 +54,10 @@ namespace ElementalLegion.Client.Bootstrap
         private bool standalone, busy, joining, cancelled, returnToPause;
         private bool dashboardFromKey, dashboardCloseRequested, openingDashboard;
         private bool DashboardKeyHeld => Application.isFocused && controls.Held(ControlBindings.Dashboard);
+        private bool DashboardKeyReleased => dashboardFromKey &&
+            (!DashboardKeyHeld || controls.Released(ControlBindings.Dashboard));
+        private bool CanFinishDashboard => game?.CanShowDashboard == true &&
+            Application.isFocused && !dashboardCloseRequested && !DashboardKeyReleased;
 
         private void Start()
         {
@@ -68,7 +75,8 @@ namespace ElementalLegion.Client.Bootstrap
             StartCoroutine(OpenMain(initial));
         }
 
-        internal static void AttachStandalone(ClientBootstrap session, TextAsset data, Font font, AudioClip sound, ControlBindings bindings)
+        internal static void AttachStandalone(ClientBootstrap session, TextAsset data, Font font, AudioClip sound, ControlBindings bindings,
+            VarcoAudioCatalog catalog = null)
         {
             var holder = new GameObject("Observatory flow");
             SceneManager.MoveGameObjectToScene(holder, session.gameObject.scene);
@@ -77,6 +85,7 @@ namespace ElementalLegion.Client.Bootstrap
             flow.gameData = data;
             flow.menuFont = font;
             flow.previewClip = sound;
+            flow.varcoCatalog = catalog;
             flow.Initialize(bindings);
             ClientPreferences.ApplyDisplay(flow.preferences.Display);
             flow.primary = session.gameObject.scene;
@@ -100,10 +109,11 @@ namespace ElementalLegion.Client.Bootstrap
             for (int index = 0; index < startingNames.Length; index++) startingNames[index] = elementNames[rules.StartingElements[index]];
             var font = TMP_FontAsset.CreateFontAsset(menuFont, 40, 5, GlyphRenderMode.SDFAA, 1024, 1024, AtlasPopulationMode.Dynamic, true);
             if (font == null) throw new InvalidOperationException("관측소 글꼴을 만들 수 없습니다.");
-            ui = new ObservatoryUi(font) { ReduceMotion = preferences.Display.ReduceMotion };
+            ui = new ObservatoryUi(font) { ReduceMotion = preferences.Display.ReduceMotion, MenuCue = PlayMenuCue };
             preview = gameObject.AddComponent<AudioSource>();
             preview.playOnAwake = false;
             preview.spatialBlend = 0;
+            InitializeMenuMusic();
             addresses.Add(LocalAddress + ":" + network.DemoPort);
             foreach (string saved in PlayerPrefs.GetString(SavedAddresses).Split('\n'))
                 if (TryEndpoint(saved, out _, out _) && !ContainsAddress(saved) && addresses.Count < 7) addresses.Add(saved);
@@ -143,7 +153,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private static Scene Loaded(string name) => SceneManager.GetSceneByPath(Scenes + name + ".unity");
 
-        private IEnumerator OpenMain(string name, string detail = "")
+        private IEnumerator OpenMain(string name, string detail = "", string transitionCue = null)
         {
             busy = true;
             if (game != null) game.SetInputBlocked(true);
@@ -161,6 +171,7 @@ namespace ElementalLegion.Client.Bootstrap
             SceneManager.SetActiveScene(primary);
             if (previous.IsValid()) yield return SceneManager.UnloadSceneAsync(previous);
             SetMenuEnvironment(true);
+            SetMenuMusic("title_menu_background_music");
             screen = null;
             if (name == "Title")
             {
@@ -172,6 +183,7 @@ namespace ElementalLegion.Client.Bootstrap
             }
             else
                 ShowBrowser(detail);
+            if (transitionCue != null) PlayMenuCue(transitionCue);
             busy = false;
             if (name == "ServerBrowser" && detail.Length == 0 && roomTab != RoomTab.Saved) RefreshRooms();
         }
@@ -213,11 +225,12 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ServerBack()
         {
+            if (screen != null && screen.CloseRoomFailure()) return;
+            if (leavingHostedRoom || busy && !joining) return;
             if (joining)
             {
                 if (hostedConnection?.IsHostServer == true && !leavingHostedRoom)
                 { StartCoroutine(CancelJoinAfterHandoff()); return; }
-                if (leavingHostedRoom) return;
                 cancelled = true;
                 roomOperation?.Cancel();
             }
@@ -238,7 +251,7 @@ namespace ElementalLegion.Client.Bootstrap
             BeginLanJoin(target, port, true);
         }
 
-        private IEnumerator LoadField(ClientConnection transport)
+        private IEnumerator LoadField(ClientConnection transport, string confirmedCue)
         {
             SetMenuEnvironment(false);
             SceneManager.sceneLoaded += MuteGameEventSystem;
@@ -264,10 +277,13 @@ namespace ElementalLegion.Client.Bootstrap
                 game = null;
                 yield return SceneManager.UnloadSceneAsync(legion);
                 SetMenuEnvironment(true);
+                SetMenuMusic("title_menu_background_music");
+                if (!cancelled) PlayMenuCue("room_join_rejected");
                 ShowBrowser(string.IsNullOrEmpty(reason) ? "서버 접속에 실패했습니다." : reason);
             }
             else
             {
+                if (confirmedCue != null) PlayMenuCue(confirmedCue);
                 Scene previous = primary;
                 primary = legion;
                 SceneManager.SetActiveScene(primary);
@@ -304,6 +320,7 @@ namespace ElementalLegion.Client.Bootstrap
             pause.Initialize(ui, 50, false);
             pause.Scale(preferences.Display.UiPercent);
             pause.BuildPause(ClosePause, OpenSettings, () => Navigate("Title"), Quit, controls.Label(ControlBindings.Menu));
+            PlayMenuCue("hud_panel_open");
             pause.Focus();
             RefreshInput();
         }
@@ -317,9 +334,14 @@ namespace ElementalLegion.Client.Bootstrap
             var root = new GameObject("Defeat");
             SceneManager.MoveGameObjectToScene(root, primary);
             defeat = root.AddComponent<ClientScreen>();
-            defeat.Initialize(ui, 70, false);
+            defeat.UseCelestialMenu = true;
+            defeat.Initialize(ui, 70);
             defeat.Scale(preferences.Display.UiPercent);
+            int resultElement = game.LastObservedMainElement >= 0 ? game.LastObservedMainElement : rules.StartingElements[element];
+            defeat.ResultElement = rules.Elements[resultElement].Id;
             defeat.BuildResult(game.Victorious, () => Navigate("ServerBrowser"), game.FinalJourney);
+            SetMenuMusic(game.Victorious ? "match_won" : "match_lost_or_eliminated", loop: false);
+            PlayMenuCue("results_screen_opened");
             defeat.Focus();
             busy = false;
             RefreshInput();
@@ -328,6 +350,7 @@ namespace ElementalLegion.Client.Bootstrap
         private void ClosePause()
         {
             if (pause == null) return;
+            PlayMenuCue("hud_panel_close");
             pause.gameObject.SetActive(false);
             Destroy(pause.gameObject);
             pause = null;
@@ -341,15 +364,17 @@ namespace ElementalLegion.Client.Bootstrap
             StartCoroutine(OpenOverlay("Settings"));
         }
 
-        internal void OpenDashboard() => OpenDashboard(false);
+        internal void OpenDashboard(Vector2 pointer) => OpenDashboard(pointer, false);
 
-        private void OpenDashboard(bool fromKey)
+        private void OpenDashboard(Vector2 pointer, bool fromKey)
         {
             if (busy || overlay.IsValid() || pause != null || defeat != null ||
-                game == null || game.State != ConnectionState.Connected) return;
+                game?.CanShowDashboard != true || !Application.isFocused) return;
             dashboardFromKey = fromKey;
             dashboardCloseRequested = false;
             openingDashboard = true;
+            dashboardFlare = SolarFlareWindowEffect.Create(game.FlarePrefab, game.FlareLayer, ui.ReduceMotion);
+            if (dashboardFlare != null) dashboardFlare.BeginOpen(pointer);
             StartCoroutine(OpenOverlay("PlayerDashboard"));
         }
 
@@ -361,8 +386,7 @@ namespace ElementalLegion.Client.Bootstrap
             RefreshInput();
             yield return Load(name);
             overlay = Loaded(name);
-            if (name == "PlayerDashboard" && (game == null || game.State != ConnectionState.Connected ||
-                dashboardCloseRequested || dashboardFromKey && (!DashboardKeyHeld || controls.Released(ControlBindings.Dashboard))))
+            if (name == "PlayerDashboard" && !CanFinishDashboard)
             {
                 yield return CloseOverlayScene();
                 busy = false;
@@ -373,6 +397,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (name == "Settings")
             {
                 settings = root.AddComponent<ClientSettingsScreen>();
+                settings.UseBattlefieldPresentation = game != null;
                 settings.Build(ui, preferences, controls, ApplyPreferences, CloseOverlay, PreviewAudio);
                 if (game != null) settings.ShowOverBattlefield();
             }
@@ -381,13 +406,17 @@ namespace ElementalLegion.Client.Bootstrap
                 dashboardTick = -1;
                 dashboardJourneyId = 0;
                 dashboard = root.AddComponent<ClientScreen>();
-                dashboard.Initialize(ui, 60, false);
+                ObservatoryUi tacticalSkin = game.TacticalDashboardSkin;
+                if (tacticalSkin != null) tacticalSkin.MenuCue = PlayMenuCue;
+                dashboard.Initialize(tacticalSkin ?? ui, 60, false);
                 dashboard.Scale(preferences.Display.UiPercent);
-                dashboard.BuildDashboard(dashboardFromKey ? null : (Action)CloseOverlay,
-                    () => dashboard.ShowMatchups(rules, document, elementNames),
-                    dashboardFromKey ? controls.Label(ControlBindings.Dashboard) : null);
+                dashboard.BuildBattlefieldDashboard(dashboardFromKey ? null : (Action)CloseOverlay,
+                    pointer => dashboard.ShowBattlefieldMatchups(rules, document, elementNames, pointer),
+                    dashboardFromKey ? controls.Label(ControlBindings.Dashboard) : null, dashboardFlare,
+                    game.DashboardHudInsets, tactical: tacticalSkin != null);
                 dashboard.Focus();
             }
+            PlayMenuCue("hud_panel_open");
             openingDashboard = false;
             busy = false;
             RefreshInput();
@@ -401,6 +430,7 @@ namespace ElementalLegion.Client.Bootstrap
         private IEnumerator ReturnFromOverlay()
         {
             busy = true;
+            PlayMenuCue("hud_panel_close");
             yield return CloseOverlayScene();
             if (screen != null)
             {
@@ -428,12 +458,35 @@ namespace ElementalLegion.Client.Bootstrap
             if (observedJourney > 0 && game?.CurrentGameplay?.Journey.Id == observedJourney)
                 game.RequestJourneyAcknowledgment();
             if (dashboard != null) dashboard.gameObject.SetActive(false);
+            ClearDashboardFlare();
             dashboard = null;
             dashboardFromKey = dashboardCloseRequested = openingDashboard = false;
         }
 
+        private void ClearDashboardFlare()
+        {
+            if (dashboardFlare == null) return;
+            dashboardFlare.Stop();
+            Destroy(dashboardFlare.gameObject);
+            dashboardFlare = null;
+        }
+
+        private void CancelPendingDashboard()
+        {
+            dashboardCloseRequested = true;
+            ClearDashboardFlare();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused) return;
+            if (openingDashboard) CancelPendingDashboard();
+            else if (dashboardFromKey) dashboardCloseRequested = true;
+        }
+
         private void ApplyPreferences()
         {
+            UpdateMenuAudioVolumes();
             if (ui.ReduceMotion != preferences.Display.ReduceMotion)
             {
                 ui.ReduceMotion = preferences.Display.ReduceMotion;
@@ -453,14 +506,14 @@ namespace ElementalLegion.Client.Bootstrap
         private void PreviewAudio(int channel)
         {
             int bus = channel == 0 ? UiVolumeChannel : channel;
-            if (previewClip != null && !preferences.Muted[0] && !preferences.Muted[bus])
-                preview.PlayOneShot(previewClip, preferences.Volume[0] * preferences.Volume[bus]);
+            PlayMenuClip(varcoCatalog?.Find("settings_volume_preview") ?? previewClip, bus);
         }
 
         private void RefreshInput() => game?.SetInputBlocked(busy || overlay.IsValid() || pause != null || defeat != null);
 
         private void SetMenuEnvironment(bool enabled)
         {
+            if (!enabled) SetMenuMusic(null);
             if (menuListener != null) menuListener.enabled = enabled;
             if (menuCamera != null) menuCamera.enabled = enabled;
         }
@@ -472,18 +525,20 @@ namespace ElementalLegion.Client.Bootstrap
             bool menuPressed = controls.Pressed(ControlBindings.Menu);
             bool cancelPressed = menuPressed || Keyboard.current?.escapeKey.wasPressedThisFrame == true;
             // 씬을 읽는 동안 키를 다시 눌러도 이전 열기 요청은 취소 상태로 둔다.
-            if (dashboardFromKey && (!DashboardKeyHeld || controls.Released(ControlBindings.Dashboard)) ||
-                openingDashboard && Application.isFocused && cancelPressed) dashboardCloseRequested = true;
+            if (openingDashboard && (!CanFinishDashboard || cancelPressed)) CancelPendingDashboard();
+            else if (DashboardKeyReleased) dashboardCloseRequested = true;
             if (!busy && game != null && game.State == ConnectionState.Disconnected)
             {
                 if (game.Defeated || game.Victorious)
                 {
                     if (defeat == null) StartCoroutine(OpenDefeat());
+                    else if (cancelPressed && defeat.Confirming) defeat.CloseConfirmation();
                     return;
                 }
                 if (!standalone)
                 {
-                    StartCoroutine(OpenMain("ServerBrowser", game.ConnectionDetail));
+                    StartCoroutine(OpenMain("ServerBrowser", game.ConnectionDetail,
+                        game.HadActiveAudioSession ? "connection_lost" : null));
                     return;
                 }
                 if (dashboard != null || settings != null)
@@ -499,6 +554,7 @@ namespace ElementalLegion.Client.Bootstrap
                 return;
             }
             GameplayFrame frame = game?.CurrentGameplay;
+            if (dashboard != null && game != null) dashboard.RefreshBattlefieldDashboardLayout(game.DashboardHudInsets);
             if (dashboard != null && frame != null && frame.Tick != dashboardTick)
             {
                 dashboardTick = frame.Tick;
@@ -510,11 +566,16 @@ namespace ElementalLegion.Client.Bootstrap
             if (!Application.isFocused) return;
             if (!cancelPressed)
             {
-                if (DashboardKeyHeld && !controls.Released(ControlBindings.Dashboard) &&
-                    controls.Pressed(ControlBindings.Dashboard)) OpenDashboard(true);
+                if (game != null && DashboardKeyHeld && !controls.Released(ControlBindings.Dashboard) &&
+                    controls.Pressed(ControlBindings.Dashboard)) OpenDashboard(game.DashboardScreenCenter, true);
                 return;
             }
-            if (joining && menuPressed) { ServerBack(); return; }
+            if (joining && menuPressed)
+            {
+                PlayMenuCue("menu_cancel_back");
+                ServerBack();
+                return;
+            }
             if (busy || settings != null && settings.Capturing) return;
             if (settings != null) settings.Back();
             else if (overlay.IsValid()) CloseOverlay();
@@ -538,6 +599,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void OnDestroy()
         {
+            ClearDashboardFlare();
             DisposeHostMigration();
             roomOperation?.Cancel();
             pendingConnection?.Dispose();

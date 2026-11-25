@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace ElementalLegion.Client.Legion
 {
-    // 현재 표시하는 원소 중 일부만 공유 점광원으로 바닥과 시설을 비춘다.
+    // 현재 관측되는 원소와 시설이 같은 점광원 예산을 공유한다.
     public sealed partial class ElementalVisuals
     {
         [SerializeField, Range(0, 4), Tooltip("바닥과 시설을 비추는 원소 점광원 개수의 상한입니다. 초기화할 때 적용합니다.")]
@@ -13,12 +13,25 @@ namespace ElementalLegion.Client.Legion
         private float localLightIntensity = 1.2f;
         [SerializeField, Min(.1f), Tooltip("원소 점광원이 바닥과 주변 시설을 비추는 거리(m)입니다.")]
         private float localLightRange = 3.5f;
+        [SerializeField, Min(0), Tooltip("가동 중인 우주 시설이 주변 표면에 비추는 점광원 밝기입니다.")]
+        private float spaceFacilityLightIntensity = 1.45f;
+        [SerializeField, Range(.5f, 2), Tooltip("우주 시설 외형 반경에 곱하는 점광원 도달 거리입니다.")]
+        private float spaceFacilityLightRange = 1.3f;
         private readonly Light[] localLights = new Light[4];
-        private readonly int[] localLightSourceIds = new int[4];
-        private readonly int[] localLightCandidates = new int[4];
-        private readonly float[] localLightScores = new float[4];
+        private readonly ObservedEntityId[] localLightSources = new ObservedEntityId[4];
+        private readonly LocalLightCandidate[] localLightCandidates = new LocalLightCandidate[4];
         private Color[] localLightColors;
         private float[] localLightStrengths;
+
+        private struct LocalLightCandidate
+        {
+            public ObservedEntityId Source;
+            public Vector3 Position;
+            public Color Color;
+            public float Intensity;
+            public float Range;
+            public float Score;
+        }
 
         private void InitializeLocalLights()
         {
@@ -60,35 +73,79 @@ namespace ElementalLegion.Client.Legion
             Vector3 center = targetCamera.transform.position;
             var ray = targetCamera.ViewportPointToRay(new Vector3(.5f, .5f));
             if (new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance)) center = ray.GetPoint(distance);
-            for (int slot = 0; slot < localLights.Length; slot++) { localLightScores[slot] = 0; localLightCandidates[slot] = -1; }
+            System.Array.Clear(localLightCandidates, 0, localLightCandidates.Length);
             int limit = Mathf.Clamp(maxLocalLights, 0, localLights.Length);
-            for (int index = 0; index < displayCount && limit > 0; index++)
+            if (limit == 0) { ClearLocalLights(); return; }
+            for (int index = 0; index < displayCount && localLightIntensity > 0; index++)
             {
                 ref DisplayUnit item = ref displayUnits[index];
                 int element = item.Unit.Element;
                 if (item.Unit.Ghost || (uint)element >= localLightStrengths.Length || localLightStrengths[element] <= 0) continue;
                 float dx = item.Position.X - center.x, dz = item.Position.Y - center.z;
-                float score = localLightStrengths[element] / (1 + dx * dx + dz * dz);
-                int weakest = 0;
-                for (int slot = 1; slot < limit; slot++) if (localLightScores[slot] < localLightScores[weakest]) weakest = slot;
-                if (score <= localLightScores[weakest]) continue;
-                localLightScores[weakest] = score;
-                localLightCandidates[weakest] = index;
+                OfferLocalLight(limit, new LocalLightCandidate
+                {
+                    Source = new ObservedEntityId(ObservedEntityKind.Unit, item.Unit.Id),
+                    Position = new Vector3(item.Position.X, bodyHeight, item.Position.Y),
+                    Color = localLightColors[element],
+                    Intensity = localLightIntensity,
+                    Range = Mathf.Max(.1f, localLightRange),
+                    Score = localLightStrengths[element] / (1 + dx * dx + dz * dz)
+                });
             }
+            OfferSpaceFacilityLights(center, limit);
             for (int slot = 0; slot < localLights.Length; slot++)
             {
                 var light = localLights[slot];
-                int candidate = localLightCandidates[slot];
-                localLightSourceIds[slot] = 0;
+                var candidate = localLightCandidates[slot];
+                localLightSources[slot] = candidate.Source;
                 if (light == null) continue;
-                if (candidate < 0 || localLightIntensity <= 0) { light.enabled = false; continue; }
-                ref DisplayUnit item = ref displayUnits[candidate];
-                localLightSourceIds[slot] = item.Unit.Id;
-                light.transform.position = new Vector3(item.Position.X, bodyHeight, item.Position.Y);
-                light.color = localLightColors[item.Unit.Element];
-                light.intensity = Mathf.Max(0, localLightIntensity);
-                light.range = Mathf.Max(.1f, localLightRange);
+                if (candidate.Score <= 0) { light.enabled = false; continue; }
+                light.transform.position = candidate.Position;
+                light.color = candidate.Color;
+                light.intensity = candidate.Intensity;
+                light.range = candidate.Range;
                 light.enabled = true;
+            }
+        }
+
+        private void OfferLocalLight(int limit, LocalLightCandidate candidate)
+        {
+            int weakest = 0;
+            for (int slot = 1; slot < limit; slot++)
+                if (localLightCandidates[slot].Score < localLightCandidates[weakest].Score) weakest = slot;
+            if (candidate.Score > localLightCandidates[weakest].Score)
+                localLightCandidates[weakest] = candidate;
+        }
+
+        private void OfferSpaceFacilityLights(Vector3 focus, int limit)
+        {
+            if (!UseSpaceFacilities || spaceFacilityLightIntensity <= 0 || observation == null || !observation.SpatialReady) return;
+            float seconds = Now;
+            foreach (BuildingView building in observation.Buildings)
+            {
+                if (building.IsUnderConstruction || building.GhostEndTick > 0 || building.Health <= 0 || building.Radius <= 0
+                    || !TryGetSpaceFacilityModel(building.Kind, out var model)) continue;
+                float x = building.Position.X, z = building.Position.Y;
+                float dx = x - focus.x, dz = z - focus.z;
+                float radius = SpaceFacilityVisualRadius(building.Kind, building.Radius);
+                float distanceSquared = dx * dx + dz * dz;
+                float cutoff = Mathf.Max(20, radius * 6);
+                if (distanceSquared > cutoff * cutoff) continue;
+                Color color = SpaceFacilityEnergyColor(model, building.TowerElement);
+                float peak = color.maxColorComponent;
+                if (peak <= .01f) continue;
+                float offset = IsTower(building.Kind) ? .66f : .08f;
+                float pulse = .85f + .15f * Mathf.Sin(seconds * 1.67f + building.Id * .73f);
+                if (building.Kind == BuildingKind.Collector) pulse += CollectorGlow(building.Id, seconds) * .30f;
+                OfferLocalLight(limit, new LocalLightCandidate
+                {
+                    Source = new ObservedEntityId(ObservedEntityKind.Building, building.Id),
+                    Position = new Vector3(x, SpaceFacilityVisualY(x, z, seconds) + offset * radius, z),
+                    Color = color / peak,
+                    Intensity = spaceFacilityLightIntensity * pulse,
+                    Range = Mathf.Max(.1f, radius * spaceFacilityLightRange),
+                    Score = Mathf.Min(2, peak) / (1 + distanceSquared / Mathf.Max(1, radius * radius))
+                });
             }
         }
 
@@ -97,18 +154,17 @@ namespace ElementalLegion.Client.Legion
             for (int slot = 0; slot < localLights.Length; slot++)
             {
                 if (localLights[slot] != null) localLights[slot].enabled = false;
-                localLightSourceIds[slot] = 0;
+                localLightSources[slot] = default;
             }
         }
 
         private void ForgetLocalLight(ObservedEntityId entity)
         {
-            if (entity.Kind != ObservedEntityKind.Unit) return;
             for (int slot = 0; slot < localLights.Length; slot++)
-                if (localLightSourceIds[slot] == entity.Id)
+                if (localLightSources[slot].Equals(entity))
                 {
                     if (localLights[slot] != null) localLights[slot].enabled = false;
-                    localLightSourceIds[slot] = 0;
+                    localLightSources[slot] = default;
                 }
         }
     }

@@ -1,0 +1,140 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7b6f4b96e6e579f4991cc03aefc13661, type: 3}
+  m_Name: SpaceFacilityModels
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.FacilityModelCatalog
+  models:
+  - Kind: 0
+    HorizontalRadius: 0.4734644
+    Height: 0.9985105
+    Parts:
+    - Mesh: {fileID: -209507624721978341, guid: 63b3db7dfe9a5a25b51660980ddfcb77, type: 3}
+      Material: {fileID: 2100000, guid: c03247fb4880deb42bbcf0ce8122c04c, type: 2}
+      LocalMatrix:
+        e00: 1
+        e01: 0
+        e02: 0
+        e03: -0.00028064847
+        e10: 0
+        e11: -0.00000011920929
+        e12: -0.99999994
+        e13: -0.00016975403
+        e20: 0
+        e21: 0.99999994
+        e22: -0.00000011920929
+        e23: 0.00015205145
+        e30: 0
+        e31: 0
+        e32: 0
+        e33: 1
+      Submesh: 0
+      Motion: 0
+  - Kind: 1
+    HorizontalRadius: 0.5015074
+    Height: 0.81674695
+    Parts:
+    - Mesh: {fileID: 8203691793255940768, guid: c3e01394dd6150de967d186372b2ac50, type: 3}
+      Material: {fileID: 2100000, guid: 4b2b9fe2b2c087d4a8fa29f6d297fe17, type: 2}
+      LocalMatrix:
+        e00: 1
+        e01: 0
+        e02: 0
+        e03: 0.000073850155
+        e10: 0
+        e11: -0.00000011920929
+        e12: -0.99999994
+        e13: 0.00027537346
+        e20: 0
+        e21: 0.99999994
+        e22: -0.00000011920929
+        e23: 0.00025681406
+        e30: 0
+        e31: 0
+        e32: 0
+        e33: 1
+      Submesh: 0
+      Motion: 0
+  - Kind: 2
+    HorizontalRadius: 0.33726707
+    Height: 0.99618715
+    Parts:
+    - Mesh: {fileID: 3089768585692074339, guid: 5bad42f657f552dfab9c4d33f1fec5d7, type: 3}
+      Material: {fileID: 2100000, guid: f8faf456001c3aa4d8f8ac1d09919fea, type: 2}
+      LocalMatrix:
+        e00: 1
+        e01: 0
+        e02: 0
+        e03: 0.00023272634
+        e10: 0
+        e11: -0.00000011920929
+        e12: -0.99999994
+        e13: 0.0013795495
+        e20: 0
+        e21: 0.99999994
+        e22: -0.00000011920929
+        e23: 0.00046813488
+        e30: 0
+        e31: 0
+        e32: 0
+        e33: 1
+      Submesh: 0
+      Motion: 0
+  - Kind: 3
+    HorizontalRadius: 0.48209465
+    Height: 0.9719404
+    Parts:
+    - Mesh: {fileID: -4231438669243672894, guid: 036816b9417950a48cfdb3eedc8fda84, type: 3}
+      Material: {fileID: 2100000, guid: 4da88c14dba153e41b75811e72f90cb8, type: 2}
+      LocalMatrix:
+        e00: 1
+        e01: 0
+        e02: 0
+        e03: 0.00059998035
+        e10: 0
+        e11: -0.00000011920929
+        e12: -0.99999994
+        e13: 0.0019394755
+        e20: 0
+        e21: 0.99999994
+        e22: -0.00000011920929
+        e23: -0.00008139014
+        e30: 0
+        e31: 0
+        e32: 0
+        e33: 1
+      Submesh: 0
+      Motion: 0
+  - Kind: 4
+    HorizontalRadius: 0.50001895
+    Height: 0.97171426
+    Parts:
+    - Mesh: {fileID: 7507588719004954478, guid: b2e8e28ef4615294a8583338bc36fc5b, type: 3}
+      Material: {fileID: 2100000, guid: 68545e9374dffd54a9cbb49a55c80268, type: 2}
+      LocalMatrix:
+        e00: 1
+        e01: 0
+        e02: 0
+        e03: -0.000051885843
+        e10: 0
+        e11: -0.00000011920929
+        e12: -0.99999994
+        e13: 0.0010311902
+        e20: 0
+        e21: 0.99999994
+        e22: -0.00000011920929
+        e23: -0.00012552738
+        e30: 0
+        e31: 0
+        e32: 0
+        e33: 1
+      Submesh: 0
+      Motion: 0

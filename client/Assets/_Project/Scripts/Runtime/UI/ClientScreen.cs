@@ -14,7 +14,17 @@ namespace ElementalLegion.Client.UI
     internal sealed partial class ClientScreen : MonoBehaviour
     {
         private const int StandingRowHeight = 38;
+        private const float DashboardMaxScale = .84f;
+        private static readonly Color DashboardRule = new Color32(20, 69, 76, 255);
+        private static readonly Color DashboardRaised = new Color32(9, 29, 34, 255);
+        private static readonly Color DashboardSelected = new Color32(12, 66, 70, 255);
         private ObservatoryUi ui;
+        private SolarFlareWindowEffect dashboardFlare;
+        private RectTransform pendingDashboardSurface;
+        private Vector2 dashboardCanvasSize;
+        private Vector4 dashboardHudInsets;
+        private bool battlefieldDashboard;
+        private bool celestialMenu;
         private RectTransform canvas, confirm, overview, matchups, standingsContent;
         private TMP_InputField host, nicknameInput;
         private UnityEngine.UI.Image nicknameBorder;
@@ -30,6 +40,10 @@ namespace ElementalLegion.Client.UI
         private CanvasGroup group;
         private RawImage backdropArt;
         private readonly TMP_Text[] dashboardSquads = new TMP_Text[4];
+        private RectTransform dashboardRoster;
+        private TMP_Text dashboardRosterTotal;
+        private TMP_Text[] dashboardElements;
+        private string[] dashboardElementFormats;
         private RectTransform journeyPanel;
         private readonly List<GameObject> rows = new List<GameObject>();
         private readonly List<StandingRow> standingsRows = new List<StandingRow>();
@@ -38,6 +52,8 @@ namespace ElementalLegion.Client.UI
             (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null &&
                 EventSystem.current.currentSelectedGameObject.TryGetComponent(out TMP_InputField field) && field.isFocused);
         internal bool Confirming => confirm != null;
+        internal bool UseCelestialMenu { set => celestialMenu = value; }
+        internal string ResultElement { private get; set; }
         internal bool ShowingJourney => journeyPanel != null && overview.gameObject.activeSelf && journeyPanel.gameObject.activeSelf;
 
         /// <summary>같은 순위 줄을 재사용하고 서버에서 바뀐 값만 갱신한다.</summary>
@@ -52,10 +68,11 @@ namespace ElementalLegion.Client.UI
 
         internal void Initialize(ObservatoryUi skin, int order, bool opaque = true)
         {
-            ui = skin;
+            ui = celestialMenu ? MenuUiArt.Skin(skin) : skin;
             canvas = ObservatoryUi.Canvas(transform, "Observatory canvas", order);
             group = canvas.gameObject.AddComponent<CanvasGroup>();
             backdropArt = ui.Backdrop(canvas, opaque);
+            if (celestialMenu) MenuUiArt.ApplyBackdrop(backdropArt);
         }
 
         internal void Scale(int percent) => ObservatoryUi.SetScale(canvas.GetComponent<CanvasScaler>(), percent);
@@ -75,12 +92,33 @@ namespace ElementalLegion.Client.UI
             RectTransform panel = overview = Center("Title", 1120, 620);
             panel.GetComponent<UnityEngine.UI.Image>().color = Color.clear;
             panel.GetComponent<LegionUiFrame>().Style(0, 0, Color.clear);
-            if (backdropArt != null) backdropArt.color = Color.white;
-            ui.Icon(panel, "Core emblem", ui.Art.Building(BuildingKind.Base), 36, 10, 48, 48);
+            if (celestialMenu)
+            {
+                MenuUiArt.ApplyBackdrop(backdropArt, "Title");
+                MenuUiArt.BuildTitleOrbits(backdropArt, ui);
+                panel.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 440);
+                panel.pivot = new Vector2(0, .5f);
+                panel.anchorMin = panel.anchorMax = new Vector2(.025f, .5f);
+                panel.anchoredPosition = Vector2.zero;
+                panel.GetComponent<MenuCanvasFit>().Initialize(canvas, .91f);
+                MenuUiArt.Crest(ui, panel, 47, 1, 331, 66);
+            }
+            else
+            {
+                if (backdropArt != null) backdropArt.color = Color.white;
+                ui.Icon(panel, "Core emblem", ui.Art.Building(BuildingKind.Base), 36, 10, 48, 48);
+            }
             ui.Label(panel, "Title subtitle", "원소의 군단", 19, 40, 167, 360, 29, ObservatoryUi.Gold);
-            TMP_Text title = ui.Label(panel, "Game title", "ELEMENTAL\nLEGION", 44, 36, 38, 400, 134, ObservatoryUi.Gold);
-            title.alignment = TextAlignmentOptions.TopLeft;
+            TMP_Text title = ui.Label(panel, "Game title", "ELEMENTAL\nLEGION", celestialMenu ? 48 : 44,
+                36, celestialMenu ? 67 : 38, 384, celestialMenu ? 96 : 134, ObservatoryUi.Gold);
+            title.alignment = celestialMenu ? TextAlignmentOptions.Center : TextAlignmentOptions.TopLeft;
             title.lineSpacing = -7;
+            if (celestialMenu)
+            {
+                title.characterSpacing = 6;
+                title.color = MenuUiArt.Gold;
+                panel.Find("Title subtitle").GetComponent<TMP_Text>().alignment = TextAlignmentOptions.Center;
+            }
             ObservatoryUi.Panel(panel, "Title divider", 40, 207, 350, 1, ObservatoryUi.Gold);
             ui.Label(panel, "Nickname label", "닉네임", 15, 40, 224, 360, 25, ObservatoryUi.Muted);
             nicknameFocusHint = ui.Label(panel, "Nickname focus", "입력 중", 15, 290, 224, 110, 25, ObservatoryUi.Accent);
@@ -120,6 +158,7 @@ namespace ElementalLegion.Client.UI
                 if (RememberNickname(nicknameInput.text)) play();
                 else nicknameInput.ActivateInputField();
             }, true);
+            if (celestialMenu) MenuUiArt.Style((UnityEngine.UI.Button)first, primary: true);
             matchupEntry = ui.Button(panel, "원소 상성표", 40, 404, 360, 43, showMatchups);
             ui.Button(panel, "설정", 40, 458, 360, 43, settings);
             ui.Button(panel, "게임 종료", 40, 512, 360, 43, () => Confirmation("게임을 종료할까요?", null, quit));
@@ -132,30 +171,40 @@ namespace ElementalLegion.Client.UI
             bool focused = nicknameInput.isFocused && nicknameInput.isActiveAndEnabled && group.interactable && Application.isFocused;
             if (nicknameFocusHint.gameObject.activeSelf == focused) return;
             nicknameFocusHint.gameObject.SetActive(focused);
-            nicknameBorder.color = focused ? ObservatoryUi.Accent : ObservatoryUi.Surface;
+            nicknameBorder.color = celestialMenu
+                ? focused ? MenuUiArt.Teal : MenuUiArt.Surface
+                : focused ? ObservatoryUi.Accent : ObservatoryUi.Surface;
             if (focused) nicknameFocusSound?.Invoke();
         }
 
         internal void BuildServers(string[] names, string address, int chosen, Action<int> choose, Action<string, int> connect,
             Action<string> saveAddress, Action back, Action<int> tab, Action create)
         {
-            RectTransform page = Center("Server browser", 1060, 560);
+            RectTransform page = roomPage = Center("Server browser", 1060, 600);
             Header(page, "DEPLOYMENT", "방 찾기", back);
             serverBack = first.GetComponentInChildren<TMP_Text>();
             RoomTabs(page, 2, tab, create);
-            RectTransform list = ObservatoryUi.Panel(page, "Saved servers", 0, 129, 520, 428, ObservatoryUi.Surface);
-            ui.Label(list, "List title", "저장된 서버", 23, 22, 12, 460, 36);
-            serverRows = ObservatoryUi.Rect(list, "Server rows", 22, 62, 476, 346);
-            RectTransform form = ObservatoryUi.Panel(page, "Deployment", 548, 129, 512, 428, ObservatoryUi.Surface);
-            ui.Label(form, "Form title", "군단 배치", 23, 24, 16, 464, 36, ObservatoryUi.Accent);
-            ui.Label(form, "Address label", "서버 주소", 15, 24, 71, 462, 24, ObservatoryUi.Muted);
-            host = ui.Input(form, address, 24, 99, 464);
-            ui.Label(form, "Element label", "주력 원소", 15, 24, 155, 464, 24, ObservatoryUi.Muted);
-            element = ui.Dropdown(form, names, chosen, 24, 184, 464);
+            RectTransform list = ObservatoryUi.Rect(page, "Saved servers", 26, 160, 443, 375);
+            ui.Label(list, "List title", "저장된 서버", 21, 0, 0, 442, 39, MenuUiArt.Gold);
+            ObservatoryUi.Panel(list, "List rule", 0, 43, 442, 1, MenuUiArt.Rule);
+            serverRows = ObservatoryUi.Rect(list, "Server rows", 0, 56, 442, 306);
+            ObservatoryUi.Panel(page, "Column divider", 493, 164, 1, 362, MenuUiArt.Rule);
+            RectTransform form = ObservatoryUi.Rect(page, "Deployment", 523, 169, 510, 359);
+            ui.Label(form, "Address label", "서버 주소", 17, 0, 24, 122, 42, MenuUiArt.Text);
+            host = ui.Input(form, address, 124, 24, 385);
+            ObservatoryUi.Panel(form, "Address divider", 0, 85, 510, 1, MenuUiArt.Rule);
+            ui.Label(form, "Element label", "주력 원소", 17, 0, 105, 122, 42, MenuUiArt.Text);
+            element = ui.Dropdown(form, names, chosen, 124, 105, 385);
+            ShowElementInDropdown(element, names);
             element.onValueChanged.AddListener(index => choose(index));
-            status = ui.Label(form, "Connection status", "주소 또는 주소:포트와 주력 원소를 선택하세요.", 15, 24, 236, 464, 65, ObservatoryUi.Muted);
-            join = ui.Button(form, "서버 들어가기", 24, 322, 464, 46, () => connect(host.text, element.value), true);
-            save = ui.Button(form, "주소를 목록에 저장", 24, 379, 464, 40, () => saveAddress(host.text));
+            ObservatoryUi.Panel(page, "Status divider", 26, 535, 1008, 1, MenuUiArt.Rule);
+            status = ui.Label(page, "Connection status", "서버 주소를 입력하거나 저장된 서버를 선택하세요.", 16, 28, 542, 1004, 40, MenuUiArt.Muted);
+            status.alignment = TextAlignmentOptions.Center;
+            join = ui.Button(form, "서버 들어가기", 30, 199, 450, 53, () => connect(host.text, element.value), true);
+            save = ui.Button(form, "주소를 목록에 저장", 30, 269, 450, 45, () => saveAddress(host.text));
+            MenuUiArt.Style(join, primary: true);
+            MenuUiArt.Style(save);
+            host.onValueChanged.AddListener(RefreshSavedSelection);
             first = join;
         }
 
@@ -171,11 +220,13 @@ namespace ElementalLegion.Client.UI
             {
                 string address = addresses[index];
                 string label = index == 0 ? "로컬 테스트 서버   ·   " + address : index == 1 ? "M5 데모   ·   " + address : address;
-                var row = ui.Button(serverRows, label, 0, index * 48, 476, 41, () => host.text = address);
+                var row = ui.Button(serverRows, label, 0, index * 43, 442, 38, () => host.text = address);
+                row.gameObject.name = address;
                 ui.ButtonIcon(row, ui.Art.Building(BuildingKind.Base), 27);
                 row.GetComponentInChildren<TMP_Text>().overflowMode = TextOverflowModes.Ellipsis;
                 rows.Add(row.gameObject);
             }
+            RefreshSavedSelection(host.text);
         }
 
         internal void SetConnecting(bool connecting, string message)
@@ -187,7 +238,11 @@ namespace ElementalLegion.Client.UI
             }
             foreach (Selectable control in roomControls) control.interactable = !connecting;
             serverBack.text = connecting ? "접속 취소" : "돌아가기";
+            if (connecting && EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(serverBack.GetComponentInParent<UnityEngine.UI.Button>().gameObject);
+            status.richText = status.parseCtrlCharacters = false;
             status.text = message;
+            status.color = connecting ? MenuUiArt.Teal : MenuUiArt.Muted;
         }
 
         internal void BuildPause(Action resume, Action settings, Action title, Action quit, string menuKey = "Esc")
@@ -209,6 +264,11 @@ namespace ElementalLegion.Client.UI
 
         internal void BuildResult(bool victory, Action restart, JourneyResultView journey = default)
         {
+            if (celestialMenu)
+            {
+                BuildCelestialResult(victory, restart, journey);
+                return;
+            }
             bool hasJourney = journey.Id > 0;
             RectTransform panel = Center("Defeat", 482, hasJourney ? 520 : 243);
             ui.Label(panel, "Section", "FIELD REPORT", 15, 28, 20, 426, 25, ObservatoryUi.Gold);
@@ -221,21 +281,26 @@ namespace ElementalLegion.Client.UI
                 BuildJourney(panel, 158, 28, 426, false);
                 ObserveJourney(journey);
             }
-            first = ui.Button(panel, "다시 시작", 28, hasJourney ? 440 : 158, 426, 52, restart, true);
+            first = ui.Button(panel, "다시 시작", 28, hasJourney ? 440 : 158, 426, 52, restart, true, "play_again_confirmed");
         }
 
         private void Confirmation(string text, Action title, Action quit)
         {
             confirm = ObservatoryUi.Panel(canvas, "Confirmation", 0, 0, 0, 0,
-                new Color(0.025f, 0.055f, 0.075f, 0.9f), true);
+                celestialMenu ? new Color(.016f, .026f, .045f, .62f) : new Color(.025f, .055f, .075f, .9f), true);
             ObservatoryUi.Fill(confirm);
             foreach (Selectable control in canvas.GetComponentsInChildren<Selectable>()) control.interactable = false;
+            if (celestialMenu)
+            {
+                BuildCelestialExitConfirmation(text, quit);
+                return;
+            }
             RectTransform dialog = ObservatoryUi.Panel(confirm, "Question", 0, 0, 416, 280, ObservatoryUi.Surface);
             ObservatoryUi.Place(dialog, Vector2.one * 0.5f, Vector2.zero, new Vector2(416, 280));
             ui.Label(dialog, "Question", text, 25, 24, 24, 368, 46);
             if (title != null) ui.Button(dialog, "타이틀로 돌아가기", 24, 83, 368, 42, title, true);
             ui.Button(dialog, "게임 종료", 24, 137, 368, 42, quit);
-            var cancel = ui.Button(dialog, "취소", 24, 192, 368, 42, CloseConfirmation);
+            var cancel = ui.Button(dialog, "취소", 24, 192, 368, 42, CloseConfirmation, cue: "menu_cancel_back");
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(cancel.gameObject);
         }
 
@@ -249,22 +314,64 @@ namespace ElementalLegion.Client.UI
             Focus();
         }
 
-        internal void BuildDashboard(Action back, Action showMatchups, string heldKey)
+        internal void BuildDashboard(Action back, Action showMatchups, string heldKey) =>
+            BuildDashboardContent(back, showMatchups == null ? null : _ => showMatchups(), heldKey);
+
+        /// <summary>전장 입력에서 시작한 요청을 현황판의 레이아웃이 준비된 뒤 이어 그린다.</summary>
+        internal void BuildBattlefieldDashboard(Action back, Action<Vector2> showMatchups, string heldKey,
+            SolarFlareWindowEffect effect, Vector4 hudInsets = default, bool tactical = false)
+        {
+            battlefieldDashboard = true;
+            tacticalDashboard = tactical;
+            dashboardHudInsets = hudInsets;
+            dashboardFlare = effect;
+            if (tactical)
+            {
+                PrepareDashboardBackdrop();
+                BuildTacticalOverview(back, showMatchups, heldKey);
+            }
+            else BuildDashboardContent(back, showMatchups, heldKey);
+            dashboardFlare?.MoveTo(canvas);
+            RevealDashboardSurface(overview);
+        }
+
+        private void PrepareDashboardBackdrop()
         {
             // 전장 카메라가 배경을 맡고 투명한 차단막만 게임 클릭을 막는다.
             canvas.Find("Backdrop").GetComponent<UnityEngine.UI.Image>().color = Color.clear;
             if (backdropArt != null) backdropArt.gameObject.SetActive(false);
+        }
+
+        private void BuildDashboardContent(Action back, Action<Vector2> showMatchups, string heldKey)
+        {
+            PrepareDashboardBackdrop();
             RectTransform panel = overview = Center("Player dashboard", 1120, 620);
-            panel.localScale = Vector3.one * .84f;
-            ui.Label(panel, "Heading", "현황", 32, 24, 16, 436, 52);
-            if (back != null) first = ui.Button(panel, "돌아가기", 940, 22, 156, 40, back);
+            panel.localScale = Vector3.one * DashboardMaxScale;
+            TMP_Text title = ui.Label(panel, "Heading", "현황", 32, 24, 16, 436, 52);
+            if (dashboardFlare != null) dashboardFlare.StyleTitle(title);
+            if (back != null)
+            {
+                var backButton = ui.Button(panel, "돌아가기", 940, 22, 156, 40, back, cue: null);
+                if (dashboardFlare != null) StyleDashboardButton(backButton, false);
+                first = backButton;
+            }
             if (heldKey != null)
                 ui.Label(panel, "Hold hint", $"{heldKey} 키를 떼면 닫힙니다.", 16, 682, 22, 414, 40, ObservatoryUi.Muted)
                     .alignment = TextAlignmentOptions.MidlineRight;
-            ObservatoryUi.Panel(panel, "Header divider", 24, 73, 1072, 1, ObservatoryUi.Gold);
+            ObservatoryUi.Panel(panel, "Header divider", 24, 73, 1072, 1,
+                dashboardFlare != null ? DashboardRule : ObservatoryUi.Gold);
             var ownTab = ui.Button(panel, "내 군단", 24, 85, 156, 42, null);
             var journeyTab = ui.Button(panel, "여정 기록", 192, 85, 156, 42, null);
-            if (showMatchups != null) matchupEntry = ui.Button(panel, "원소 상성표", 940, 85, 156, 42, showMatchups);
+            if (showMatchups != null)
+            {
+                if (dashboardFlare != null)
+                {
+                    var matchupsButton = ui.PointerButton(panel, "원소 상성표", 940, 85, 156, 42, showMatchups);
+                    StyleDashboardButton(matchupsButton, false);
+                    matchupEntry = matchupsButton;
+                }
+                else matchupEntry = ui.Button(panel, "원소 상성표", 940, 85, 156, 42, () => showMatchups(default));
+            }
             if (first == null) first = ownTab;
 
             RectTransform own = ObservatoryUi.Panel(panel, "Own player", 24, 143, 592, 453, ObservatoryUi.Surface);
@@ -281,17 +388,24 @@ namespace ElementalLegion.Client.UI
             ownScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
             ObservatoryUi.StyleScroll(ownScroll);
             RectTransform ownContent = ownScroll.content;
-            ownContent.sizeDelta = new Vector2(0, 422);
+            ownContent.sizeDelta = new Vector2(0, 538);
             economy = ui.Label(ownContent, "Economy and population", "서버 상태 수신 중…", 17, 10, 3, 538, 100);
             economy.alignment = TextAlignmentOptions.TopLeft;
-            progress = ui.Label(ownContent, "Training progress", "", 16, 10, 104, 538, 26, ObservatoryUi.Gold);
+            ui.Label(ownContent, "Squad heading", "분대 현황", 19, 10, 104, 176, 26, ObservatoryUi.Accent)
+                .overflowMode = TextOverflowModes.Overflow;
+            progress = ui.Label(ownContent, "Training progress", "", 16, 194, 104, 354, 26, ObservatoryUi.Gold);
+            progress.alignment = TextAlignmentOptions.MidlineRight;
             for (int index = 0; index < dashboardSquads.Length; index++)
             {
-                RectTransform squad = ObservatoryUi.Panel(ownContent, "Squad", 10, 133 + index * 41, 538, 35, ObservatoryUi.Raised);
+                RectTransform squad = ObservatoryUi.Panel(ownContent, "Squad", 10, 133 + index * 41, 538, 35,
+                    dashboardFlare != null ? DashboardRaised : ObservatoryUi.Raised);
                 dashboardSquads[index] = ui.Label(squad, "Squad status", "", 17, 12, 0, 514, 35);
             }
-            ui.Label(ownContent, "Session title", "전투 기록", 19, 10, 307, 538, 28, ObservatoryUi.Accent);
-            session = ui.Label(ownContent, "Session statistics", "", 16, 10, 342, 538, 72);
+            dashboardRoster = ObservatoryUi.Rect(ownContent, "Element composition", 10, 303, 538, 112);
+            dashboardRosterTotal = ui.Label(dashboardRoster, "Composition total", "원소 구성", 19, 0, 0, 538, 28, ObservatoryUi.Accent);
+            dashboardElements = null;
+            ui.Label(ownContent, "Session title", "전투 기록", 19, 10, 423, 538, 28, ObservatoryUi.Accent);
+            session = ui.Label(ownContent, "Session statistics", "", 16, 10, 458, 538, 72);
             session.alignment = TextAlignmentOptions.TopLeft;
             journeyPanel = ObservatoryUi.Panel(panel, "Journey panel", 24, 143, 592, 453, ObservatoryUi.Surface);
             BuildJourney(journeyPanel, 24, 22, 548);
@@ -299,12 +413,13 @@ namespace ElementalLegion.Client.UI
             {
                 own.gameObject.SetActive(!showJourney);
                 journeyPanel.gameObject.SetActive(showJourney);
-                ui.StyleButton(ownTab, !showJourney);
-                ui.StyleButton(journeyTab, showJourney);
+                StyleDashboardButton(ownTab, !showJourney);
+                StyleDashboardButton(journeyTab, showJourney);
             }
             ownTab.onClick.AddListener(() => SelectTab(false));
             journeyTab.onClick.AddListener(() => SelectTab(true));
             SelectTab(false);
+            ownScroll.verticalNormalizedPosition = 1f;
 
             RectTransform standings = ObservatoryUi.Panel(panel, "Connected standings", 632, 143, 464, 453, ObservatoryUi.Surface);
             ui.Label(standings, "Standings title", "세력 현황", 23, 16, 12, 428, 38, ObservatoryUi.Accent);
@@ -326,11 +441,79 @@ namespace ElementalLegion.Client.UI
             ObservatoryUi.StyleScroll(scroll);
             standingsContent = scroll.content;
             standingsContent.sizeDelta = Vector2.zero;
+            if (dashboardFlare != null)
+            {
+                ObservatoryUi.PrepareFlareSurface(own);
+                ObservatoryUi.PrepareFlareSurface(journeyPanel);
+                ObservatoryUi.PrepareFlareSurface(standings);
+                ObservatoryUi.Panel(panel, "Column divider", 623, 143, 1, 453, DashboardRule);
+            }
+        }
+
+        private void RevealDashboardSurface(RectTransform panel)
+        {
+            pendingDashboardSurface = dashboardFlare != null ? panel : null;
+            Canvas.ForceUpdateCanvases();
+            RefreshBattlefieldDashboardLayout(dashboardHudInsets);
+        }
+
+        /// <summary>HUD가 차지하는 Canvas 공간을 피해 현황판과 전장 상성표를 같은 영역에 맞춘다.</summary>
+        internal void RefreshBattlefieldDashboardLayout(Vector4 hudInsets)
+        {
+            if (!battlefieldDashboard) return;
+            Vector2 size = canvas.rect.size;
+            if (size.x <= 0f || size.y <= 0f) return;
+            if (size != dashboardCanvasSize || hudInsets != dashboardHudInsets)
+            {
+                Vector2 half = size * .5f;
+                Rect safe = Rect.MinMaxRect(-half.x + hudInsets.x, -half.y + hudInsets.y,
+                    half.x - hudInsets.z, half.y - hudInsets.w);
+                if (safe.width <= 0f || safe.height <= 0f) return;
+
+                dashboardCanvasSize = size;
+                dashboardHudInsets = hudInsets;
+                FitDashboardPanel(overview, safe);
+                if (matchups != null) FitDashboardPanel(matchups, safe);
+            }
+
+            if (pendingDashboardSurface == null) return;
+            RectTransform panel = pendingDashboardSurface;
+            pendingDashboardSurface = null;
+            if (dashboardFlare.RevealExistingWindow(panel)) ObservatoryUi.PrepareFlareSurface(panel);
+        }
+
+        private void FitDashboardPanel(RectTransform panel, Rect safe)
+        {
+            Vector2 size = panel.rect.size;
+            float maxScale = tacticalDashboard ? TacticalDashboardMaxScale : DashboardMaxScale;
+            float scale = Mathf.Min(maxScale, Mathf.Min(safe.width / size.x, safe.height / size.y));
+            Vector2 half = size * (scale * .5f);
+            panel.localScale = Vector3.one * scale;
+            float centerY = tacticalDashboard ? TacticalDashboardCenterY : 0f;
+            panel.anchoredPosition = new Vector2(Mathf.Clamp(0f, safe.xMin + half.x, safe.xMax - half.x),
+                Mathf.Clamp(centerY, safe.yMin + half.y, safe.yMax - half.y));
+        }
+
+        private void StyleDashboardButton(Button button, bool selected)
+        {
+            ui.StyleButton(button, selected);
+            if (dashboardFlare == null || button.targetGraphic is not LegionUiFrame frame) return;
+            frame.color = selected ? DashboardSelected : DashboardRaised;
+            frame.Style(ui.Art.CornerCut, selected ? 2f : ui.Art.LineWidth,
+                selected ? ObservatoryUi.Accent : DashboardRule);
+            button.GetComponentInChildren<TMP_Text>().color = selected ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
         }
 
         internal void Observe(GameplayFrame frame, GameRules rules, string[] names, byte selectedSquads = 1)
         {
             if (frame == null || frame.Tick < 0) return;
+            if (tacticalDashboard)
+            {
+                tacticalMainElement = frame.MainElement;
+                tacticalGraph?.SelectInitialElement(tacticalMainElement);
+                ObserveTacticalOverview(frame, rules, names, selectedSquads);
+                return;
+            }
             int pendingBuildings = 0;
             foreach (var building in frame.Buildings)
                 if (building.OwnerId == frame.PlayerId && building.IsUnderConstruction) pendingBuildings++;
@@ -346,13 +529,14 @@ namespace ElementalLegion.Client.UI
                 string order = frame.RecallSquad == squad.Id ? "양자 이동 시전" : squad.Order switch
                 {
                     SquadOrderKind.MoveDir => "직접 이동",
-                    SquadOrderKind.MoveTo => "지점 이동",
+                    SquadOrderKind.MoveTo => $"이동 {squad.Destination.X:0}, {squad.Destination.Y:0}",
                     _ => squad.Id == 4 ? "본진 대기" : "대기"
                 };
                 string name = squad.Id == 4 ? "4 수비대" : $"{squad.Id}번";
-                label.text = $"{name} {squad.MemberCount}기  ·  합류 {squad.JoinedCount}기  ·  증원 {squad.ReinforcingCount}기  ·  {order}";
+                label.text = $"{name} {squad.MemberCount}기  ·  합류 {squad.JoinedCount}기  ·  증원 {squad.ReinforcingCount}기  ·  예약 {squad.ReservedPopulation}기  ·  {order}";
                 label.color = selected ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
             }
+            ObserveDashboardRoster(frame, rules, names);
             string ratio = frame.ConvertedShare?.ToString("P1") ?? "집계 없음";
             session.text = $"전투 승리 {frame.BattleWins:N0}회 (적 본진 격파)\n" +
                 $"양성 {frame.TrainedCount:N0}기  ·  전향 {frame.ConvertedCount:N0}기\n" +
@@ -361,6 +545,32 @@ namespace ElementalLegion.Client.UI
                 $"양성 중   {names[frame.TrainingElement]}   {Math.Max(0, (frame.TrainingEndTick - frame.Tick) * rules.DeltaTime):0.0}초";
             ObserveJourney(frame.Journey);
             ObserveStandings(frame);
+        }
+
+        private void ObserveDashboardRoster(GameplayFrame frame, GameRules rules, string[] names)
+        {
+            if (dashboardElements == null)
+            {
+                dashboardElements = new TMP_Text[rules.Elements.Count];
+                dashboardElementFormats = new string[dashboardElements.Length];
+                for (int index = 0; index < dashboardElements.Length; index++)
+                {
+                    float x = index % 7 * 77;
+                    float y = 29 + index / 7 * 41;
+                    ui.Icon(dashboardRoster, "Composition icon", ui.Art.Element(rules.Elements[index].Id), x + 26, y, 22, 22);
+                    TMP_Text label = dashboardElements[index] = ui.Label(dashboardRoster, "Composition count", "", 12, x, y + 21, 76, 19);
+                    label.alignment = TextAlignmentOptions.Center;
+                    dashboardElementFormats[index] = names[index] + " {0}";
+                }
+            }
+            dashboardRosterTotal.SetText("원소 구성 · {0}기", frame.Population);
+            ReadOnlySpan<int> counts = frame.ElementCounts;
+            for (int index = 0; index < dashboardElements.Length; index++)
+            {
+                int amount = counts[index];
+                dashboardElements[index].SetText(dashboardElementFormats[index], amount);
+                dashboardElements[index].color = amount > 0 ? ObservatoryUi.TextColor : ObservatoryUi.Muted;
+            }
         }
 
         private void BuildJourney(RectTransform parent, float top, float left, float width, bool acknowledgeOnClose = true)
@@ -443,18 +653,37 @@ namespace ElementalLegion.Client.UI
 
         internal void ShowMatchups(GameRules rules, GameDataDocument document, string[] names)
         {
-            if (matchups == null) BuildMatchups(rules, document, names);
+            if (matchups == null)
+            {
+                if (tacticalDashboard)
+                {
+                    BuildTacticalMatchups(rules, document, names);
+                    dashboardCanvasSize = Vector2.zero;
+                }
+                else BuildMatchups(rules, document, names);
+            }
+            if (celestialMenu) MenuUiArt.ApplyBackdrop(backdropArt);
             overview.gameObject.SetActive(false);
             matchups.gameObject.SetActive(true);
+            ui.MenuCue?.Invoke("hud_panel_open");
             first = matchupBack;
             Focus();
+        }
+
+        internal void ShowBattlefieldMatchups(GameRules rules, GameDataDocument document, string[] names, Vector2 pointer)
+        {
+            ShowMatchups(rules, document, names);
+            dashboardFlare?.BeginOpen(pointer);
+            RevealDashboardSurface(matchups);
         }
 
         internal bool CloseMatchups()
         {
             if (matchups == null || !matchups.gameObject.activeSelf) return false;
             matchups.gameObject.SetActive(false);
+            if (celestialMenu) MenuUiArt.ApplyBackdrop(backdropArt, "Title");
             overview.gameObject.SetActive(true);
+            ui.MenuCue?.Invoke("hud_panel_close");
             first = matchupEntry;
             Focus();
             return true;
@@ -463,19 +692,45 @@ namespace ElementalLegion.Client.UI
         private void BuildMatchups(GameRules rules, GameDataDocument document, string[] names)
         {
             const int width = 1120;
-            matchups = Center("Element matchups", width, 620);
-            Header(matchups, "ELEMENT MATCHUPS", "원소 상성표", () => CloseMatchups());
+            matchups = Center("Element matchups", celestialMenu ? width + 56 : width, celestialMenu ? 678 : 620);
+            RectTransform content = celestialMenu
+                ? ObservatoryUi.Rect(matchups, "Matchup content", 28, 10, width, 650)
+                : matchups;
+            if (battlefieldDashboard) dashboardCanvasSize = Vector2.zero;
+            Header(content, "ELEMENT MATCHUPS", "원소 상성표", dashboardFlare == null ? () => CloseMatchups() : null);
+            if (dashboardFlare != null)
+            {
+                dashboardFlare.StyleTitle(matchups.Find("Heading").GetComponent<TMP_Text>());
+                matchups.Find("Header divider").GetComponent<Image>().color = DashboardRule;
+                var back = ui.PointerButton(matchups, "돌아가기", width - 160, 31, 160, 42, pointer =>
+                {
+                    if (!CloseMatchups()) return;
+                    dashboardFlare.BeginOpen(pointer);
+                    RevealDashboardSurface(overview);
+                });
+                StyleDashboardButton(back, false);
+                first = back;
+            }
             matchupBack = first;
-            RectTransform graph = ObservatoryUi.Rect(matchups, "Matchup graph", 0, 106, width, 514);
-            graph.gameObject.AddComponent<MatchupGraph>().Build(ui, rules, document, names);
-            RectTransform table = ObservatoryUi.Rect(matchups, "Damage matrix", 0, 106, width, 514);
-            BuildDamageMatrix(table, rules, names, width);
-            var graphTab = ui.Button(matchups, "상성 그래프", 658, 31, 144, 42, null);
-            var tableTab = ui.Button(matchups, "피해 배율표", 809, 31, 144, 42, null);
+            float bodyTop = celestialMenu ? 154 : 106;
+            RectTransform graph = ObservatoryUi.Rect(content, "Matchup graph", 0, bodyTop, width, 514);
+            graph.gameObject.AddComponent<MatchupGraph>().Build(ui, rules, document, names, celestialMenu);
+            RectTransform table = ObservatoryUi.Rect(content, "Damage matrix", 0, bodyTop, width, 514);
+            if (celestialMenu) BuildMenuDamageMatrix(table, rules, names, width);
+            else BuildDamageMatrix(table, rules, names, width);
+            float tabsTop = celestialMenu ? 100 : 31;
+            var graphTab = ui.Button(content, "상성 그래프", celestialMenu ? 0 : 658, tabsTop, 144, 42, null);
+            var tableTab = ui.Button(content, "피해 배율표", celestialMenu ? 154 : 809, tabsTop, 144, 42, null);
             void Show(bool showGraph)
             {
                 graph.gameObject.SetActive(showGraph);
                 table.gameObject.SetActive(!showGraph);
+                if (celestialMenu)
+                {
+                    MenuUiArt.Style(graphTab, showGraph);
+                    MenuUiArt.Style(tableTab, !showGraph);
+                    return;
+                }
                 graphTab.targetGraphic.color = showGraph ? ObservatoryUi.Surface : ObservatoryUi.Raised;
                 tableTab.targetGraphic.color = showGraph ? ObservatoryUi.Raised : ObservatoryUi.Surface;
                 graphTab.GetComponentInChildren<TMP_Text>().color = showGraph ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
@@ -516,21 +771,65 @@ namespace ElementalLegion.Client.UI
             }
         }
 
+        private void BuildMenuDamageMatrix(RectTransform table, GameRules rules, string[] names, int width)
+        {
+            const float rowLabel = 140, header = 54, rowHeight = 29;
+            float cellWidth = (width - rowLabel) / names.Length;
+            float gridHeight = header + names.Length * rowHeight;
+            ui.Label(table, "Defender axis", "방어 원소 →", 14, 45, 2, 92, 24, MenuUiArt.Gold);
+            ui.Label(table, "Attacker axis", "공격 원소 ↓", 14, 10, 26, 116, 24, MenuUiArt.Gold);
+            var hover = table.gameObject.AddComponent<MenuMatrixHover>();
+            hover.Build(table, names.Length, rowLabel, header, cellWidth, rowHeight);
+            for (int index = 0; index < names.Length; index++)
+            {
+                float x = rowLabel + index * cellWidth;
+                float y = header + index * rowHeight;
+                var sprite = ui.Art.Element(rules.Elements[index].Id);
+                ui.Icon(table, "Defender icon", sprite, x + (cellWidth - 27) / 2, 1, 27, 27);
+                ui.Label(table, "Defender", names[index], 14, x, 27, cellWidth, 23, MenuUiArt.Text)
+                    .alignment = TextAlignmentOptions.Center;
+                ui.Icon(table, "Attacker icon", sprite, 14, y + 2, 25, 25);
+                ui.Label(table, "Attacker", names[index], 15, 48, y, rowLabel - 50, rowHeight, MenuUiArt.Text);
+                ObservatoryUi.Panel(table, "Column divider", x, 0, 1, gridHeight, MenuUiArt.Rule);
+                ObservatoryUi.Panel(table, "Row divider", 0, y, width, 1, MenuUiArt.Rule);
+                for (int defender = 0; defender < names.Length; defender++)
+                {
+                    float multiplier = rules.Matchup(index, defender);
+                    Color color = multiplier > 1 ? (Color)MenuUiArt.Teal : multiplier < 1 ? ObservatoryUi.Danger : (Color)MenuUiArt.Muted;
+                    ui.Label(table, "Damage multiplier", $"×{multiplier:0.##}", 15,
+                        rowLabel + defender * cellWidth, y, cellWidth, rowHeight, color).alignment = TextAlignmentOptions.Center;
+                }
+            }
+            ObservatoryUi.Panel(table, "Table bottom", 0, gridHeight, width, 1, MenuUiArt.Rule);
+            ui.Label(table, "Matchup legend", "공격 피해 배율   ·   ×1 기본 피해", 14, 0, gridHeight + 6,
+                width, 24, MenuUiArt.Muted);
+        }
+
         private RectTransform Center(string name, float width, float height)
         {
             Color surface = ObservatoryUi.Background;
             surface.a = 0.88f;
             RectTransform panel = ObservatoryUi.Panel(canvas, name, 0, 0, width, height, surface);
             ObservatoryUi.Place(panel, Vector2.one * 0.5f, Vector2.zero, new Vector2(width, height));
+            if (celestialMenu)
+            {
+                MenuUiArt.Frame(panel);
+                var fit = panel.gameObject.AddComponent<MenuCanvasFit>();
+                fit.Initialize(canvas);
+            }
             return panel;
         }
 
         private void Header(RectTransform panel, string section, string title, Action back)
         {
-            ui.Label(panel, "Section", section, 15, 0, 3, 610, 26, ObservatoryUi.Gold);
-            ui.Label(panel, "Heading", title, 36, 0, 32, 610, 55);
-            ObservatoryUi.Panel(panel, "Header divider", 0, 92, panel.sizeDelta.x, 1, ObservatoryUi.Gold);
-            if (back != null) first = ui.Button(panel, "돌아가기", panel.sizeDelta.x - 160, 31, 160, 42, back);
+            if (!celestialMenu) ui.Label(panel, "Section", section, 15, 0, 3, 610, 26, ObservatoryUi.Gold);
+            float inset = celestialMenu ? 22 : 0;
+            ui.Label(panel, "Heading", title, celestialMenu ? 34 : 36, inset, celestialMenu ? 22 : 32,
+                610, celestialMenu ? 48 : 55, celestialMenu ? MenuUiArt.Text : null);
+            ObservatoryUi.Panel(panel, "Header divider", inset, 76 + (celestialMenu ? 0 : 16),
+                panel.sizeDelta.x - inset * 2, celestialMenu ? 1.1f : 1, celestialMenu ? MenuUiArt.Rule : ObservatoryUi.Gold);
+            if (celestialMenu) MenuUiArt.Crest(ui, panel, panel.sizeDelta.x * .5f - 100, 8, 200, 60);
+            if (back != null) first = ui.Button(panel, "돌아가기", panel.sizeDelta.x - 160 - inset, 31, 160, 42, back, cue: "menu_cancel_back");
         }
     }
 }
