@@ -1773,6 +1773,7 @@ MonoBehaviour:
   m_Name: LegionUiArt
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.UI.LegionUiArt
   backdrop: {fileID: 2800000, guid: 0eaaceb4d10530c49a3e0b402ac2992a, type: 3}
+  menuTypeface: {fileID: 12800000, guid: caa4966d784a4863804ca1768fc2e415, type: 3}
   elementIcons:
   - id: water
     displayName: "\uBB3C"
