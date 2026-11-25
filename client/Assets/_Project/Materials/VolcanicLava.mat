@@ -1,0 +1,50 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: VolcanicLava
+  m_Shader: {fileID: 4800000, guid: 75e8c2857b484a94b51419c4b553356d, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties:
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _LavaColorMap:
+        m_Texture: {fileID: 2800000, guid: 1318e39c0de241b8be87822d156d233a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _LavaEmissionMap:
+        m_Texture: {fileID: 2800000, guid: 4adee2e949cc4e7381bbeb2f33215480, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _LavaNormalMap:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _CoreIntensity: 1.08
+    - _EdgeIntensity: 0.91
+    - _FlowSpeed: 1.2
+    - _LavaTextureStrength: 1
+    m_Colors:
+    - _CoreColor: {r: 1, g: 0.47, b: 0.15, a: 1}
+    - _CrustColor: {r: 0.115, g: 0.091, b: 0.083, a: 1}
+    - _EdgeColor: {r: 0.78, g: 0.215, b: 0.064, a: 1}
+    - _LavaTextureScale: {r: 0.78, g: 0.075, b: 0, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

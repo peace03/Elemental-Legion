@@ -16,6 +16,7 @@ Shader "ElementalLegion/Facility"
         _HasMetallicMap("금속성 지도 사용",Float)=0
         _HasTeamMask("원본 팀 마스크 사용",Float)=0
         _PanelTintStrength("넓은 석재 패널의 소유 색 혼합",Range(0,1))=.5
+        [Toggle] _UseSourceColor("가져온 모델의 원본 색 사용", Float)=0
         _EmissionStrength("인셋 발광",Range(0,3))=.8
         [HDR] _FacilityEmission("시설 동작 발광",Color)=(0,0,0,0)
         [HideInInspector] _FacilityEmissionCenter("발광 중심과 범위",Vector)=(0,0,0,0)
@@ -27,6 +28,16 @@ Shader "ElementalLegion/Facility"
         _ReflectionStrength("환경 반사 강도",Range(0,1))=.35
         _ReflectionMipCount("환경 반사 mip 수",Float)=8
         _Opacity("건설·유령 표시 밀도",Range(0,1))=1
+        [Toggle] _SpaceSurfaceEnabled("우주 시설 재질 사용",Float)=0
+        [NoScaleOffset] _SpaceSurfaceMask("부위 마스크 (강철·황동·결정·인레이)",2D)="black"{}
+        _SpaceSteelTint("강철 색",Color)=(.43,.51,.63,1)
+        _SpaceBrassTint("황동 색",Color)=(.86,.62,.33,1)
+        [HDR] _SpaceCoreTint("결정 발광 색",Color)=(.04,.67,1,1)
+        [HDR] _SpaceInlayTint("인레이 발광 색",Color)=(.03,.61,.82,1)
+        [HDR] _SpaceFlowTint("흐르는 빛의 색",Color)=(.24,.76,1,1)
+        _SpaceSurfaceFx("발광·흐름 속도·반사·인접광",Vector)=(1,1,1,1)
+        [HideInInspector] _SpaceSurfaceState("시간·가동·위상·포집 섬광",Vector)=(0,1,0,0)
+        [HideInInspector] _SpaceSurfaceAnchor("시설 중심과 역반경",Vector)=(0,0,0,0)
     }
     SubShader
     {
@@ -35,11 +46,13 @@ Shader "ElementalLegion/Facility"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        #include "LavaBounce.hlsl"
         TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
         TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
         TEXTURE2D(_RoughnessMap); SAMPLER(sampler_RoughnessMap);
         TEXTURE2D(_MetallicMap); SAMPLER(sampler_MetallicMap);
         TEXTURE2D(_TeamMask); SAMPLER(sampler_TeamMask);
+        TEXTURE2D(_SpaceSurfaceMask); SAMPLER(sampler_SpaceSurfaceMask);
         TEXTURECUBE(_ReflectionCube); SAMPLER(sampler_ReflectionCube);
         CBUFFER_START(UnityPerMaterial)
             float4 _BaseMap_ST, _TeamColor;
@@ -47,7 +60,10 @@ Shader "ElementalLegion/Facility"
             float4 _FacilityLightSource, _FacilityLightColor;
             float _FacilityInlayGlow, _FacilityCrystal;
             float _NormalStrength, _Roughness, _Metallic, _HasRoughnessMap, _HasMetallicMap, _HasTeamMask;
-            float _EmissionStrength, _AmbientFill, _ReflectionStrength, _ReflectionMipCount, _Opacity, _PanelTintStrength;
+            float _EmissionStrength, _AmbientFill, _ReflectionStrength, _ReflectionMipCount, _Opacity, _PanelTintStrength, _UseSourceColor;
+            float4 _SpaceSteelTint, _SpaceBrassTint, _SpaceCoreTint, _SpaceInlayTint, _SpaceFlowTint;
+            float4 _SpaceSurfaceFx, _SpaceSurfaceState, _SpaceSurfaceAnchor;
+            float _SpaceSurfaceEnabled;
         CBUFFER_END
         struct Attributes
         {
@@ -104,6 +120,7 @@ Shader "ElementalLegion/Facility"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #include "SpaceFacilityMeshSurface.hlsl"
             half4 Frag(Varyings input, FRONT_FACE_TYPE face:FRONT_FACE_SEMANTIC):SV_Target
             {
                 Coverage(input.positionCS.xy);
@@ -114,7 +131,7 @@ Shader "ElementalLegion/Facility"
                 half team=lerp(cyan,mask.r*_PanelTintStrength,saturate(_HasTeamMask));
                 half lightMask=lerp(cyan,mask.g,saturate(_HasTeamMask));
                 half3 teamSurface=_TeamColor.rgb*(.45+dot(base,half3(.2126,.7152,.0722))*.65);
-                half3 albedo=lerp(base,teamSurface,team);
+                half3 albedo=_UseSourceColor>.5 ? lerp(base,teamSurface,_TeamColor.a*.62) : lerp(base,teamSurface,team);
                 half3 normal=normalize(input.normal);
                 half3 tangent=normalize(input.tangent.xyz);
                 half3 normalTS=UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap,sampler_NormalMap,input.uv),_NormalStrength);
@@ -128,13 +145,20 @@ Shader "ElementalLegion/Facility"
                 lighting.normalWS=normal;
                 lighting.viewDirectionWS=GetWorldSpaceNormalizeViewDir(input.world);
                 lighting.shadowCoord=TransformWorldToShadowCoord(input.world);
-                lighting.bakedGI=SampleSH(normal)+_AmbientFill*lerp(half3(.42,.52,.68),half3(.95,.92,.8),saturate(normal.y*.5+.5));
+                half3 lavaBounce=LavaBounce(input.world,normal);
+                lighting.bakedGI=SampleSH(normal)+_AmbientFill*lerp(half3(.42,.52,.68),half3(.95,.92,.8),saturate(normal.y*.5+.5))+lavaBounce;
                 lighting.normalizedScreenSpaceUV=GetNormalizedScreenSpaceUV(input.positionCS);
                 lighting.shadowMask=1;
                 SurfaceData surface=(SurfaceData)0;
                 surface.albedo=albedo;surface.metallic=metal;surface.smoothness=1-clamp(rough,.09,.93);
                 surface.specular=.04;surface.normalTS=half3(0,0,1);surface.occlusion=1;surface.alpha=1;
-                surface.emission=(_TeamColor.rgb*lightMask+half3(.08,.65,.85)*mask.b*_HasTeamMask)*_EmissionStrength;
+                [branch] if (_SpaceSurfaceEnabled > .5)
+                {
+                    half3 spaceColor=ShadeSpaceFacilityMesh(input.uv,base,rough,metal,lighting,surface);
+                    return half4(MixFog(spaceColor,input.fog),1);
+                }
+                half3 sourceGlow=_UseSourceColor>.5 ? base : _TeamColor.rgb;
+                surface.emission=(sourceGlow*lightMask+half3(.08,.65,.85)*mask.b*_HasTeamMask)*_EmissionStrength;
                 half luminance=dot(base,half3(.2126,.7152,.0722));
                 half rim=1-saturate(dot(normal,lighting.viewDirectionWS));
                 if (_FacilityInlayGlow > 0)
@@ -176,6 +200,9 @@ Shader "ElementalLegion/Facility"
                     half3 reflection=LightingPhysicallyBased(brdf,_FacilityLightColor.rgb,direction,attenuation,normal,lighting.viewDirectionWS);
                     color+=min(reflection,half3(4,4,4));
                 }
+                // 금속 금장은 확산 환경광을 거의 받지 않으므로 반사 색으로 용암빛을 더한다.
+                // 푸른 석재에 붉은빛을 곱하면 청록으로 탁해지므로, 윤곽에는 표면색과 무관한 주황 테두리를 더한다.
+                color+=lavaBounce*(albedo*metal*.5+.12+rim*rim*.8);
                 half fresnel=pow(rim,5);
                 half3 reflected=SAMPLE_TEXTURECUBE_LOD(_ReflectionCube,sampler_ReflectionCube,reflect(-lighting.viewDirectionWS,normal),rough*_ReflectionMipCount).rgb;
                 color+=reflected*lerp(lerp(half3(.04,.04,.04),albedo,metal),half3(1,1,1),fresnel)*_ReflectionStrength;

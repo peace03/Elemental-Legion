@@ -1,0 +1,57 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: VolcanicBank
+  m_Shader: {fileID: 4800000, guid: 0c380a92dccd4c42bcd8c44cfc72fb86, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _BaseMap:
+        m_Texture: {fileID: 2800000, guid: 074e78a0f507425fadb818e51ae37a8a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _NormalMap:
+        m_Texture: {fileID: 2800000, guid: 1830623f26ff41c78c58df259d720d1c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _ReflectionCube:
+        m_Texture: {fileID: 8900000, guid: 1dd6afc97e9220d46b6a128f6212725b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RoughnessMap:
+        m_Texture: {fileID: 2800000, guid: bf4ffca1fd444e4e86d68b107e43290e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AmbientFill: 0.22
+    - _DrySmoothness: 0.23
+    - _NormalStrength: 1.24
+    - _ReflectionStrength: 0.06
+    - _TextureScale: 0.36
+    - _Triplanar: 1
+    - _VeinStrength: 0.04
+    - _WetCoverage: 0.02
+    - _WetSmoothness: 0.68
+    m_Colors:
+    - _BaseColor: {r: 0.32, g: 0.30, b: 0.279, a: 1}
+    - _VeinColor: {r: 0.16, g: 0.065, b: 0.04, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

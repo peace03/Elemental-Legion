@@ -1,0 +1,86 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: MapTestBasalt
+  m_Shader: {fileID: 4800000, guid: 49d0195d77ab4ca785edd3d9e09d452e, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _FanCrust:
+        m_Texture: {fileID: 2800000, guid: 57f8b16a35d3434db3451bb283d44102, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FlowCrust:
+        m_Texture: {fileID: 2800000, guid: d1991ca21d744a248327a6ca865de61c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FlowField:
+        m_Texture: {fileID: 2800000, guid: 298ecad59c3249fdb2492ed7396d221d, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FoldMap:
+        m_Texture: {fileID: 2800000, guid: 1318e39c0de241b8be87822d156d233a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _HeightMap:
+        m_Texture: {fileID: 2800000, guid: 814f7170c14e45508a39708d62cb184a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MeltSurface:
+        m_Texture: {fileID: 2800000, guid: 828fab06eedc4c0da858e2fc78978fbb, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _PlateMap:
+        m_Texture: {fileID: 2800000, guid: 5fbd576d1a5d4a8eb6cbe415cc20e992, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockMap:
+        m_Texture: {fileID: 2800000, guid: 074e78a0f507425fadb818e51ae37a8a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockNormal:
+        m_Texture: {fileID: 2800000, guid: 1830623f26ff41c78c58df259d720d1c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _RockRoughness:
+        m_Texture: {fileID: 2800000, guid: bf4ffca1fd444e4e86d68b107e43290e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _StrataMap:
+        m_Texture: {fileID: 2800000, guid: e2d3706e243b4e6080dd5086a779921e, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _AmbientFill: 0.14
+    - _CloudStrength: 0.13
+    - _DetailStrength: 0.45
+    - _EmissionStrength: 1.6
+    - _FanMeters: 38
+    - _FlowSpeed: 0.72
+    - _GreyMode: 0
+    - _PhotoSaturation: 0.5
+    - _PreviewTimeSeconds: -1
+    - _SurfaceMeters: 26
+    m_Colors:
+    - _AshTint: {r: 0.43, g: 0.415, b: 0.4, a: 1}
+    - _PlateTint: {r: 0.37, g: 0.35, b: 0.335, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
