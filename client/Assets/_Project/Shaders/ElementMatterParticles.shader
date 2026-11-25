@@ -32,13 +32,14 @@ Shader "ElementalLegion/ElementMatterParticles"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "MapTestTravelDust.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             TEXTURE2D(_BaseMap);SAMPLER(sampler_BaseMap);
             TEXTURE2D(_NormalMap);SAMPLER(sampler_NormalMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor,_SecondColor,_BodySheet,_BaseMap_TexelSize;
-                float _Element,_EmissionStrength,_Density,_SoftDepth;
+                float _Element,_EmissionStrength,_Density,_SoftDepth,_DstBlend;
             CBUFFER_END
             struct Attributes
             {
@@ -60,6 +61,7 @@ Shader "ElementalLegion/ElementMatterParticles"
                 half3 tangent:TEXCOORD3;
                 half3 bitangent:TEXCOORD4;
                 half2 fogAndBlend:TEXCOORD5;
+                half dustOpacity:TEXCOORD6;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
             Varyings Vert(Attributes input)
@@ -73,6 +75,7 @@ Shader "ElementalLegion/ElementMatterParticles"
                 VertexNormalInputs frame=GetVertexNormalInputs(input.normalOS,input.tangentOS);
                 output.normal=frame.normalWS;output.tangent=frame.tangentWS;output.bitangent=frame.bitangentWS;
                 output.fogAndBlend=half2(ComputeFogFactor(output.positionCS.z),input.blend);
+                output.dustOpacity = MapTestDustAtSurface(output.world);
                 return output;
             }
 
@@ -161,7 +164,9 @@ Shader "ElementalLegion/ElementMatterParticles"
                     }
                     color=MixFog(color*(.5+sun.color*.5),input.fogAndBlend.x);
                 }
-                return half4(color,saturate(alpha*input.color.a*soft));
+                // 가산 발광에는 산란색 대신 투과량만 적용합니다.
+                color = lerp(color, _DstBlend == 1.0 ? 0.0 : _MapTestDustColor.rgb, input.dustOpacity);
+                return half4(color, saturate(alpha * input.color.a * soft));
             }
             ENDHLSL
         }

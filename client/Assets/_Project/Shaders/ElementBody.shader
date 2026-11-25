@@ -51,6 +51,7 @@ Shader "ElementalLegion/ElementBody"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "MapTestTravelDust.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
@@ -330,7 +331,9 @@ Shader "ElementalLegion/ElementBody"
                     color=lerp(color,refracted*absorption,transmission*(1-fresnel)*(1-frost*.53))+_SecondColor.rgb*pow(fresnel,.6)*_SurfaceReflection;
                     alpha=max(alpha,fresnel*.85);
                 }
-                return half4(MixFog(color+localReflection,input.fog),saturate(alpha*_Opacity*input.detail.w));
+                float3 foggedColor = lerp(MixFog(color + localReflection, input.fog), _MapTestDustColor.rgb,
+                    MapTestDustAtSurface(input.world));
+                return half4(foggedColor, saturate(alpha * _Opacity * input.detail.w));
             }
             ENDHLSL
         }
