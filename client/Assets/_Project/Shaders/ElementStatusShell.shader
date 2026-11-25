@@ -21,6 +21,7 @@ Shader "ElementalLegion/ElementStatusShell"
             #pragma fragment Frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "MapTestTravelDust.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _Color;
@@ -77,6 +78,7 @@ Shader "ElementalLegion/ElementStatusShell"
                 float detail = lerp(filament, fracture, frost);
                 float alpha = rim * opacity * color.a * (.64 + .36 * detail);
                 float3 tint = lerp(color.rgb, float3(.88,.98,1), .22 + .32 * detail + frost * .35);
+                tint = lerp(tint, _MapTestDustColor.rgb, MapTestDustAtSurface(input.positionWS));
                 return half4(tint, saturate(alpha));
             }
             ENDHLSL
