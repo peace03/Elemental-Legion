@@ -25,7 +25,10 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(preview, Is.Not.Null);
                 Assert.That(preview.SpaceMaterial, Is.Not.Null);
                 Assert.That(preview.SpaceMaterial.shader.isSupported, Is.True);
-                Assert.That(preview.SpaceMaterial.passCount, Is.EqualTo(2));
+                Assert.That(preview.SpaceMaterial.FindPass("TravelDustGeometry"), Is.GreaterThanOrEqualTo(0));
+                Assert.That(preview.SpaceMaterial.HasProperty("_TravelDustBase"), Is.True);
+                Assert.That(preview.SpaceMaterial.GetFloat("_TravelDustBase"), Is.GreaterThan(0));
+                Assert.That(preview.SpaceMaterial.GetFloat("_TravelDustPatches"), Is.GreaterThan(0));
                 Assert.That(preview.SpaceMaterial.GetTexture("_StarTex"), Is.Not.Null);
                 Assert.That(preview.SpaceMaterial.GetTexture("_BurstTex"), Is.Not.Null);
                 Assert.That(preview.SpaceMaterial.GetTexture("_NoiseTex"), Is.TypeOf<Texture3D>());
@@ -68,6 +71,79 @@ namespace ElementalLegion.Client.Tests
                 $"Assets/_Project/Settings/Rendering/{asset}.asset");
             Assert.That(renderer, Is.Not.Null);
             Assert.That(renderer.rendererFeatures.OfType<MapTestSpaceRendererFeature>().Single().isActive, Is.True);
+        }
+
+        [Test]
+        public void BattlefieldDustReducesOpaqueContrastAtIncreasingDistances()
+        {
+            const int size = 96;
+            const int layer = 31;
+            const string materialPath = "Assets/_Project/Art/MapTestSpace/MapTestSpace.mat";
+            var root = new GameObject("MapTest dust render fixture");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>(materialPath));
+            var marker = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.transform.position = new Vector3(40000, 0, 40000);
+                camera.fieldOfView = 52;
+                camera.aspect = 1;
+                camera.cullingMask = 1 << layer;
+                var preview = new SerializedObject(root.AddComponent<MapTestSpacePreview>());
+                preview.FindProperty("spaceMaterial").objectReferenceValue = background;
+                preview.ApplyModifiedPropertiesWithoutUndo();
+
+                marker.SetColor("_BaseColor", Color.white);
+                float[] distance = { 18, 54, 104 };
+                var positions = new Vector2Int[distance.Length];
+                for (int i = 0; i < distance.Length; ++i)
+                {
+                    float x = 0.23f + 0.27f * i;
+                    var tile = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    tile.layer = layer;
+                    tile.transform.SetParent(root.transform);
+                    tile.transform.position = camera.ViewportToWorldPoint(new Vector3(x, 0.5f, distance[i]));
+                    tile.transform.localScale = Vector3.one * (distance[i] * 0.14f);
+                    tile.GetComponent<MeshRenderer>().sharedMaterial = marker;
+                    positions[i] = new Vector2Int((int)(x * size), size / 2);
+                }
+
+                background.SetFloat("_TravelDustPatches", 0);
+                target.Create();
+                RenderDustFixture(camera, target, readback);
+                float[] dusty = positions.Select(point => readback.GetPixel(point.x, point.y).r).ToArray();
+                background.SetFloat("_TravelDustBase", 0);
+                RenderDustFixture(camera, target, readback);
+                foreach (Vector2Int point in positions)
+                    Assert.That(readback.GetPixel(point.x, point.y).r, Is.GreaterThan(0.9f));
+                Assert.That(dusty[0], Is.GreaterThan(0.75f), "가까운 표식의 대비");
+                Assert.That(dusty[1], Is.LessThan(dusty[0] - 0.06f), "가까운 표식과 중간 표식의 차이");
+                Assert.That(dusty[2], Is.LessThan(dusty[1] - 0.08f), "중간 표식과 먼 표식의 차이");
+                TestContext.WriteLine($"먼지가 켜진 표식의 선형 R: {dusty[0]:F3}, {dusty[1]:F3}, {dusty[2]:F3}");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                target.Release();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(marker);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        private static void RenderDustFixture(WorldCamera camera, RenderTexture target, Texture2D readback)
+        {
+            RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = target });
+            RenderTexture.active = target;
+            readback.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+            readback.Apply();
         }
 
         [Test]

@@ -51,6 +51,13 @@ Material:
     - _StarIntensity: 0.84
     - _TwinkleSpeed: 1
     - _TwinkleStrength: 0.32
+    - _TravelDustAngle: 23
+    - _TravelDustBase: 0.0038
+    - _TravelDustHalfHeight: 64
+    - _TravelDustMaxOpacity: 0.76
+    - _TravelDustPatches: 0.016
+    - _TravelDustSpeed: 5.3
+    - _TravelDustWidth: 104
     - _VeilDensity: 5.6
     - _VolumeFill: 0.25
     - _WispScale: 1
@@ -61,6 +68,7 @@ Material:
     - _FogShadow: {r: 0.065, g: 0.18, b: 0.25, a: 1}
     - _SpaceColor: {r: 0.005, g: 0.012, b: 0.022, a: 1}
     - _StarTint: {r: 1, g: 1, b: 1, a: 1}
+    - _TravelDustColor: {r: 0.23, g: 0.39, b: 0.43, a: 1}
     - _VeilCenter: {r: 0.087, g: 0.45, b: -0.211, a: 0}
     - _VeilRadii: {r: 0.047, g: 0.22, b: 0.19, a: 0}
   m_BuildTextureStacks: []

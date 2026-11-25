@@ -29,6 +29,7 @@ Shader "ElementalLegion/SpaceFacilityShield"
             #pragma vertex FacilityVert
             #pragma fragment FacilityFrag
             #include "SpaceFacilityCommon.hlsl"
+            #include "MapTestTravelDust.hlsl"
 
             float3 FluxArc(float3 p, float3 axis, float phase, float opening)
             {
@@ -90,13 +91,16 @@ Shader "ElementalLegion/SpaceFacilityShield"
                 float3 tint = lerp(_ShieldColor.rgb * float3(.88, .91, 1.10),
                     _ShieldColor.rgb * float3(.69, 1.15, .96), wave);
                 tint = lerp(tint, max(_FacilityTeam.rgb, 0.0), 0.11);
+                float3 surface = origin + direction * distance;
+                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + surface * _FacilityCenterRadius.w);
                 FacilityOutput output;
                 if (back)
                 {
                     clip(arcs.y - 0.001);
                     float rearAlpha = (0.23 * arcs.x + 0.07 * arcs.y + 0.14 * arcs.z) * strength;
-                    output.depth = FacilityDepth(origin + direction * distance);
-                    output.color = float4(tint * (rearAlpha * 1.25 + arcs.z * 0.43 * strength), rearAlpha);
+                    float3 rearLight = tint * (rearAlpha * 1.25 + arcs.z * 0.43 * strength);
+                    output.depth = FacilityDepth(surface);
+                    output.color = float4(MapTestDustPremultiplied(rearLight, rearAlpha, dustOpacity), rearAlpha);
                     return output;
                 }
 
@@ -114,8 +118,9 @@ Shader "ElementalLegion/SpaceFacilityShield"
                 float3 strandLight = tint * (arcs.x * 0.94 + 0.44 * arcs.y + fresnel * clouds * west * 0.25);
                 float3 ionGlint = lerp(tint, float3(0.72, 0.94, 1.0), 0.78) * (4.35 * arcs.z + 1.10 * crossing);
 
-                output.depth = FacilityDepth(origin + direction * distance);
-                output.color = float4(light * alpha + (strandLight + ionGlint) * strength, alpha);
+                output.depth = FacilityDepth(surface);
+                float3 radiance = light * alpha + (strandLight + ionGlint) * strength;
+                output.color = float4(MapTestDustPremultiplied(radiance, alpha, dustOpacity), alpha);
                 return output;
             }
             ENDHLSL

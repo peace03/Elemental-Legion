@@ -33,6 +33,15 @@ Shader "Elemental Legion/MapTest Space"
         _DustTint ("중간 깊이 먼지의 색", Color) = (0.56, 0.68, 0.67, 1)
         _WispScale ("성운 무늬 배율", Range(0.3, 3)) = 1
         _DriftSpeed ("성운이 흐르는 속도", Range(0, 3)) = 0.4
+        [Header(Traveling battlefield dust)]
+        _TravelDustBase ("전장에 고르게 깔리는 먼지 밀도", Range(0, 0.02)) = 0
+        _TravelDustPatches ("이동하는 구역의 추가 먼지 밀도", Range(0, 0.03)) = 0
+        _TravelDustWidth ("이동하는 먼지층의 간격 (m)", Range(24, 320)) = 126
+        _TravelDustHalfHeight ("이동 평면 위아래의 먼지 높이 (m)", Range(12, 160)) = 92
+        _TravelDustSpeed ("바람 속도 (m/s)", Range(0, 20)) = 5.3
+        _TravelDustAngle ("바람 방향 (도, +X에서 +Z로)", Range(-180, 180)) = 23
+        _TravelDustMaxOpacity ("전장 먼지의 최대 불투명도", Range(0, 1)) = 0.76
+        _TravelDustColor ("전장 먼지가 산란시키는 빛의 색", Color) = (0.19, 0.32, 0.35, 1)
     }
 
     SubShader
@@ -42,11 +51,13 @@ Shader "Elemental Legion/MapTest Space"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "MapTestTravelDust.hlsl"
 
         TEXTURE2D(_StarTex); SAMPLER(sampler_StarTex);
         TEXTURE2D(_BurstTex); SAMPLER(sampler_BurstTex);
         TEXTURE3D(_NoiseTex); SAMPLER(sampler_NoiseTex);
         TEXTURE2D(_MapTestFog);
+        TEXTURE2D_X_FLOAT(_MapTestDustDepth);
 
         CBUFFER_START(UnityPerMaterial)
             float4 _StarTint, _SpaceColor, _FogShadow, _FogLight, _BurstFogColor;
@@ -339,7 +350,26 @@ Shader "Elemental Legion/MapTest Space"
             float3 scatter = _FogShadow.rgb * (1.0 - transmission) + (_FogLight.rgb - _FogShadow.rgb) * fog.z;
             scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w);
             float3 dust = MidDepthDust(origin, direction, burstDistance, fog.y);
-            return float4(background * transmission + burst * exp(-fog.y) + scatter + dust, 1.0);
+            float3 space = background * transmission + burst * exp(-fog.y) + scatter + dust;
+            float dustOpacity = MapTestDustOpacity(origin, direction, 1e6);
+            return float4(lerp(space, _MapTestDustColor.rgb, dustOpacity), 1.0);
+        }
+
+        float4 CompositeDustGeometry(Varyings input) : SV_Target
+        {
+            float rawDepth = SAMPLE_TEXTURE2D_X_LOD(_MapTestDustDepth, sampler_PointClamp, input.uv, 0).r;
+            #if UNITY_REVERSED_Z
+            if (rawDepth <= 0.0)
+                return 0.0;
+            float clipDepth = rawDepth;
+            #else
+            if (rawDepth >= 1.0)
+                return 0.0;
+            float clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+            #endif
+            float3 positionWS = ComputeWorldSpacePosition(input.uv, clipDepth, UNITY_MATRIX_I_VP);
+            float dustOpacity = MapTestDustAtSurface(positionWS);
+            return float4(_MapTestDustColor.rgb * dustOpacity, dustOpacity);
         }
         ENDHLSL
 
@@ -359,6 +389,18 @@ Shader "Elemental Legion/MapTest Space"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment CompositeSpace
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "TravelDustGeometry"
+            Blend One OneMinusSrcAlpha
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment CompositeDustGeometry
             ENDHLSL
         }
     }

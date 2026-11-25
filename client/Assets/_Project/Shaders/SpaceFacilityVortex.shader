@@ -28,6 +28,7 @@ Shader "ElementalLegion/SpaceFacilityVortex"
             #pragma vertex FacilityVert
             #pragma fragment VortexFrag
             #include "SpaceFacilityCommon.hlsl"
+            #include "MapTestTravelDust.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             static const float3 VortexCenter = float3(0.0, 0.085, 0.0);
@@ -157,7 +158,11 @@ Shader "ElementalLegion/SpaceFacilityVortex"
                 clip((coverage + max(emission.r, max(emission.g, emission.b))) * opacity - 0.004);
                 FacilityOutput output;
                 output.depth = FacilityDepth(origin + direction * interval.x);
-                output.color = float4(emission * (_VortexIntensity * opacity), coverage * opacity * 0.58);
+                float alpha = coverage * opacity * 0.58;
+                float3 center = origin + direction * ((interval.x + interval.y) * 0.5);
+                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + center * _FacilityCenterRadius.w);
+                float3 radiance = emission * (_VortexIntensity * opacity);
+                output.color = float4(MapTestDustPremultiplied(radiance, alpha, dustOpacity), alpha);
                 return output;
             }
             ENDHLSL
