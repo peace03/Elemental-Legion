@@ -18,16 +18,14 @@ namespace ElementalLegion.Shared.Sim
             BuildingKind kind = nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
             BuildingState forge = null;
             foreach (BuildingState building in world.Buildings)
-                if (building.OwnerId == player.Id && building.Kind == kind && !building.IsUnderConstruction && building.Health > 0)
+                if (building.OwnerId == player.Id && building.Kind == kind && !building.IsUnderConstruction && !building.Abandoned && building.Health > 0)
                 {
                     forge = building;
                     break;
                 }
             if (forge == null) return CommandFailure.NotUnlocked;
             int cost = world.Rules.TrainingCost(element, player.MainElement, forge.UpgradeBranch, forge.UpgradeRank);
-            float attackBonus = forge.UpgradeBranch == FacilityUpgradeBranch.B &&
-                world.Rules.TryGetFacilityUpgrade(kind, forge.UpgradeBranch, forge.UpgradeRank, out FacilityUpgrade upgrade)
-                ? (float)(upgrade.Effect / 100) : 0;
+            float attackBonus = world.Rules.TrainingAttackBonus(kind, forge.UpgradeBranch, forge.UpgradeRank);
             long totalCost = (long)cost * count;
             if (player.Cores < totalCost) return CommandFailure.InsufficientCores;
             if (!world.TryReserveUnitSlots(count)) return CommandFailure.PopulationCap;
@@ -120,12 +118,13 @@ namespace ElementalLegion.Shared.Sim
             player.TrainingPausedAtTick = -1;
         }
 
-        internal static void LoseForge(WorldState world, PlayerState player, ElementGroup group)
+        internal static void LoseUnavailableForges(WorldState world, PlayerState player)
         {
             for (int index = player.TrainingQueue.Count - 1; index >= 0; index--)
             {
                 var order = player.TrainingQueue[index];
-                if (world.Rules.Elements[order.Element].Group != group) continue;
+                bool nature = world.Rules.Elements[order.Element].Group == ElementGroup.Nature;
+                if (nature ? player.NatureForge : player.EnergyForge) continue;
                 // 착수한 원소는 파괴로 소실되고 아직 대기 중인 원소의 비용만 반환한다.
                 if (index != 0 || player.TrainingEndTick == 0) Refund(player, order.Cost);
                 player.TrainingQueue.RemoveAt(index);
@@ -201,6 +200,7 @@ namespace ElementalLegion.Shared.Sim
 
         private static bool IsReserveSpaceFree(WorldState world, Vector2 position, int ownerId)
         {
+            if (world.MapLayout?.OverlapsObstacle(position, 0) == true) return false;
             foreach (BuildingState building in world.Buildings)
                 if (building.BlocksMovement && Vector2.DistanceSquared(building.Position, position) < building.Radius * building.Radius) return false;
             float distance = world.Rules.MinimumSeparation;

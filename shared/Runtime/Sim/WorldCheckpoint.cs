@@ -11,11 +11,12 @@ namespace ElementalLegion.Shared.Sim
     [JsonObject(MemberSerialization.OptIn)]
     public sealed class WorldCheckpoint
     {
-        public const int CurrentSchema = 4;
+        public const int CurrentSchema = 5;
         [JsonProperty(Required = Required.Always)] public int SchemaVersion { get; private set; }
         [JsonProperty(Required = Required.Always)] public string DataHash { get; private set; }
         [JsonProperty(Required = Required.Always)] public long Tick { get; private set; }
         [JsonProperty] public int RoomPlayers { get; private set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public byte LayoutVersion { get; private set; }
         [JsonProperty(Required = Required.Always)] public float MapSize { get; private set; }
         public int MaxPlayerId
         {
@@ -47,6 +48,7 @@ namespace ElementalLegion.Shared.Sim
             {
                 SchemaVersion = CurrentSchema, DataHash = world.Rules.DataHash, Tick = world.Tick,
                 RoomPlayers = world.Rules.RoomPlayers, MapSize = world.Rules.MapSize, Seed = world.Seed,
+                LayoutVersion = world.MapLayout == null ? (byte)0 : WorldMapLayout.CurrentVersion,
                 NextId = world.NextId, NextBuildingId = world.NextBuildingId, NextAreaId = world.NextAreaId,
                 Players = new PlayerData[world.Players.Count], Units = new UnitData[world.Units.Count],
                 Buildings = new BuildingData[world.Buildings.Count], Cores = new CoreData[world.Cores.Count],
@@ -65,6 +67,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     Id = player.Id, Nickname = player.Nickname, ColorId = player.ColorId, Slot = player.Slot, MainElement = player.MainElement,
                     BaseLevel = player.BaseLevel, BasePosition = player.BasePosition, LegionPosition = player.LegionPosition,
+                    SettlementRegionId = player.SettlementRegionId,
                     Heading = player.Heading, Cores = player.Cores, GhostEndTick = player.GhostEndTick,
                     BattleWins = player.BattleWins, Trained = player.TrainedCount, Converted = player.ConvertedCount,
                     JourneyTotal = new JourneyData(player.JourneyTotal), JourneyAcknowledged = new JourneyData(player.JourneyAcknowledged),
@@ -72,6 +75,10 @@ namespace ElementalLegion.Shared.Sim
                     TrainingStartTick = player.TrainingStartTick, TrainingEndTick = player.TrainingEndTick,
                     TrainingPausedAtTick = player.TrainingPausedAtTick, NextTrainingOrderId = player.NextTrainingOrderId,
                     NextDefenseAlarmTick = player.NextDefenseAlarmTick,
+                    ScoutedRetreatSites = player.ScoutedRetreatSites, RaidWarningEndTick = player.RaidWarningEndTick,
+                    SiegeEndTick = player.SiegeEndTick, EvacuationSite = player.EvacuationSite,
+                    EvacuationEndTick = player.EvacuationEndTick, EvacuationSequence = player.EvacuationSequence,
+                    EvacuationUsed = player.EvacuationUsed,
                     FocusAnchor = player.FocusAnchor, Squads = CaptureSquads(player),
                     RecallSquad = player.RecallSquad, RecallEndTick = player.RecallEndTick, RecallReadyTick = player.RecallReadyTick,
                     RecallSequence = player.RecallSequence, RecallArrivalSlots = CopyRecallSlots(player)
@@ -120,13 +127,15 @@ namespace ElementalLegion.Shared.Sim
                     UpgradeBranch = building.UpgradeBranch, UpgradeRank = building.UpgradeRank,
                     NextProductionTick = building.NextProductionTick, ProductionPausedAtTick = building.ProductionPausedAtTick,
                     ConstructionEndTick = building.ConstructionEndTick, KillerOwner = building.KillerOwner,
-                    KillerSource = building.KillerSource, KillerElement = building.KillerElement, KillerSquad = building.KillerSquad, FreeOrigin = building.FreeOrigin
+                    KillerSource = building.KillerSource, KillerElement = building.KillerElement, KillerSquad = building.KillerSquad,
+                    FreeOrigin = building.FreeOrigin, Abandoned = building.Abandoned
                 };
             }
             for (int index = 0; index < snapshot.Cores.Length; index++)
             {
                 CoreState core = world.Cores[index];
-                snapshot.Cores[index] = new CoreData { Id = core.Id, Amount = core.Amount, Position = core.Position, Expires = core.Expires };
+                snapshot.Cores[index] = new CoreData { Id = core.Id, Amount = core.Amount, Position = core.Position,
+                    Expires = core.Expires, MapSpawn = core.MapSpawn ? true : (bool?)null };
             }
             for (int index = 0; index < snapshot.Areas.Length; index++)
             {
@@ -164,7 +173,8 @@ namespace ElementalLegion.Shared.Sim
                 Buildings != null && Buildings.Length <= GameplayCodec.MaxBuildings &&
                 Cores != null && Cores.Length <= GameplayCodec.MaxObjects &&
                 Areas != null && Areas.Length <= GameplayCodec.MaxObjects && Candidates != null && Candidates.Length <= Protocol.MaxUnits, "개체 수");
-            var world = new WorldState(rules, Seed, collectTimings, Tick)
+            Check(LayoutVersion == 0 || LayoutVersion == WorldMapLayout.CurrentVersion && rules.HasMainMap, "전장 배치 버전");
+            var world = new WorldState(rules, Seed, collectTimings, Tick, LayoutVersion)
             {
                 NextId = NextId, NextBuildingId = NextBuildingId, NextAreaId = NextAreaId,
                 ProtectionEnabled = Ecology != null
@@ -177,6 +187,7 @@ namespace ElementalLegion.Shared.Sim
             foreach (PlayerState player in world.Players)
             {
                 bool joinedGuards = SquadSystem.JoinedCount(world, player, 4) > 0;
+                Check(world.MapLayout?.OverlapsObstacle(player.Squads[3].Position, 0) != true, "수비대 중심 지형 충돌");
                 foreach (BuildingState building in world.Buildings)
                     Check(!building.BlocksMovement || !joinedGuards && building.OwnerId != player.Id ||
                         Vector2.DistanceSquared(player.Squads[3].Position, building.Position) >=
@@ -195,7 +206,8 @@ namespace ElementalLegion.Shared.Sim
             {
                 Check(saved.Id > previous && saved.Id < NextId && !world.UnitById.ContainsKey(saved.Id) && !world.Candidates.Exists(candidate => candidate.Id == saved.Id) && saved.Amount > 0 &&
                     Inside(rules, saved.Position) && Finite(saved.Expires) && saved.Expires > world.Time, "핵");
-                world.Cores.Add(new CoreState { Id = saved.Id, Amount = saved.Amount, Position = saved.Position, Expires = saved.Expires });
+                world.Cores.Add(new CoreState { Id = saved.Id, Amount = saved.Amount, Position = saved.Position, Expires = saved.Expires,
+                    MapSpawn = saved.MapSpawn ?? false });
                 previous = saved.Id;
             }
             previous = 0;
@@ -241,6 +253,7 @@ namespace ElementalLegion.Shared.Sim
                     (saved.GhostEndTick == 0 || saved.GhostEndTick >= Tick &&
                         (saved.GhostEndTick - Tick <= rules.GhostDecayTicks || Tick == 0 && saved.GhostEndTick == 1)), "플레이어");
                 int colorId = saved.ColorId ?? 0;
+                Check(saved.SettlementRegionId >= 0 && saved.SettlementRegionId <= (world.MapLayout?.RetreatSites.Count ?? 0), "정착 권역");
                 Check(saved.JourneyTotal != null && saved.JourneyAcknowledged != null, "여정 결과 누락");
                 JourneyTotals total = saved.JourneyTotal.Restore(), acknowledged = saved.JourneyAcknowledged.Restore();
                 Check(total.Contains(acknowledged), "여정 확인 기준");
@@ -254,9 +267,14 @@ namespace ElementalLegion.Shared.Sim
                 {
                     ColorId = colorId, Id = saved.Id, Nickname = saved.Nickname, Slot = saved.Slot, MainElement = saved.MainElement, BaseLevel = saved.BaseLevel,
                     BasePosition = saved.BasePosition, LegionPosition = saved.LegionPosition, Heading = saved.Heading,
+                    SettlementRegionId = saved.SettlementRegionId,
                     Cores = saved.Cores, GhostEndTick = saved.GhostEndTick, BattleWins = saved.BattleWins, NextDefenseAlarmTick = saved.NextDefenseAlarmTick,
                     TrainedCount = saved.Trained, ConvertedCount = saved.Converted, GarrisonArrivals = saved.GarrisonArrivals,
                     JourneyTotal = total, JourneyAcknowledged = acknowledged,
+                    ScoutedRetreatSites = saved.ScoutedRetreatSites, RaidWarningEndTick = saved.RaidWarningEndTick,
+                    SiegeEndTick = saved.SiegeEndTick, EvacuationSite = saved.EvacuationSite,
+                    EvacuationEndTick = saved.EvacuationEndTick, EvacuationSequence = saved.EvacuationSequence,
+                    EvacuationUsed = saved.EvacuationUsed,
                     PopulationCap = rules.PopulationCap(saved.BaseLevel), Vision = new VisionGrid(rules.MapSize, rules.CellSize)
                 };
                 RestoreSquads(world, player, saved);
@@ -316,7 +334,29 @@ namespace ElementalLegion.Shared.Sim
                 }
                 slots = (Vector2[])slots.Clone();
                 player.RecallArrivalSlots = Array.AsReadOnly(slots);
+                ValidateEvacuation(world, player);
             }
+        }
+
+        private static void ValidateEvacuation(WorldState world, PlayerState player)
+        {
+            int count = world.MapLayout?.RetreatSites.Count ?? 0;
+            Check(player.ScoutedRetreatSites >> count == 0 &&
+                player.RaidWarningEndTick >= 0 && player.RaidWarningEndTick <= world.Tick + world.Rules.SiegeWarningTicks &&
+                player.SiegeEndTick >= 0 && player.SiegeEndTick <= world.Tick + world.Rules.DefenseAlarmRepeatTicks &&
+                (player.RaidWarningEndTick != 0 ? count > 0 : !player.EvacuationUsed && player.SiegeEndTick == 0), "공성 예고 및 정찰");
+            Check(player.EvacuationSite == 0 ? player.EvacuationEndTick == 0 && player.EvacuationSequence == 0 :
+                player.GhostEndTick == 0 && player.RecallSquad == 0 && !player.EvacuationUsed && player.RaidWarningEndTick != 0 &&
+                player.EvacuationSite > 0 && player.EvacuationSite <= count &&
+                (player.ScoutedRetreatSites & EvacuationSystem.SiteMask(player.EvacuationSite)) != 0 &&
+                player.EvacuationSequence > 0 && player.EvacuationEndTick > world.Tick &&
+                player.EvacuationEndTick <= world.Tick + world.Rules.EvacuationCastTicks, "양자 철수 타이머");
+            if (!player.EvacuationUsed) return;
+            Check(player.RaidWarningEndTick <= world.Tick, "양자 철수 완료 예고");
+            foreach (RetreatSite site in world.MapLayout.RetreatSites)
+                if (site.Position == player.BasePosition && (player.ScoutedRetreatSites & EvacuationSystem.SiteMask(site.Id)) != 0)
+                    return;
+            Check(false, "철수한 본진 위치");
         }
 
         private void RestoreBuildings(WorldState world)
@@ -338,6 +378,8 @@ namespace ElementalLegion.Shared.Sim
                     "건설 타이머");
                 if (saved.Kind == BuildingKind.Base)
                     Check(saved.ConstructionEndTick == 0 && saved.Position == player.BasePosition && bases.Add(player.Id), "본진");
+                Check(!saved.Abandoned || saved.Kind != BuildingKind.Base && player.EvacuationUsed &&
+                    saved.ConstructionEndTick == 0 && saved.AttackRemaining == 0, "철수한 시설");
                 ValidateFacility(rules, player, saved);
                 var building = new BuildingState(saved.Id, saved.Owner, saved.Kind, saved.Position, rules, saved.TowerElement)
                 {
@@ -345,11 +387,11 @@ namespace ElementalLegion.Shared.Sim
                     UpgradeBranch = saved.UpgradeBranch, UpgradeRank = saved.UpgradeRank,
                     NextProductionTick = saved.NextProductionTick, ProductionPausedAtTick = saved.ProductionPausedAtTick,
                     KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource, KillerElement = saved.KillerElement, KillerSquad = saved.KillerSquad,
-                    FreeOrigin = saved.FreeOrigin
+                    FreeOrigin = saved.FreeOrigin, Abandoned = saved.Abandoned
                 };
                 world.Buildings.Add(building);
                 world.BuildingById.Add(building.Id, building);
-                if (!building.IsUnderConstruction) WorldState.ActivateBuilding(player, building);
+                if (!building.IsUnderConstruction && !building.Abandoned) WorldState.ActivateBuilding(player, building);
                 previous = saved.Id;
             }
             Check(bases.Count == Players.Length, "본진 수");
@@ -371,7 +413,7 @@ namespace ElementalLegion.Shared.Sim
                     Debuff(saved.SmokeDebuff) && Debuff(saved.SteamDebuff) && Debuff(saved.SandDebuff) &&
                     Finite(saved.AttackRemaining) && Finite(saved.ShieldRemaining) &&
                     saved.Target >= 0 && saved.Target < NextId && saved.BuildingTarget >= 0 && saved.BuildingTarget < NextBuildingId &&
-                    saved.Detour >= 0 && saved.Detour < NextBuildingId && saved.DetourSide >= -1 && saved.DetourSide <= 1 &&
+                    (saved.Detour >= 0 || LayoutVersion == 1 && saved.Detour >= -2) && saved.Detour < NextBuildingId && saved.DetourSide >= -1 && saved.DetourSide <= 1 &&
                     saved.KillerOwner >= -1 && saved.KillerSource >= 0 && saved.KillerSource < (saved.KillerTower ? NextBuildingId : NextId) &&
                     Element(rules, saved.KillerElement), "유닛");
                 var unit = new UnitState(saved.Id, saved.Owner, saved.Element, saved.Position, saved.Health, saved.Converted,
@@ -383,7 +425,7 @@ namespace ElementalLegion.Shared.Sim
                     RangeMultiplier = saved.RangeMultiplier, SpeedMultiplier = saved.SpeedMultiplier, Haste = saved.Haste,
                     SmokeDebuff = saved.SmokeDebuff, SteamDebuff = saved.SteamDebuff, SandDebuff = saved.SandDebuff,
                     EcologyNeutral = saved.EcologyNeutral, NeutralReturning = saved.NeutralReturning, CatchingUp = saved.CatchingUp,
-                    DetourSide = saved.DetourSide, KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource,
+                    DetourSide = saved.Detour < 0 ? 0 : saved.DetourSide, KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource,
                     KillerElement = saved.KillerElement, KillerTower = saved.KillerTower, KillerSquad = saved.KillerSquad, FreeOrigin = saved.FreeOrigin, RescuedOnce = saved.RescuedOnce,
                     SquadId = saved.SquadId, DestinationSquadId = saved.DestinationSquadId, IsReinforcing = saved.IsReinforcing, MovementRevision = saved.MovementRevision,
                     IsSquadTransfer = saved.IsSquadTransfer
@@ -434,7 +476,8 @@ namespace ElementalLegion.Shared.Sim
                 UnitState unit = world.Units[index];
                 world.UnitById.TryGetValue(saved.Target, out unit.Target);
                 world.BuildingById.TryGetValue(saved.BuildingTarget, out unit.BuildingTarget);
-                world.BuildingById.TryGetValue(saved.Detour, out unit.Detour);
+                // 배치 1의 삭제된 두 지형을 우회하던 저장은 목표 참조만 해제한다.
+                if (saved.Detour >= 0) world.BuildingById.TryGetValue(saved.Detour, out unit.Detour);
                 if (unit.OwnerId < 0 && unit.EcologyNeutral && saved.Target != 0 && unit.Target == null)
                     unit.NeutralReturning = true;
             }
@@ -513,7 +556,7 @@ namespace ElementalLegion.Shared.Sim
             Check(saved.UpgradeRank == 0 ? saved.UpgradeBranch == FacilityUpgradeBranch.None :
                 saved.ConstructionEndTick == 0 && rules.TryGetFacilityUpgrade(saved.Kind, saved.UpgradeBranch, saved.UpgradeRank, out _) &&
                 GameRules.FacilityUpgradeRequiredLevel(saved.UpgradeRank) <= player.BaseLevel, "시설 업그레이드 단계");
-            if (saved.Kind != BuildingKind.Collector || saved.ConstructionEndTick != 0)
+            if (saved.Kind != BuildingKind.Collector || saved.ConstructionEndTick != 0 || saved.Abandoned)
             {
                 Check(saved.NextProductionTick == 0 && saved.ProductionPausedAtTick == -1, "비생산 시설 타이머");
                 return;
@@ -614,6 +657,11 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.Default)] public ulong? RecallSequence;
             [JsonProperty(Required = Required.Default)] public Vector2[] RecallArrivalSlots;
             [JsonProperty(Required = Required.Default)] public int? ColorId;
+            [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Ignore)] public int SettlementRegionId;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong ScoutedRetreatSites, EvacuationSequence;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long RaidWarningEndTick, SiegeEndTick, EvacuationEndTick;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int EvacuationSite;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool EvacuationUsed;
             public string Nickname;
             public int Id, Slot, MainElement, BaseLevel, BattleWins;
             public Vector2 BasePosition, LegionPosition, Heading;
@@ -683,6 +731,7 @@ namespace ElementalLegion.Shared.Sim
         private struct BuildingData
         {
             [JsonProperty(Required = Required.Default)] public bool FreeOrigin;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Abandoned;
             public int Id, Owner, TowerElement, KillerOwner, KillerSource, KillerElement;
             public byte KillerSquad;
             public BuildingKind Kind;
@@ -701,6 +750,7 @@ namespace ElementalLegion.Shared.Sim
             public int Id, Amount;
             public Vector2 Position;
             public double Expires;
+            [JsonProperty(Required = Required.Default, NullValueHandling = NullValueHandling.Ignore)] public bool? MapSpawn;
         }
 
         [JsonObject(ItemRequired = Required.Always)]

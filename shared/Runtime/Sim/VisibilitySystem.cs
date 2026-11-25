@@ -17,7 +17,7 @@ namespace ElementalLegion.Shared.Sim
             foreach (UnitState unit in world.Units)
                 if (unit.OwnerId >= 0 && unit.Health > 0) world.PlayerById[unit.OwnerId].VisionSources.Add(unit.Position);
             foreach (BuildingState building in world.Buildings)
-                if (!building.IsUnderConstruction) world.PlayerById[building.OwnerId].VisionSources.Add(building.Position);
+                if (!building.IsUnderConstruction && !building.Abandoned) world.PlayerById[building.OwnerId].VisionSources.Add(building.Position);
             world.Standings.Clear();
             foreach (PlayerState player in world.Players)
                 if (player.GhostEndTick == 0 && player.Id > 0)
@@ -49,6 +49,7 @@ namespace ElementalLegion.Shared.Sim
                 }
                 player.Vision.Commit();
                 WorldView view = player.View;
+                view.MapLayout = world.MapLayout;
                 view.ConfigureObservation(world.Rules, player.VisionSources, cameraSight);
                 player.PreviousObservedUnits.Clear();
                 foreach(UnitView previous in view.UnitBuffer)player.PreviousObservedUnits.Add(previous.Id);
@@ -60,6 +61,8 @@ namespace ElementalLegion.Shared.Sim
                 view.FocusAnchor = player.FocusAnchor;
                 view.RecallSquad = player.RecallSquad; view.RecallEndTick = player.RecallEndTick;
                 view.RecallReadyTick = player.RecallReadyTick; view.RecallArrivalSlots = player.RecallArrivalSlots;
+                view.Evacuation = new EvacuationView(player.ScoutedRetreatSites, player.RaidWarningEndTick, player.SiegeEndTick,
+                    player.EvacuationSite, player.EvacuationEndTick, player.EvacuationUsed);
                 foreach (SquadState squad in player.Squads)
                 {
                     view.SquadBuffer[squad.Id - 1] = new SquadView(squad.Id, squad.Position, squad.Direction, squad.Heading, squad.Destination,

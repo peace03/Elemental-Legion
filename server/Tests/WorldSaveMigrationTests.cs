@@ -436,6 +436,41 @@ public sealed class WorldSaveMigrationTests
     }
 
     [Fact]
+    public void LayoutUpgradeKeepsTheOriginalWorldPositionsAndDoesNotGenerateNewTerrain()
+    {
+        using var directory = new TestDirectory();
+        var input = BeforeQuickTransfer(directory);
+        JObject olderRules = JObject.Parse(File.ReadAllText(input.SourceData));
+        olderRules.Remove("mainWorldLayout");
+        olderRules.SelectToken("legion.defenseAlarm.firstWarningSeconds")!.Parent!.Remove();
+        olderRules.SelectToken("legion.evacuation")!.Parent!.Remove();
+        var paths = (JArray)olderRules.SelectToken("_meta.placeholderPaths")!;
+        foreach (JToken path in paths.Where(path => (string?)path is "mainWorldLayout" or "legion.defenseAlarm.firstWarningSeconds" or "legion.evacuation.castSeconds").ToArray())
+            path.Remove();
+        string originalJson = olderRules.ToString(Formatting.None);
+        File.WriteAllText(input.SourceData, originalJson);
+        JObject original = JObject.Parse(File.ReadAllText(input.Primary));
+        var checkpoint = (JObject)original["Save"]!["World"]!;
+        string hash = new GameDataDocument(originalJson).Sha256;
+        original["DataHash"] = checkpoint["DataHash"] = hash;
+        checkpoint["SchemaVersion"] = 4;
+        checkpoint.Remove("LayoutVersion");
+        File.WriteAllText(input.Primary, original.ToString(Formatting.None));
+        byte[] originalBytes = File.ReadAllBytes(input.Primary);
+
+        string destination = directory.PathFor("result");
+        Assert.Equal(0, WorldSaveMigration.Run(input.Folder, destination, input.SourceData, input.TargetData));
+        var saved = Assert.IsType<WorldSave>(new FileWorldStore(destination, input.Rules).Load("test"));
+        Assert.Equal(0, saved.World.LayoutVersion);
+        var restored = SimulationWorld.RestoreCheckpoint(input.Rules, saved.World);
+        Assert.Null(restored.MapLayout);
+        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(destination, "world-test.json")))["Save"]!["World"]!;
+        foreach (string key in new[] { "Players", "Units", "Buildings", "Cores", "Ecology" })
+            Assert.True(JToken.DeepEquals(checkpoint[key], migrated[key]), key);
+        Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
+    }
+
+    [Fact]
     public void InstantConversionMigrationPreservesAnExistingCandidatesProgress()
     {
         using var directory = new TestDirectory();
@@ -476,7 +511,7 @@ public sealed class WorldSaveMigrationTests
     }
 
     [Fact]
-    public void ExplorationSettingsMigrationPreservesNeutralSitesAndExistingCoreTimers()
+    public void EcologySettingsMigrationPreservesNeutralSitesAndExistingCoreTimers()
     {
         using var directory = new TestDirectory();
         GameRules target = GameRulesTests.Rules();
@@ -492,10 +527,18 @@ public sealed class WorldSaveMigrationTests
         world.Step();
         string source = directory.Child("before"), output = directory.PathFor("after");
         string oldData = directory.PathFor("before.json");
-        File.WriteAllText(oldData, previousData.ToString());
+        previousData.SelectToken("economy.mapCoreWalkSpacingSeconds")!.Parent!.Remove();
+        previousData["mainWorldLayout"]!["openingRouteSeconds"] = 51;
+        string previousJson = previousData.ToString();
+        File.WriteAllText(oldData, previousJson);
         new FileWorldStore(source, previous).Save(new WorldSave("test", world.CaptureCheckpoint(),
             new() { ["00112233445566778899aabbccddeeff"] = 1 }, 2, "탐색 전 월드", 1, 2));
         string original = Path.Combine(source, "world-test.json");
+        JObject wrapper = JObject.Parse(File.ReadAllText(original));
+        JToken previousWorld = wrapper["Save"]!["World"]!;
+        wrapper["DataHash"] = previousWorld["DataHash"] = new GameDataDocument(previousJson).Sha256;
+        foreach (JObject core in previousWorld["Cores"]!) core.Remove("MapSpawn");
+        File.WriteAllText(original, wrapper.ToString());
         byte[] unchanged = File.ReadAllBytes(original);
 
         Assert.Equal(0, WorldSaveMigration.Run(source, output, oldData, TargetData));

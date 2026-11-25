@@ -101,6 +101,31 @@ public sealed class UdpIntegrationTests
         Assert.Equal(population, client.Gameplay.State.Population);
     }
 
+    [Fact]
+    public void SimultaneousFreshUdpConnectionsReceiveDistinctSafeStarts()
+    {
+        var rules = GameRulesTests.Rules();
+        var settings = new NetworkSettings(GameRulesTests.Data());
+        using var host = new UdpGameServer(rules, settings, mainMap: true);
+        host.Start(0);
+        using var first = new ClientConnection(rules, settings);
+        using var second = new ClientConnection(rules, settings);
+        int element = rules.StartingElements[0];
+        first.Connect("127.0.0.1", host.Port, element, "첫째");
+        second.Connect("127.0.0.1", host.Port, element, "둘째");
+        Pump(() => first.State == ConnectionState.Connected && second.State == ConnectionState.Connected, host, first, second);
+        Assert.Equal(2, host.Simulation.World.PlayerCount);
+        WorldView firstView = host.Simulation.World.GetView(first.PlayerId);
+        WorldView secondView = host.Simulation.World.GetView(second.PlayerId);
+        Assert.True(Vector2.Distance(firstView.BasePosition, secondView.BasePosition) >= settings.MinBaseDistance);
+        Assert.All(firstView.Units.Where(unit => unit.OwnerId == first.PlayerId), unit =>
+            Assert.True(Vector2.Distance(unit.Position, secondView.BasePosition) >= rules.SpawnMinEnemyUnitDistance));
+        Assert.All(secondView.Units.Where(unit => unit.OwnerId == second.PlayerId), unit =>
+            Assert.True(Vector2.Distance(unit.Position, firstView.BasePosition) >= rules.SpawnMinEnemyUnitDistance));
+        Assert.Equal(WorldMapLayout.CurrentVersion, first.MapLayoutVersion);
+        Assert.Equal(WorldMapLayout.CurrentVersion, second.MapLayoutVersion);
+    }
+
     private static void Pump(Func<bool> complete, UdpGameServer host, params ClientConnection[] clients)
     {
         var timeout = Stopwatch.StartNew();

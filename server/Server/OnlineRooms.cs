@@ -38,6 +38,7 @@ internal sealed class OnlineRooms : BackgroundService
     private readonly TimeProvider clock;
     private readonly ILogger<OnlineRooms> logger;
     private readonly NetDataWriter writer = new();
+    private readonly bool mainMapEnabled;
     private bool stopping;
 
     private sealed class Room(string id, string title, int minimumPlayers, int capacity, string creator, DateTimeOffset deadline, NetworkSettings settings)
@@ -190,11 +191,11 @@ internal sealed class OnlineRooms : BackgroundService
         }
     }
 
-    public OnlineRooms(GameRules rules, NetworkSettings settings)
-        : this(rules, settings, null, null, null, TimeProvider.System, NullLogger<OnlineRooms>.Instance, null) { }
+    public OnlineRooms(GameRules rules, NetworkSettings settings, bool mainMap = false)
+        : this(rules, settings, null, null, null, TimeProvider.System, NullLogger<OnlineRooms>.Instance, null, mainMap) { }
 
     public OnlineRooms(GameRules rules, NetworkSettings settings, IAccountStore? accounts, IWorldStore? store,
-        string? reportDirectory, TimeProvider clock, ILogger<OnlineRooms> logger, string? persistentWorldTitle)
+        string? reportDirectory, TimeProvider clock, ILogger<OnlineRooms> logger, string? persistentWorldTitle, bool mainMap = false)
     {
         this.rules = rules;
         this.settings = settings;
@@ -203,6 +204,7 @@ internal sealed class OnlineRooms : BackgroundService
         this.reportDirectory = reportDirectory;
         this.clock = clock;
         this.logger = logger;
+        mainMapEnabled = mainMap;
         if (store == null) return;
         foreach (string id in store.ListIds())
         {
@@ -249,7 +251,8 @@ internal sealed class OnlineRooms : BackgroundService
             if (saved?.IsRoom == true) throw new InvalidDataException("상시 월드의 저장 종류가 잘못됐습니다.");
             var room = new Room(PersistentWorldId, title, 1, Math.Min(15, rules.MaxPlayers), "", default, settings)
             {
-                World = saved == null ? new NetworkWorld(rules, settings) : new NetworkWorld(rules, settings, saved.World, saved.NextPlayerId),
+                World = saved == null ? new NetworkWorld(rules, settings, "normal", false, mainMapEnabled)
+                    : new NetworkWorld(rules, settings, saved.World, saved.NextPlayerId),
                 Players = saved == null ? new(StringComparer.Ordinal) : new(saved.Players, StringComparer.Ordinal)
             };
             rooms.Add(room.Id, room);
@@ -507,10 +510,7 @@ internal sealed class OnlineRooms : BackgroundService
             }
             foreach (OnlinePeer peer in room.Peers)
             {
-                if (room.World != null && peer.Owner == 0)
-                {
-                    if (!EnterGame(room, peer)) continue;
-                }
+                if (room.World != null && peer.Owner == 0 && !EnterGame(room, peer)) continue;
                 while (!peer.Disconnected && peer.Input.Reader.TryRead(out byte[]? packet))
                     if (!room.Frozen && !room.InitialBackupPending) Handle(room, peer, packet);
             }
@@ -567,14 +567,18 @@ internal sealed class OnlineRooms : BackgroundService
         NetworkWorld world = room.World!;
         if (peer.JoinFresh)
         {
-            if (world.TryJoin(peer.Element, out int owner, peer.Account.Nickname) == JoinFailure.None)
+            JoinFailure failure = world.TryJoin(peer.Element, out int owner, peer.Account.Nickname);
+            if (failure == JoinFailure.None)
             {
                 room.Players[peer.Account.Id] = owner;
                 room.NextCheckpointTick = 0;
                 BeginGame(world, peer, owner);
                 return true;
             }
-            SendLobbyError(peer, LobbyError.SpawnFailed);
+            writer.Reset();
+            writer.Put((byte)PacketKind.JoinError);
+            writer.Put((byte)failure);
+            peer.Send(writer);
         }
         else
         {
@@ -680,20 +684,26 @@ internal sealed class OnlineRooms : BackgroundService
     private void TryStart(Room room, OnlinePeer peer)
     {
         if (!ReferenceEquals(room.Peers[0], peer)) { SendLobbyError(peer, LobbyError.NotHost); return; }
-        if (room.Peers.Count + room.AiCount < room.MinimumPlayers || room.Peers.Any(member => !member.Ready || member.Disconnected))
+        if (room.Peers.Count + room.AiCount < room.MinimumPlayers || room.RestoredPeers.Count != 0 ||
+            room.Peers.Any(member => !member.Ready || member.Disconnected))
         { SendLobbyError(peer, LobbyError.NotReady); return; }
         NetworkWorld world;
-        try { world = new NetworkWorld(rules.ForRoom(room.Peers.Count + room.AiCount), settings); }
+        try { world = new NetworkWorld(rules.ForRoom(room.Peers.Count + room.AiCount), settings, "normal", false, mainMapEnabled); }
         catch (ArgumentException) { SendLobbyError(peer, LobbyError.SpawnFailed); return; }
+        if (!StartWorld(room, world, peer.Element)) SendLobbyError(peer, LobbyError.SpawnFailed);
+    }
+
+    private bool StartWorld(Room room, NetworkWorld world, int hostElement)
+    {
         var players = new Dictionary<string, int>(room.Peers.Count, StringComparer.Ordinal);
-        foreach (OnlinePeer member in room.Peers)
+        for (int index = 0; index < room.Peers.Count; index++)
         {
-            if (world.TryJoin(member.Element, out int owner, member.Account.Nickname, member.ColorId) != JoinFailure.None)
-            { SendLobbyError(peer, LobbyError.SpawnFailed); return; }
+            OnlinePeer member = room.Peers[index];
+            if (member.Disconnected || world.TryJoin(member.Element, out int owner, member.Account.Nickname, member.ColorId) != JoinFailure.None)
+                return false;
             players.Add(member.Account.Id, owner);
         }
-        if (world.AddAiOpponents(room.AiCount, peer.Element, room.AiDifficulties, room.AiColorIds) != JoinFailure.None)
-        { SendLobbyError(peer, LobbyError.SpawnFailed); return; }
+        if (world.AddAiOpponents(room.AiCount, hostElement, room.AiDifficulties, room.AiColorIds) != JoinFailure.None) return false;
         room.Players = players;
         room.World = world;
         if (room.RequireBackup)
@@ -701,9 +711,10 @@ internal sealed class OnlineRooms : BackgroundService
             room.InitialBackupPending = true;
             foreach (OnlinePeer member in room.Peers) member.Owner = players[member.Account.Id];
             hostedBackups.Writer.TryWrite(0);
-            return;
+            return true;
         }
         foreach (OnlinePeer member in room.Peers) BeginGame(world, member, players[member.Account.Id]);
+        return true;
     }
 
     private void BeginGame(NetworkWorld world, OnlinePeer peer, int owner, bool resumed = false)
@@ -713,7 +724,8 @@ internal sealed class OnlineRooms : BackgroundService
         peer.ColorId = world.World.GetView(owner).OwnerColors.Single(color => color.PlayerId == owner).ColorId;
         peer.Fog = new FogReplicationState(world.Rules);
         peer.Gameplay = new GameplayReplicationState(world.Rules);
-        Protocol.WriteWelcome(writer, owner, world.Rules.MapSize, resumed, roomPlayers: world.Rules.RoomPlayers);
+        Protocol.WriteWelcome(writer, owner, world.Rules.MapSize, resumed, roomPlayers: world.Rules.RoomPlayers,
+            mapLayoutVersion: world.World.MapLayout == null ? (byte)0 : WorldMapLayout.CurrentVersion);
         peer.Send(writer);
         try
         {

@@ -9,6 +9,8 @@ namespace ElementalLegion.Shared.Sim
     internal sealed class WorldState
     {
         internal readonly GameRules Rules;
+        internal readonly WorldMapLayout MapLayout;
+        internal readonly BuildingState[] Terrain;
         internal readonly int Seed;
         internal readonly StatefulRandom Random;
         internal readonly List<PlayerState> Players = new List<PlayerState>();
@@ -52,14 +54,23 @@ namespace ElementalLegion.Shared.Sim
         }
         internal bool ProtectionEnabled;
         internal double Time => Tick * Rules.DeltaTime;
-        internal WorldState(GameRules rules, int seed, bool timings, long? restoredTick = null)
+        internal WorldState(GameRules rules, int seed, bool timings, long? restoredTick = null, byte layoutVersion = 0)
         {
             Rules = rules; Seed = seed; Tick = restoredTick ?? 0; CollectTimings = timings; Grid = new SpatialGrid(rules.MapSize, rules.CellSize);
+            if (layoutVersion != 0 && layoutVersion != WorldMapLayout.CurrentVersion)
+                throw new ArgumentOutOfRangeException(nameof(layoutVersion));
+            MapLayout = layoutVersion == 0 ? null : WorldMapLayout.Create(rules);
+            Terrain = MapLayout == null ? Array.Empty<BuildingState>() : new BuildingState[MapLayout.Obstacles.Count];
+            for (int index = 0; index < Terrain.Length; index++)
+                Terrain[index] = new BuildingState(-index - 1, MapLayout.Obstacles[index]);
             // 재시작 후 난수는 저장한 시드와 틱에서 새로 시작한다.
             int randomSeed = restoredTick.HasValue ? unchecked(((seed * 397) ^ (int)Tick) * 397 ^ (int)(Tick >> 32)) : seed;
             Random = new StatefulRandom(randomSeed);
             StandingView = Standings.AsReadOnly();
         }
+
+        internal int ObstacleCount => Buildings.Count + Terrain.Length;
+        internal BuildingState ObstacleAt(int index) => index < Buildings.Count ? Buildings[index] : Terrain[index - Buildings.Count];
         internal UnitState AddUnit(int ownerId, int element, Vector2 position, bool converted = false, bool garrison = false, float? health = null,
             bool consumeReservation = false, bool freeOrigin = false)
         {
@@ -108,6 +119,7 @@ namespace ElementalLegion.Shared.Sim
     {
         internal string Nickname;
         internal int Id, Slot, ColorId, MainElement, BaseLevel, Population, PopulationCap;
+        internal int SettlementRegionId;
         internal long Cores;
         internal JourneyTotals JourneyTotal, JourneyAcknowledged;
         internal JourneyResultView Journey => new JourneyResultView(Id, JourneyTotal, JourneyTotal.Since(JourneyAcknowledged));
@@ -123,6 +135,10 @@ namespace ElementalLegion.Shared.Sim
             JourneyTotal = JourneyTotal.Add(coresSpent: amount);
         }
         internal long GhostEndTick, ProtectionEndTick, NextDefenseAlarmTick;
+        internal long RaidWarningEndTick, SiegeEndTick, EvacuationEndTick;
+        internal ulong ScoutedRetreatSites, EvacuationSequence;
+        internal int EvacuationSite;
+        internal bool EvacuationUsed;
         internal Vector2 BasePosition;
         internal readonly SquadState[] Squads = { new SquadState(1), new SquadState(2), new SquadState(3), new SquadState(4) };
         internal byte FocusAnchor = 1;
@@ -226,7 +242,7 @@ namespace ElementalLegion.Shared.Sim
         internal readonly int Id;
         internal readonly BuildingKind Kind;
         internal readonly int OwnerId;
-        internal readonly Vector2 Position;
+        internal Vector2 Position;
         internal readonly float Radius;
         internal readonly float MaxHealth;
         internal readonly int TowerElement;
@@ -239,11 +255,16 @@ namespace ElementalLegion.Shared.Sim
         internal FacilityUpgradeBranch UpgradeBranch;
         internal byte UpgradeRank;
         internal long NextProductionTick, ProductionPausedAtTick = -1;
-        internal bool FreeOrigin;
+        internal bool FreeOrigin, Abandoned;
         internal bool IsUnderConstruction => ConstructionEndTick != 0;
         internal int KillerOwner = -1, KillerSource, KillerElement;
         internal byte KillerSquad;
         internal bool BlocksMovement => Kind != BuildingKind.Dome;
+
+        // 고정 지형은 충돌에서만 건물과 같은 원으로 처리하며 건물 목록에 등록하지 않는다.
+        internal BuildingState(int id, MapObstacle obstacle)
+        { Id = id; OwnerId = -1; Position = obstacle.Position; Radius = obstacle.Radius; Health = MaxHealth = float.PositiveInfinity; TowerElement = -1; }
+
         internal BuildingState(int id, int owner, BuildingKind kind, Vector2 position, GameRules rules, int towerElement)
         {
             Id = id; Kind = kind; OwnerId = owner; Position = position; TowerElement = towerElement;
@@ -258,6 +279,7 @@ namespace ElementalLegion.Shared.Sim
         internal int Id, Amount;
         internal Vector2 Position;
         internal double Expires;
+        internal bool MapSpawn;
     }
 
     /// <summary>반응이 만든 고정 영역이다. 같은 반응·발동 대상·소유자는 갱신해 중첩 폭증을 막는다.</summary>

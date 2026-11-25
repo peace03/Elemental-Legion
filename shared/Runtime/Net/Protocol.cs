@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 27;
+        public const ushort Version = 30;
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
         public const int UnitsPerChunk = (MaxDatagramBytes-UnitHeaderBytes)/UnitBytes;
@@ -81,17 +81,23 @@ namespace ElementalLegion.Shared.Net
             return JoinFailure.None;
         }
 
-        public static void WriteWelcome(NetDataWriter writer, int owner, float mapSize, bool resumed = false, byte[] key = null, int roomPlayers = 0)
+        public static void WriteWelcome(NetDataWriter writer, int owner, float mapSize, bool resumed = false, byte[] key = null,
+            int roomPlayers = 0, byte mapLayoutVersion = 0)
         {
             if (!Finite(mapSize) || mapSize <= 0) throw new ArgumentOutOfRangeException(nameof(mapSize));
             writer.Reset(); writer.Put((byte)PacketKind.Welcome); writer.Put(owner);
             writer.Put(checked((byte)roomPlayers));
             writer.Put(mapSize);
-            if (key == null && !resumed) return;
-            if (key != null && key.Length != AccountKeyBytes) throw new ArgumentException("복귀 키 길이가 잘못됐습니다.");
-            writer.Put((byte)(resumed ? 1 : 0));
-            writer.Put((byte)(key?.Length ?? 0));
-            if (key != null) writer.Put(key);
+            if (mapLayoutVersion != 0 && mapLayoutVersion != WorldMapLayout.CurrentVersion)
+                throw new ArgumentOutOfRangeException(nameof(mapLayoutVersion));
+            if (key != null || resumed)
+            {
+                if (key != null && key.Length != AccountKeyBytes) throw new ArgumentException("복귀 키 길이가 잘못됐습니다.");
+                writer.Put((byte)(resumed ? 1 : 0));
+                writer.Put((byte)(key?.Length ?? 0));
+                if (key != null) writer.Put(key);
+            }
+            if (mapLayoutVersion != 0) writer.Put(mapLayoutVersion);
         }
 
         public static bool TryReadWelcome(NetDataReader reader, out int owner, out bool resumed, out byte[] key)
@@ -101,20 +107,30 @@ namespace ElementalLegion.Shared.Net
             => TryReadWelcome(reader, out owner, out resumed, out key, out roomPlayers, out _);
 
         public static bool TryReadWelcome(NetDataReader reader, out int owner, out bool resumed, out byte[] key, out int roomPlayers, out float mapSize)
+            => TryReadWelcome(reader, out owner, out resumed, out key, out roomPlayers, out mapSize, out _);
+
+        public static bool TryReadWelcome(NetDataReader reader, out int owner, out bool resumed, out byte[] key, out int roomPlayers,
+            out float mapSize, out byte mapLayoutVersion)
         {
-            owner = 0; resumed = false; key = null; roomPlayers = 0; mapSize = 0;
+            owner = 0; resumed = false; key = null; roomPlayers = 0; mapSize = 0; mapLayoutVersion = 0;
             if (reader.AvailableBytes < 10 || reader.GetByte() != (byte)PacketKind.Welcome) return false;
             owner = reader.GetInt();
             roomPlayers = reader.GetByte();
             mapSize = reader.GetFloat();
             if (owner <= 0 || roomPlayers == 1 || roomPlayers > 63 || !Finite(mapSize) || mapSize <= 0) return false;
             if (reader.AvailableBytes == 0) return true;
-            if (reader.AvailableBytes < 2) return false;
-            byte mode = reader.GetByte(), count = reader.GetByte();
-            if (mode > 1 || count != 0 && count != AccountKeyBytes || reader.AvailableBytes != count) return false;
-            resumed = mode == 1;
-            if (count != 0) key = ReadAccountKey(reader);
-            return true;
+            if (reader.AvailableBytes > 1)
+            {
+                byte mode = reader.GetByte(), count = reader.GetByte();
+                if (mode > 1 || count != 0 && count != AccountKeyBytes ||
+                    reader.AvailableBytes < count || reader.AvailableBytes > count + 1) return false;
+                if (reader.AvailableBytes > count && reader.RawData[reader.Position + count] != WorldMapLayout.CurrentVersion) return false;
+                resumed = mode == 1;
+                if (count != 0) key = ReadAccountKey(reader);
+            }
+            if (reader.AvailableBytes == 0) return true;
+            mapLayoutVersion = reader.GetByte();
+            return mapLayoutVersion == WorldMapLayout.CurrentVersion;
         }
 
         private static byte[] ReadAccountKey(NetDataReader reader)
@@ -151,6 +167,11 @@ namespace ElementalLegion.Shared.Net
         { writer.Reset(); writer.Put((byte)PacketKind.Focus); writer.Put(sequence); writer.Put(anchorSquad); }
         public static void WriteRecall(NetDataWriter writer,ulong sequence,byte squad)
         {writer.Reset();writer.Put((byte)PacketKind.Recall);writer.Put(sequence);writer.Put(squad);}
+        public static void WriteEvacuate(NetDataWriter writer, ulong sequence, int siteId)
+        {
+            if (siteId < 1 || siteId > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(siteId));
+            writer.Reset(); writer.Put((byte)PacketKind.Evacuate); writer.Put(sequence); writer.Put((byte)siteId);
+        }
         public static void WriteAcknowledgeJourney(NetDataWriter writer,ulong sequence)
         {writer.Reset();writer.Put((byte)PacketKind.AcknowledgeJourney);writer.Put(sequence);}
 
@@ -276,6 +297,14 @@ namespace ElementalLegion.Shared.Net
             {
                 byte squad=reader.GetByte();if(squad<1||squad>3)return false;
                 command=SimCommand.Recall(sequence,squad);return true;
+            }
+            if (kind == PacketKind.Evacuate && reader.AvailableBytes == 1)
+            {
+                int siteId = reader.GetByte();
+                int siteCount = rules.RoomPlayers == 0 ? rules.MaxPlayers : rules.RoomPlayers;
+                if (siteId < 1 || siteId > siteCount) return false;
+                command = SimCommand.Evacuate(sequence, siteId);
+                return true;
             }
             if(kind==PacketKind.UpgradeBase&&reader.AvailableBytes==0){command=SimCommand.UpgradeBase(sequence);return true;}
             if (kind == PacketKind.UpgradeFacility && reader.AvailableBytes == sizeof(int) + 2)

@@ -31,10 +31,12 @@ namespace ElementalLegion.Shared.Sim
             if (player.Cores < cost) return CommandFailure.InsufficientCores;
 
             bool tower = IsTower(kind);
+            int limit = tower ? rules.TowerSlots(player.BaseLevel) : kind == BuildingKind.Collector ? rules.CollectorSlots : 1;
             int count = 0;
             foreach (BuildingState building in world.Buildings)
-                if (building.OwnerId == player.Id && (tower ? IsTower(building.Kind) : building.Kind == kind)) count++;
-            if (count >= (tower ? rules.TowerSlots(player.BaseLevel) : 1)) return CommandFailure.BuildingLimit;
+                if (building.OwnerId == player.Id && !building.Abandoned && (tower ? IsTower(building.Kind) : building.Kind == kind)) count++;
+            if (count >= limit) return CommandFailure.BuildingLimit;
+            if (world.Buildings.Count >= Net.GameplayCodec.MaxBuildings) return CommandFailure.BuildingLimit;
 
             float radius = rules.BuildingRadius(kind);
             Vector2 position = kind == BuildingKind.Dome ? player.BasePosition : new Vector2(command.CellX, command.CellZ) * rules.BuildGridSize;
@@ -91,7 +93,7 @@ namespace ElementalLegion.Shared.Sim
         internal static CommandFailure UpgradeFacility(WorldState world, PlayerState player, SimCommand command)
         {
             if (!world.BuildingById.TryGetValue(command.BuildingId, out BuildingState building) ||
-                building.OwnerId != player.Id || building.Health <= 0 ||
+                building.OwnerId != player.Id || building.Health <= 0 || building.Abandoned ||
                 !world.Rules.TryGetFacilityUpgrade(building.Kind, command.UpgradeBranch, command.TargetRank, out FacilityUpgrade upgrade))
                 return CommandFailure.InvalidPlacement;
             if (building.IsUnderConstruction) return CommandFailure.Busy;
@@ -116,7 +118,7 @@ namespace ElementalLegion.Shared.Sim
 
         private static bool Occupied(WorldState world, Vector2 position, float radius)
         {
-            if (RecallSystem.Reserved(world, position, radius)) return true;
+            if (RecallSystem.Reserved(world, position, radius) || world.MapLayout?.OverlapsObstacle(position, radius) == true) return true;
             foreach (BuildingState building in world.Buildings)
             {
                 float clearance = building.Radius + radius;

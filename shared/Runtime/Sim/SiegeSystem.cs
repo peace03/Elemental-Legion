@@ -56,16 +56,18 @@ namespace ElementalLegion.Shared.Sim
                     target.BaseDamageBudgetTick = world.Tick;
                     target.BaseDamageBudgetRemaining = (float)(world.Rules.BaseIncomingDamagePerSecond * world.Rules.DeltaTime);
                 }
-                float hullDamage = ApplyDamage(world, target, source, Math.Min(remaining, target.BaseDamageBudgetRemaining));
+                float incomingHullDamage = Math.Min(remaining, target.BaseDamageBudgetRemaining);
+                bool holdHullDamage = incomingHullDamage > 0 && target.Health > 0 && source.OwnerId >= 0 &&
+                    source.OwnerId != target.OwnerId && EvacuationSystem.TrackHullHit(world, defender);
+                float hullDamage = holdHullDamage ? 0 : ApplyDamage(world, target, source, incomingHullDamage);
                 target.BaseDamageBudgetRemaining -= hullDamage;
                 actual += hullDamage;
+                NotifyDefense(world, source, target, defender, actual, holdHullDamage);
             }
-            else actual += ApplyDamage(world, target, source, remaining);
-            if (actual > 0 && source.OwnerId != target.OwnerId && world.Tick >= defender.NextDefenseAlarmTick)
+            else
             {
-                defender.NextDefenseAlarmTick = world.Tick + world.Rules.DefenseAlarmRepeatTicks;
-                world.Events.Add(new SimEvent(SimEventKind.BaseUnderAttack, defender.Id, 0, target.Id, target.Position, actual,
-                    entityId: target.Id, entityKind: ObservedEntityKind.Building, targetKind: ObservedEntityKind.Building));
+                actual += ApplyDamage(world, target, source, remaining);
+                NotifyDefense(world, source, target, defender, actual);
             }
             if (target.Health == 0 && target.Kind == BuildingKind.Base && !defender.BaseDestroyed)
             {
@@ -83,20 +85,25 @@ namespace ElementalLegion.Shared.Sim
                 entityId: target.Id, entityKind: ObservedEntityKind.Building, targetKind: ObservedEntityKind.Building));
         }
 
+        private static void NotifyDefense(WorldState world, UnitState source, BuildingState target, PlayerState defender,
+            float damage, bool warningHeldDamage = false)
+        {
+            if ((damage <= 0 && !warningHeldDamage) || target.Abandoned || source.OwnerId == target.OwnerId ||
+                world.Tick < defender.NextDefenseAlarmTick) return;
+            defender.NextDefenseAlarmTick = world.Tick + world.Rules.DefenseAlarmRepeatTicks;
+            world.Events.Add(new SimEvent(SimEventKind.BaseUnderAttack, defender.Id, 0, target.Id, target.Position, damage,
+                entityId: target.Id, entityKind: ObservedEntityKind.Building, targetKind: ObservedEntityKind.Building));
+        }
+
         internal static void RunTowers(WorldState world)
         {
             foreach (BuildingState tower in world.Buildings)
             {
-                if (tower.TowerElement < 0 || tower.Health <= 0 || tower.IsUnderConstruction) continue;
+                if (tower.TowerElement < 0 || tower.Health <= 0 || tower.IsUnderConstruction || tower.Abandoned) continue;
                 tower.AttackRemaining -= world.Rules.DeltaTime;
                 if (tower.AttackRemaining > 0) continue;
-                float range = world.Rules.TowerRange;
-                float damageMultiplier = world.Rules.TowerDamageMultiplier;
-                if (world.Rules.TryGetFacilityUpgrade(tower.Kind, tower.UpgradeBranch, tower.UpgradeRank, out FacilityUpgrade upgrade))
-                {
-                    if (tower.UpgradeBranch == FacilityUpgradeBranch.A) range = (float)upgrade.Effect;
-                    else damageMultiplier = (float)upgrade.Effect;
-                }
+                world.Rules.GetTowerCombatStats(tower.Kind, tower.TowerElement, tower.UpgradeBranch, tower.UpgradeRank,
+                    out float range, out float baseDamage);
                 world.Grid.Query(tower.Position, range, world.Query);
                 UnitState closest = null;
                 float nearest = range * range;
@@ -113,7 +120,7 @@ namespace ElementalLegion.Shared.Sim
                     continue;
                 }
                 var element = world.Rules.Elements[tower.TowerElement];
-                float damage = CombatSystem.Damage(world, closest, element.Attack * damageMultiplier,
+                float damage = CombatSystem.Damage(world, closest, baseDamage,
                     tower.OwnerId, tower.Id, tower.TowerElement, tower: true, impact: false);
                 tower.AttackRemaining += 1.0 / element.AttacksPerSecond;
                 world.Metrics.Attacks++;

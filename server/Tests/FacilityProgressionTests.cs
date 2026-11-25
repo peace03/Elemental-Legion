@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Reflection;
 using ElementalLegion.Shared.Data;
+using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using Xunit;
 
@@ -71,6 +72,50 @@ public sealed class FacilityProgressionTests
         Assert.Equal(balance, view.CoreBalance);
         Assert.Equal(1, forge.UpgradeRank);
         Assert.Equal(FacilityUpgradeBranch.A, forge.UpgradeBranch);
+    }
+
+    [Fact]
+    public void MultipleCollectorsCanBeBuiltAndProduceAfterRestore()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules);
+        long balance = world.GetView(1).CoreBalance;
+        Apply(world, SimCommand.Build(1, BuildingKind.Collector, 216, 200));
+        Apply(world, SimCommand.Build(2, BuildingKind.Collector, 184, 200));
+        Apply(world, SimCommand.Build(3, BuildingKind.Collector, 216, 200), CommandFailure.InvalidPlacement);
+        balance -= 2 * rules.BuildingCost(BuildingKind.Collector);
+        Assert.Equal(balance, world.GetView(1).CoreBalance);
+
+        StepUntil(world, world.GetView(1).Tick + rules.BuildingConstructionTicks(BuildingKind.Collector));
+        world = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
+        Assert.True(world.TryResumeGhost(1));
+        BuildingState[] collectors = State(world).Buildings.Where(building => building.Kind == BuildingKind.Collector).ToArray();
+        Assert.Equal(2, collectors.Length);
+        long firstProduction = collectors[0].NextProductionTick;
+        StepUntil(world, firstProduction - 1);
+        Assert.Equal(balance, world.GetView(1).CoreBalance);
+        StepUntil(world, firstProduction);
+        Assert.Equal(balance + rules.CollectorCoresPerCycle, world.GetView(1).CoreBalance);
+        StepUntil(world, firstProduction + 1);
+        Assert.Equal(balance + 2 * rules.CollectorCoresPerCycle, world.GetView(1).CoreBalance);
+    }
+
+    [Fact]
+    public void CollectorLimitReservesFrameSpaceForAllPlayersAndRebuilding()
+    {
+        var rules = GameRulesTests.Rules();
+        int maximumTowerSlots = Enumerable.Range(1, rules.MaxBaseLevel).Max(rules.TowerSlots);
+        int buildingsPerPlayer = 1 + 2 * (3 + maximumTowerSlots + rules.CollectorSlots);
+        Assert.InRange(rules.MaxPlayers * buildingsPerPlayer, 1, GameplayCodec.MaxBuildings);
+
+        var world = Create(rules);
+        WorldState state = State(world);
+        PlayerState owner = state.PlayerById[1];
+        for (int index = 0; index < rules.CollectorSlots; index++)
+            state.AddBuilding(owner, BuildingKind.Collector, new Vector2(190 + index % 6 * 4, 184 + index / 6 * 4));
+        long balance = owner.Cores;
+        Apply(world, SimCommand.Build(1, BuildingKind.Collector, 216, 200), CommandFailure.BuildingLimit);
+        Assert.Equal(balance, owner.Cores);
     }
 
     [Theory]

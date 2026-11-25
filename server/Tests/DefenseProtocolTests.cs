@@ -8,6 +8,42 @@ namespace ElementalLegion.Tests;
 public sealed class DefenseProtocolTests
 {
     [Fact]
+    public void EvacuationCommandCarriesOnlySequenceAndOneServerAssignedSite()
+    {
+        var rules = GameRulesTests.Rules().ForRoom(2);
+        var writer = new NetDataWriter();
+        Protocol.WriteEvacuate(writer, 7, 2);
+        Assert.True(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var command));
+        Assert.Equal(CommandKind.Evacuate, command.Kind);
+        Assert.Equal(7UL, command.Sequence);
+        Assert.Equal(2, command.EvacuationSiteId);
+        Protocol.WriteEvacuate(writer, 8, 3);
+        Assert.False(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out _));
+        Protocol.WriteEvacuate(writer, 9, 1);
+        writer.Put(0f);
+        Assert.False(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out _));
+    }
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(1, false)]
+    public void EvacuationFrameRequiresTheTargetsScoutingBit(int mask, bool valid)
+    {
+        var rules = GameRulesTests.Rules();
+        var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        var view = world.GetView(1);
+        view.Evacuation = new EvacuationView((ulong)mask, rules.SiegeWarningTicks, 0, 2, rules.EvacuationCastTicks, false);
+        var body = new NetDataWriter();
+        GameplayCodec.WriteBody(body, view, Array.Empty<NetworkEvent>(), 0);
+
+        var frame = new GameplayFrame(rules);
+        Assert.Equal(valid, GameplayCodec.ReadBody(new NetDataReader(body.CopyData()), rules, frame, view.Tick, 1, 1));
+        if (!valid) return;
+        Assert.Equal(2, frame.Evacuation.TargetSiteId);
+        Assert.Equal(rules.EvacuationCastTicks, frame.Evacuation.EndTick);
+    }
+
+    [Fact]
     public void RaidAlertIsOwnerOnlyAndNeverCarriesAttackerMetadata()
     {
         var rules=GameRulesTests.Rules();var setup=WorldCoreTests.Setup();

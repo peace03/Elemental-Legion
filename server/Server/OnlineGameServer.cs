@@ -33,7 +33,7 @@ public static class OnlineGameServer
     private sealed record TicketRequest(int Version, string? DataHash, int? StartElement, string? Password);
 
     public static WebApplication Build(GameRules rules, NetworkSettings settings, int port, X509Certificate2? certificate,
-        string storageDirectory, bool allowRoomCreation = true, TimeProvider? timeProvider = null, string? persistentWorldTitle = null)
+        string storageDirectory, bool allowRoomCreation = true, TimeProvider? timeProvider = null, string? persistentWorldTitle = null, bool mainMap = false)
     {
         // 인증서 없는 테스트 중계는 같은 PC의 터널 프로세스에서만 접근한다.
         if ((certificate == null && port != 0) || certificate?.HasPrivateKey == false)
@@ -68,7 +68,7 @@ public static class OnlineGameServer
         });
         TimeProvider clock = timeProvider ?? TimeProvider.System;
         builder.Services.AddSingleton(services => new OnlineRooms(rules, settings, accounts, store,
-            Path.Combine(storageDirectory, "reports"), clock, services.GetRequiredService<ILogger<OnlineRooms>>(), persistentWorldTitle));
+            Path.Combine(storageDirectory, "reports"), clock, services.GetRequiredService<ILogger<OnlineRooms>>(), persistentWorldTitle, mainMap));
         builder.Services.AddHostedService(services => services.GetRequiredService<OnlineRooms>());
         builder.Services.AddRateLimiter(options =>
         {

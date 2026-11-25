@@ -88,7 +88,8 @@ public sealed partial class UdpGameServer
         else if (!IsLocal(address) || lanRoom != null && (!host && !hostJoined || proof != null && !host))
             failure = JoinFailure.Malformed;
         else if (lanRoom != null && roomStarted && key == null) failure = JoinFailure.RoomStarted;
-        else if (lanRoom != null && !roomStarted && lobby.Count + pending.Count + lobbyAiCount >= lanRoom.Capacity) failure = JoinFailure.WorldFull;
+        else if (lanRoom != null && !roomStarted && lobby.Count + pending.Count + lobbyAiCount >= lanRoom.Capacity)
+            failure = JoinFailure.WorldFull;
         long now = Environment.TickCount64;
         if (now >= accountWindowEnd)
         {
@@ -243,18 +244,26 @@ public sealed partial class UdpGameServer
         { LobbyFailure(peer, LobbyError.InvalidPacket); return; }
         if (index != 0) { LobbyFailure(peer, LobbyError.NotHost); return; }
         if (lobby.Count + lobbyAiCount < lanRoom.Minimum ||
-            lobby.Any(item => !item.Ready || item.Peer.ConnectionState != LiteNetLib.ConnectionState.Connected))
+            lobby.Any(item => !item.Ready || item.Peer.ConnectionState != LiteNetLib.ConnectionState.Connected) || pending.Count != 0)
         { LobbyFailure(peer, LobbyError.NotReady); return; }
 
         NetworkWorld candidate;
-        try { candidate = new NetworkWorld(rules.ForRoom(lobby.Count + lobbyAiCount), settings); }
+        try { candidate = new NetworkWorld(rules.ForRoom(lobby.Count + lobbyAiCount), settings, "normal", false, mainMapEnabled); }
         catch (ArgumentException) { LobbyFailure(peer, LobbyError.SpawnFailed); return; }
+        if (!StartLanWorld(candidate, member.ChosenElement)) LobbyFailure(peer, LobbyError.SpawnFailed);
+    }
+
+    private bool StartLanWorld(NetworkWorld candidate, int hostElement)
+    {
         var owners = new int[lobby.Count];
         for (int memberIndex = 0; memberIndex < lobby.Count; memberIndex++)
-            if (candidate.TryJoin(lobby[memberIndex].ChosenElement, out owners[memberIndex], lobby[memberIndex].Account.Account.Nickname, lobby[memberIndex].ColorId) != JoinFailure.None)
-            { LobbyFailure(peer, LobbyError.SpawnFailed); return; }
-        if (candidate.AddAiOpponents(lobbyAiCount, member.ChosenElement, lobbyAiDifficulties, lobbyAiColors) != JoinFailure.None)
-        { LobbyFailure(peer, LobbyError.SpawnFailed); return; }
+        {
+            LobbyPeer entry = lobby[memberIndex];
+            if (entry.Peer.ConnectionState != LiteNetLib.ConnectionState.Connected || candidate.TryJoin(entry.ChosenElement,
+                out owners[memberIndex], entry.Account.Account.Nickname, entry.ColorId) != JoinFailure.None)
+                return false;
+        }
+        if (candidate.AddAiOpponents(lobbyAiCount, hostElement, lobbyAiDifficulties, lobbyAiColors) != JoinFailure.None) return false;
         Simulation = candidate;
         roomStarted = true;
         for (int memberIndex = 0; memberIndex < lobby.Count; memberIndex++)
@@ -264,6 +273,7 @@ public sealed partial class UdpGameServer
             Attach(joined.Peer, owners[memberIndex], joined.Account, joined.Bytes, false);
         }
         lobby.Clear();
+        return true;
     }
 
     private void PublishLobby()
@@ -283,10 +293,10 @@ public sealed partial class UdpGameServer
         peer.Send(writer, DeliveryMethod.ReliableOrdered);
     }
 
-    private void Attach(NetPeer peer, int owner, IssuedAccount account, int bytes, bool resumed)
+    private void Attach(NetPeer peer, int owner, IssuedAccount? account, int bytes, bool resumed)
     {
         var session = new Session(owner, peer, Simulation.Rules, Simulation.World.GetView(owner))
-        { Resumed = resumed, AccountKey = account.Token.Length == 0 ? null : account.Token };
+        { Resumed = resumed, AccountKey = account?.Token is { Length: > 0 } token ? token : null };
         session.Traffic.RecordReceived(bytes, session.Clock.Elapsed.TotalSeconds);
         sessions.Add(peer.Id, session);
         Welcome(session);
@@ -297,7 +307,8 @@ public sealed partial class UdpGameServer
         if (!Simulation.World.TryGetView(session.Owner, out var view)) { EndSession(session, SessionEndReason.BaseDestroyed); return; }
         try
         {
-            Protocol.WriteWelcome(writer, session.Owner, Simulation.Rules.MapSize, session.Resumed, session.AccountKey, Simulation.Rules.RoomPlayers);
+            Protocol.WriteWelcome(writer, session.Owner, Simulation.Rules.MapSize, session.Resumed, session.AccountKey,
+                Simulation.Rules.RoomPlayers, Simulation.World.MapLayout == null ? (byte)0 : WorldMapLayout.CurrentVersion);
             Send(session, DeliveryMethod.ReliableOrdered);
             SendFog(session, view);
             SendGameplay(session, view);

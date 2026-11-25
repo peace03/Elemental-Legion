@@ -12,7 +12,9 @@ namespace ElementalLegion.Shared.Net
         Build, UpgradeBase, CancelTraining, ChatSend, ChatMessage, ChatReport, LobbyReady, LobbyStart, LobbyState,
         RoomDiscovery, RoomListing, SessionEnded, LobbyError, JoinError, LobbyAiCount,
         HostCapability, HostStandbyOffer, HostLeave, HostMigration, LobbyAiDifficulty, LobbyColor,
-        MoveTo, Transfer, Focus, Recall, AcknowledgeJourney, QuickTransfer = 40, UpgradeFacility = 41
+        MoveTo, Transfer, Focus, Recall, AcknowledgeJourney, QuickTransfer = 40, UpgradeFacility = 41,
+        // 42·43은 이전 정착지 선택 프로토콜에 사용했다.
+        Evacuate = 44
     }
     public enum JoinFailure : byte { None, Malformed, VersionMismatch, DataMismatch, InvalidElement, WorldFull, InvalidNickname, InvalidResumeKey, AlreadyConnected, RoomStarted, StorageUnavailable }
     public enum SessionEndReason : byte { BaseDestroyed = 1, Victory = 2 }

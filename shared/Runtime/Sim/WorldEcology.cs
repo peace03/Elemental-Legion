@@ -5,7 +5,7 @@ using ElementalLegion.Shared.Data;
 
 namespace ElementalLegion.Shared.Sim
 {
-    /// <summary>시드로 정한 입장 위치와 중립 자리의 수명, 자리별 맵 핵을 관리한다.</summary>
+    /// <summary>입장 위치와 중립 무리, 전장의 원소핵 공급을 관리한다.</summary>
     internal sealed class WorldEcology
     {
         private const int PlacementAttempts = 64;
@@ -41,7 +41,16 @@ namespace ElementalLegion.Shared.Sim
             if (spacing < legionOffset.Y)
                 throw new ArgumentException("입장 군단을 놓을 맵 여유가 없습니다.");
             sites = new Vector2[siteCount];
-            for (int index = 0; index < sites.Length; index++)
+            if (world.MapLayout != null)
+            {
+                for (int index = 0; index < siteCount; index++)
+                {
+                    SettlementSite inner = world.MapLayout.SettlementSites[index * 2];
+                    SettlementSite outer = world.MapLayout.SettlementSites[index * 2 + 1];
+                    sites[index] = (inner.Position + outer.Position) * .5f;
+                }
+            }
+            else for (int index = 0; index < sites.Length; index++)
             {
                 int row = index / columns;
                 int rowCount = Math.Min(columns, siteCount - row * columns);
@@ -81,18 +90,23 @@ namespace ElementalLegion.Shared.Sim
             }
             if (neutralBudget < 2L * rules.NeutralMaxGroupSize)
                 throw new ArgumentException("플레이어 인구를 예약한 뒤 두 중립 무리를 배치할 공간이 없습니다.");
-            for (int index = sites.Length - 1; index > 0; index--)
-            {
-                int other = world.Random.Next(index + 1);
-                (sites[index], sites[other]) = (sites[other], sites[index]);
-            }
+            if (world.MapLayout == null)
+                for (int index = sites.Length - 1; index > 0; index--)
+                {
+                    int other = world.Random.Next(index + 1);
+                    (sites[index], sites[other]) = (sites[other], sites[index]);
+                }
             foreach (PlayerState player in world.Players)
-                if (!ContainsSite(player.BasePosition)) throw new ArgumentException("기존 본진이 생태 입장 자리에 없습니다.");
-            PrepareSupplyRoutes();
+                if (!ValidPlayerSite(player)) throw new ArgumentException("기존 본진이 생태 입장 자리에 없습니다.");
+            if (world.MapLayout == null) PrepareSupplyRoutes();
+            else for (int index = 0; index < coreSchedules.Length; index++)
+                coreSchedules[index].LastTick = coreSchedules[index].NextTick = world.Tick;
 
-            groups = legacyPlacement
-                ? PlaceLegacyGroups(neutralBudget, nature, natureCount, energy, energyCount)
-                : PlaceInitialGroups(neutralBudget, nature, natureCount, energy, energyCount);
+            groups = world.MapLayout != null
+                ? PlaceRandomGroups(neutralBudget, nature, natureCount, energy, energyCount)
+                : legacyPlacement
+                    ? PlaceLegacyGroups(neutralBudget, nature, natureCount, energy, energyCount)
+                    : PlaceInitialGroups(neutralBudget, nature, natureCount, energy, energyCount);
             // 기하 탐색이 모두 성공한 뒤에만 기존 월드에 중립을 추가한다.
             foreach (NeutralGroup group in groups)
                 for (int slot = 0; slot < group.Slots.Length; slot++)
@@ -136,12 +150,18 @@ namespace ElementalLegion.Shared.Sim
                 saved.Groups != null && saved.Groups.Length == groups.Length &&
                 saved.Schedules != null && saved.Schedules.Length == coreSchedules.Length, "생태 배열 크기");
             var remainingSites = new HashSet<Vector2>();
-            foreach (Vector2 site in saved.Sites)
+            for (int index = 0; index < saved.Sites.Length; index++)
+            {
+                Vector2 site = saved.Sites[index];
                 WorldCheckpoint.Check(WorldCheckpoint.Finite(site.X) && WorldCheckpoint.Finite(site.Y) &&
-                    InsideWorld(site) && InsideWorld(site + legionOffset) && remainingSites.Add(site), "입장 위치");
+                    InsideWorld(site) && InsideWorld(site + legionOffset) && remainingSites.Add(site) &&
+                    (world.MapLayout == null || site == sites[index]), "입장 위치");
+            }
             saved.Sites.CopyTo(sites, 0);
+            var occupiedRegions = new HashSet<int>();
             foreach (PlayerState player in world.Players)
-                WorldCheckpoint.Check(ContainsSite(player.BasePosition), "저장된 본진의 생태 자리 누락");
+                WorldCheckpoint.Check(ValidPlayerSite(player) && (world.MapLayout == null || occupiedRegions.Add(player.SettlementRegionId)),
+                    "저장된 본진의 생태 자리 누락");
 
             var liveNeutrals = new HashSet<int>();
             var starterSites = new HashSet<int>();
@@ -200,28 +220,83 @@ namespace ElementalLegion.Shared.Sim
 
         internal bool ContainsSite(Vector2 basePosition) => Array.IndexOf(sites, basePosition) >= 0;
 
+        private bool ValidPlayerSite(PlayerState player)
+        {
+            if (world.MapLayout == null) return ContainsSite(player.BasePosition);
+            int region = player.SettlementRegionId;
+            if (region <= 0 || region > sites.Length) return false;
+            if (world.MapLayout.SettlementSites[(region - 1) * 2].Position == player.BasePosition ||
+                world.MapLayout.SettlementSites[(region - 1) * 2 + 1].Position == player.BasePosition) return true;
+            foreach (RetreatSite site in world.MapLayout.RetreatSites)
+                if (site.Position == player.BasePosition) return true;
+            return false;
+        }
+
+        internal bool TryGetSettlementOptions(out SettlementSite inner, out SettlementSite outer, Predicate<int> allowRegion)
+        {
+            inner = outer = default;
+            if (world.MapLayout == null) return false;
+            int start = (int)((uint)world.Seed % (uint)sites.Length);
+            for (int index = 0; index < sites.Length; index++)
+            {
+                int region = (start + index) % sites.Length + 1;
+                if (allowRegion != null && !allowRegion(region)) continue;
+                TryGetSettlement(region * 2 - 1, out SettlementSite candidateInner);
+                TryGetSettlement(region * 2, out SettlementSite candidateOuter);
+                if (candidateInner.Id != 0 && candidateOuter.Id != 0)
+                {
+                    inner = candidateInner; outer = candidateOuter; return true;
+                }
+                if (inner.Id == 0 && outer.Id == 0)
+                {
+                    inner = candidateInner; outer = candidateOuter;
+                }
+            }
+            return inner.Id != 0 || outer.Id != 0;
+        }
+
+        internal bool TryGetSettlement(int id, out SettlementSite site)
+        {
+            site = default;
+            if (world.MapLayout == null || !world.MapLayout.TryGetSettlementSite(id, out SettlementSite candidate)) return false;
+            foreach (PlayerState player in world.Players)
+                if (player.SettlementRegionId == candidate.RegionId) return false;
+            if (!SafeSite(candidate.Position, candidate.LegionPosition)) return false;
+            site = candidate;
+            return true;
+        }
+
         internal bool TryChooseSpawn(out Vector2 basePosition, out Vector2 legionPosition)
         {
-            float safeDistanceSquared = starterClearance * starterClearance;
+            basePosition = legionPosition = default;
+            if (world.MapLayout != null)
+            {
+                if (!TryGetSettlementOptions(out SettlementSite inner, out SettlementSite outer, null)) return false;
+                SettlementSite selected = inner.Id != 0 ? inner : outer;
+                basePosition = selected.Position;
+                legionPosition = selected.LegionPosition;
+                return true;
+            }
             foreach (Vector2 site in sites)
             {
                 Vector2 legion = site + legionOffset;
-                if (!IsSafePlayerSpawn(world, site, legion, minBaseDistance)) continue;
-                if (!RecallSystem.TryCreateLayout(world, site, out _)) continue;
-                bool blocked = false;
-                foreach (UnitState unit in world.Units)
-                    if (unit.OwnerId < 0 && unit.Health > 0 && Vector2.DistanceSquared(unit.Position, legion) < safeDistanceSquared)
-                    {
-                        blocked = true;
-                        break;
-                    }
-                if (blocked) continue;
+                if (!SafeSite(site, legion)) continue;
                 basePosition = site;
                 legionPosition = legion;
                 return true;
             }
-            basePosition = legionPosition = default;
             return false;
+        }
+
+        private bool SafeSite(Vector2 site, Vector2 legion)
+        {
+            if (!IsSafePlayerSpawn(world, site, legion, minBaseDistance) ||
+                !RecallSystem.TryCreateLayout(world, site, out _)) return false;
+            float safeDistanceSquared = starterClearance * starterClearance;
+            foreach (UnitState unit in world.Units)
+                if (unit.OwnerId < 0 && unit.Health > 0 && Vector2.DistanceSquared(unit.Position, legion) < safeDistanceSquared)
+                    return false;
+            return true;
         }
 
         internal static bool IsSafePlayerSpawn(WorldState world, Vector2 basePosition, Vector2 legionPosition, float minBaseDistance)
@@ -232,6 +307,17 @@ namespace ElementalLegion.Shared.Sim
                 if (Vector2.DistanceSquared(basePosition, player.BasePosition) < baseDistanceSquared) return false;
 
             GameRules rules = world.Rules;
+            if (world.MapLayout != null)
+            {
+                float formation = rules.SlotSpacing * (rules.StartFieldUnitCount - 1) * .5f;
+                if (world.MapLayout.OverlapsObstacle(basePosition, rules.BaseRadius) ||
+                    world.MapLayout.OverlapsObstacle(legionPosition, formation)) return false;
+                foreach (BuildingState building in world.Buildings)
+                {
+                    float radius = building.Radius + rules.BaseRadius;
+                    if (building.BlocksMovement && Vector2.DistanceSquared(basePosition, building.Position) < radius * radius) return false;
+                }
+            }
             float enemyDistance = rules.SpawnMinEnemyUnitDistance;
             float formationDistance = enemyDistance + rules.SlotSpacing * (rules.StartFieldUnitCount - 1) * 0.5f;
             float enemyDistanceSquared = enemyDistance * enemyDistance;
@@ -254,7 +340,11 @@ namespace ElementalLegion.Shared.Sim
 
         internal void Tick(WorldState world)
         {
-            foreach (NeutralGroup group in groups) RespawnGroup(group);
+            foreach (NeutralGroup group in groups)
+            {
+                if (world.MapLayout == null) RespawnGroup(group);
+                else RelocateDefeatedGroup(group);
+            }
             GameRules rules = world.Rules;
             int explorationRate = rules.ExplorationBundlesPerMinute;
             long ticksPerMinute = 60L * rules.TickRate;
@@ -266,10 +356,16 @@ namespace ElementalLegion.Shared.Sim
             for (int site = 0; site < sites.Length; site++)
             {
                 ref CoreSchedule schedule = ref coreSchedules[site];
-                bool active = false;
+                PlayerState occupant = null;
                 foreach (PlayerState player in world.Players)
-                    if (player.GhostEndTick == 0 && player.BasePosition == sites[site]) { active = true; break; }
-                if (active && world.Rules.MapCoreSpawnPerPlayerPerMinute > 0)
+                    if (player.GhostEndTick == 0 && (world.MapLayout == null ? player.BasePosition == sites[site] : player.SettlementRegionId == site + 1))
+                    { occupant = player; break; }
+                if (world.MapLayout != null)
+                {
+                    TickMapCoreSupply(ref schedule, occupant != null, explorationDue);
+                    continue;
+                }
+                if (occupant != null && world.Rules.MapCoreSpawnPerPlayerPerMinute > 0)
                 {
                     bool opening = !schedule.FirstGranted;
                     if (schedule.FirstGranted)
@@ -277,12 +373,12 @@ namespace ElementalLegion.Shared.Sim
                     if (!schedule.FirstGranted || schedule.Credit >= coreThreshold)
                     {
                         bool near = IsNearbyPhase(schedule.Phase);
-                        Vector2 position = near ? schedule.NearPosition : schedule.SharedPosition;
-                        if (world.Cores.Count < Net.GameplayCodec.MaxObjects && InsideWorld(position) && !InsideBuilding(position))
+                        Vector2 anchor = near ? schedule.NearPosition : schedule.SharedPosition;
+                        Vector2? nearbyStart = near ? sites[site] + legionOffset : (Vector2?)null;
+                        float spread = Math.Max(rules.CorePickupRadius, rules.OpeningFirstCoreMaxDistance - rules.OpeningFirstCoreMinDistance);
+                        if (world.Cores.Count < Net.GameplayCodec.MaxObjects && TryChooseCorePosition(anchor, spread, out Vector2 position, nearbyStart))
                         {
-                            world.Cores.Add(new CoreState { Id = world.NextId++, Position = position,
-                                Amount = world.Rules.OpeningCoreBundleSize, Expires = world.Time + world.Rules.CoreLifetime });
-                            world.Metrics.EcologyCoreSpawns++;
+                            SpawnNaturalCore(position, rules.CoreLifetime);
                             // 첫 묶음도 같은 예산에서 선지급하여 재입장으로 공급량이 늘지 않게 한다.
                             schedule.Credit -= coreThreshold;
                             schedule.FirstGranted = true;
@@ -296,9 +392,53 @@ namespace ElementalLegion.Shared.Sim
                 }
                 schedule.LastTick = world.Tick;
                 schedule.NextTick = NextSupplyTick(schedule.Credit, schedule.FirstGranted, schedule.LastTick);
-                if (active && explorationDue && world.Cores.Count < Net.GameplayCodec.MaxObjects)
+                if (occupant != null && explorationDue && world.Cores.Count < Net.GameplayCodec.MaxObjects)
                     SpawnExplorationCore(site);
             }
+        }
+
+        private void TickMapCoreSupply(ref CoreSchedule schedule, bool active, bool explorationDue)
+        {
+            GameRules rules = world.Rules;
+            if (active && rules.MapCoreSpawnPerPlayerPerMinute > 0)
+            {
+                // 이전 저장 필드는 공급을 시작했는지 표시하는 데 사용한다.
+                schedule.FirstGranted = true;
+                long previousCredit = schedule.Credit;
+                schedule.Credit = Math.Min(coreThreshold, schedule.Credit + rules.MapCoreSpawnPerPlayerPerMinute);
+                // 공간이 꽉 찬 경우 공급 크레딧을 보존하고 다음 초에 다시 찾는다.
+                if (schedule.Credit == coreThreshold && (previousCredit != coreThreshold || world.Tick % rules.TickRate == 0) &&
+                    TrySpawnFieldCore(rules.CoreLifetime)) schedule.Credit -= coreThreshold;
+            }
+            schedule.LastTick = world.Tick;
+            schedule.NextTick = NextSupplyTick(schedule.Credit, schedule.FirstGranted, schedule.LastTick);
+            if (active && explorationDue) TrySpawnFieldCore(rules.ExplorationCoreLifetime);
+        }
+
+        private bool TrySpawnFieldCore(double lifetime)
+        {
+            if (world.Cores.Count >= Net.GameplayCodec.MaxObjects) return false;
+            float spacing = (float)(world.Rules.MapCoreWalkSpacingSeconds * world.Rules.LegionSpeed);
+            float minimumSeparation = world.Rules.MinimumSeparation;
+            float minimumSeparationSquared = minimumSeparation * minimumSeparation;
+            float spacingSquared = Math.Max(spacing * spacing, minimumSeparationSquared);
+            for (int attempt = 0; attempt < PlacementAttempts; attempt++)
+            {
+                var point = SampleFieldPoint(0);
+                if (InsideBuilding(point)) continue;
+                bool clear = true;
+                foreach (CoreState core in world.Cores)
+                {
+                    if (core.Expires <= world.Time || Vector2.DistanceSquared(core.Position, point) >=
+                        (core.MapSpawn ? spacingSquared : minimumSeparationSquared)) continue;
+                    clear = false;
+                    break;
+                }
+                if (!clear) continue;
+                SpawnNaturalCore(point, lifetime, mapSpawn: true);
+                return true;
+            }
+            return false;
         }
 
         private void SpawnExplorationCore(int site)
@@ -309,7 +449,7 @@ namespace ElementalLegion.Shared.Sim
             for (int attempt = 0; attempt < PlacementAttempts; attempt++)
             {
                 Vector2 point = start + RandomDisc(reach);
-                if (!InsideWorld(point) || InsideBuilding(point)) continue;
+                if (!CanPlaceNaturalCore(point)) continue;
                 bool nearSite = false;
                 foreach (Vector2 home in sites)
                     if (Vector2.DistanceSquared(home, point) <= neutralBuildClearanceSquared)
@@ -319,11 +459,50 @@ namespace ElementalLegion.Shared.Sim
                     }
                 if (nearSite || !ClearPath(start, point)) continue;
 
-                world.Cores.Add(new CoreState { Id = world.NextId++, Position = point,
-                    Amount = rules.OpeningCoreBundleSize, Expires = world.Time + rules.ExplorationCoreLifetime });
-                world.Metrics.EcologyCoreSpawns++;
+                SpawnNaturalCore(point, rules.ExplorationCoreLifetime);
                 return;
             }
+        }
+
+        private bool TryChooseCorePosition(Vector2 anchor, float spread, out Vector2 position, Vector2? nearbyStart = null)
+        {
+            GameRules rules = world.Rules;
+            float min = rules.OpeningFirstCoreMinDistance;
+            float max = Math.Max(min, Math.Min(rules.OpeningFirstCoreMaxDistance, rules.VisionRadius));
+            for (int attempt = 0; attempt < PlacementAttempts; attempt++)
+            {
+                Vector2 point = anchor + RandomDisc(spread);
+                if (nearbyStart is Vector2 start)
+                {
+                    // 첫 근거리 채집 핵은 기존 탐색 거리와 시작 시야를 지킨다.
+                    Vector2 offset = point - start;
+                    float distance = offset.Length();
+                    if (distance == 0) continue;
+                    if (distance < min || distance > max) point = start + offset * (Math.Clamp(distance, min, max) / distance);
+                }
+                if (!CanPlaceNaturalCore(point) || !ClearPath(nearbyStart ?? anchor, point)) continue;
+                position = point;
+                return true;
+            }
+            position = default;
+            return false;
+        }
+
+        private bool CanPlaceNaturalCore(Vector2 position)
+        {
+            if (!InsideWorld(position) || InsideBuilding(position)) return false;
+            float separation = world.Rules.MinimumSeparation;
+            float separationSquared = separation * separation;
+            foreach (CoreState core in world.Cores)
+                if (Vector2.DistanceSquared(core.Position, position) < separationSquared) return false;
+            return true;
+        }
+
+        private void SpawnNaturalCore(Vector2 position, double lifetime, bool mapSpawn = false)
+        {
+            world.Cores.Add(new CoreState { Id = world.NextId++, Position = position,
+                Amount = world.Rules.OpeningCoreBundleSize, Expires = world.Time + lifetime, MapSpawn = mapSpawn });
+            world.Metrics.EcologyCoreSpawns++;
         }
 
         private long NextSupplyTick(long credit, bool firstGranted, long tick) => !firstGranted || world.Rules.MapCoreSpawnPerPlayerPerMinute == 0 ? tick :
@@ -334,6 +513,65 @@ namespace ElementalLegion.Shared.Sim
             int shared = world.Rules.OpeningSharedBundlesPerMinute;
             int total = world.Rules.OpeningNearbyBundlesPerMinute + shared;
             return (long)phase * shared / total == (long)(phase + 1) * shared / total;
+        }
+
+        private NeutralGroup[] PlaceRandomGroups(long neutralBudget, int[] nature, int natureCount, int[] energy, int energyCount)
+        {
+            GameRules rules = world.Rules;
+            float spacing = (float)(rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+            float radius = GroupRadius(rules);
+            if (spacing < 2 * radius + rules.MinimumSeparation || spacing > rules.MapSize * Math.Sqrt(2))
+                throw new ArgumentException("전장에 중립 무리의 도보 간격을 확보할 수 없습니다.");
+
+            var anchors = new List<Vector2>();
+            bool spawnEnergy = rules.NeutralEnergyGroupRatio > 0;
+            if (spawnEnergy)
+            {
+                if (rules.MapSize * rules.NeutralEnergyZoneFraction <= 2 * radius)
+                    throw new ArgumentException("중앙 에너지 구역에 중립 무리가 들어갈 공간이 없습니다.");
+                for (int attempt = 0; attempt < PlacementAttempts; attempt++)
+                {
+                    Vector2 candidate = SampleFieldPoint(radius, energy: true);
+                    if (!CanPlaceAnchor(candidate, radius)) continue;
+                    anchors.Add(candidate);
+                    break;
+                }
+                if (anchors.Count == 0) throw new ArgumentException("중앙 에너지 구역에 중립 무리를 놓을 수 없습니다.");
+            }
+
+            float spacingSquared = spacing * spacing;
+            int capacity = (int)(neutralBudget / rules.NeutralMaxGroupSize);
+            int misses = 0;
+            while (anchors.Count < capacity && misses < PlacementAttempts)
+            {
+                Vector2 candidate = SampleFieldPoint(radius);
+                if (anchors.Exists(anchor => Vector2.DistanceSquared(anchor, candidate) < spacingSquared) || !CanPlaceAnchor(candidate, radius))
+                {
+                    misses++;
+                    continue;
+                }
+                anchors.Add(candidate);
+                misses = 0;
+            }
+            if (anchors.Count < 2) throw new ArgumentException("전장에 두 중립 무리를 놓을 수 없습니다.");
+
+            int energyGroups = spawnEnergy ? Math.Max(1, (int)Math.Floor(anchors.Count * rules.NeutralEnergyGroupRatio)) : 0;
+            var result = new NeutralGroup[anchors.Count];
+            for (int index = 0; index < result.Length; index++)
+            {
+                bool isEnergy = energyGroups > 0 && InsideEnergyZone(anchors[index], radius);
+                if (isEnergy) energyGroups--;
+                result[index] = CreateGroup(-1, isEnergy, isEnergy ? energy : nature, isEnergy ? energyCount : natureCount);
+                result[index].Anchor = anchors[index];
+            }
+            return result;
+        }
+
+        private Vector2 SampleFieldPoint(float radius, bool energy = false)
+        {
+            GameRules rules = world.Rules;
+            float inset = radius + (energy ? rules.MapSize * (1 - rules.NeutralEnergyZoneFraction) * 0.5f : 0);
+            return new Vector2(RandomRange(inset, rules.MapSize - inset), RandomRange(inset, rules.MapSize - inset));
         }
 
         private NeutralGroup[] PlaceInitialGroups(long neutralBudget, int[] nature, int natureCount, int[] energy, int energyCount)
@@ -371,7 +609,8 @@ namespace ElementalLegion.Shared.Sim
                     for (int column = firstColumn; column <= lastColumn; column++)
                     {
                         var anchor = new Vector2((float)(rowX + column * spacing), (float)(origin.Y + row * rowSpacing));
-                        if (!CanPlaceAnchor(anchor, radius)) continue;
+                        if (!CanPlaceAnchor(anchor, radius))
+                            continue;
                         cells.Add((column, row));
                         anchors.Add((column, row), anchor);
                     }
@@ -504,9 +743,21 @@ namespace ElementalLegion.Shared.Sim
             GameRules rules = world.Rules;
             float buildDistance = Math.Max(rules.VisionRadius, (float)Math.Sqrt(neutralBuildClearanceSquared)) + radius;
             float spawnDistance = Math.Max(starterClearance, rules.VisionRadius) + radius;
-            foreach (Vector2 site in sites)
-                if (Vector2.DistanceSquared(site, anchor) <= buildDistance * buildDistance ||
-                    Vector2.DistanceSquared(site + legionOffset, anchor) <= spawnDistance * spawnDistance) return false;
+            if (world.MapLayout == null)
+            {
+                foreach (Vector2 site in sites)
+                    if (Vector2.DistanceSquared(site, anchor) <= buildDistance * buildDistance ||
+                        Vector2.DistanceSquared(site + legionOffset, anchor) <= spawnDistance * spawnDistance) return false;
+            }
+            else
+            {
+                if (world.MapLayout.OverlapsObstacle(anchor, radius)) return false;
+                foreach (SettlementSite site in world.MapLayout.SettlementSites)
+                    if (Vector2.DistanceSquared(site.Position, anchor) <= buildDistance * buildDistance ||
+                        Vector2.DistanceSquared(site.LegionPosition, anchor) <= spawnDistance * spawnDistance) return false;
+                foreach (RetreatSite site in world.MapLayout.RetreatSites)
+                    if (Vector2.DistanceSquared(site.Position, anchor) <= buildDistance * buildDistance) return false;
+            }
             foreach (BuildingState building in world.Buildings)
             {
                 float distance = (building.Kind == BuildingKind.Base ? buildDistance - radius : building.Radius) + radius;
@@ -525,6 +776,43 @@ namespace ElementalLegion.Shared.Sim
             return position.X >= inset && position.Y >= inset && position.X <= rules.MapSize - inset && position.Y <= rules.MapSize - inset;
         }
 
+        private void RelocateDefeatedGroup(NeutralGroup group)
+        {
+            foreach (NeutralSlot slot in group.Slots)
+                if (slot.Unit != null || !slot.Reserved || world.Tick < slot.ReadyTick) return;
+
+            GameRules rules = world.Rules;
+            float radius = GroupRadius(rules);
+            float spacing = (float)(rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+            float spacingSquared = spacing * spacing;
+            float oldAnchorClearance = rules.SlotSpacing + 2 * radius;
+            for (int attempt = 0; attempt < PlacementAttempts; attempt++)
+            {
+                Vector2 candidate = SampleFieldPoint(radius, group.Energy);
+                if (Vector2.DistanceSquared(candidate, group.Anchor) < oldAnchorClearance * oldAnchorClearance) continue;
+                bool clear = true;
+                foreach (NeutralGroup other in groups)
+                {
+                    if (ReferenceEquals(other, group) || Vector2.DistanceSquared(other.Anchor, candidate) >= spacingSquared) continue;
+                    foreach (NeutralSlot slot in other.Slots)
+                        if (slot.Unit != null) { clear = false; break; }
+                    if (!clear) break;
+                }
+                if (!clear || !CanPlaceAnchor(candidate, radius)) continue;
+                group.Anchor = candidate;
+                for (int index = 0; index < group.Slots.Length; index++)
+                {
+                    ref NeutralSlot slot = ref group.Slots[index];
+                    slot.Unit = SpawnNeutral(group.Element, candidate + slot.Offset, consumeReservation: true);
+                    slot.Reserved = false;
+                }
+                return;
+            }
+            // 빈 위치를 찾지 못하면 예약을 유지하고 다음 초에 다시 시도한다.
+            for (int index = 0; index < group.Slots.Length; index++)
+                group.Slots[index].ReadyTick = world.Tick + rules.TickRate;
+        }
+
         private void RespawnGroup(NeutralGroup group)
         {
             bool hasSurvivor = false;
@@ -540,7 +828,7 @@ namespace ElementalLegion.Shared.Sim
                 ref NeutralSlot slot = ref group.Slots[index];
                 if (slot.Unit != null || !slot.Reserved || world.Tick < slot.ReadyTick) continue;
                 Vector2 anchor = group.Anchor;
-                if (!hasSurvivor && group.StarterSite >= 0)
+                if (!hasSurvivor && group.StarterSite >= 0 && world.MapLayout == null)
                     anchor = SampleLegacyStarter(group.StarterSite);
                 Vector2 position = anchor + slot.Offset;
                 if (!CanPlaceNeutral(group, position))
@@ -592,7 +880,7 @@ namespace ElementalLegion.Shared.Sim
             {
                 ref CoreSchedule schedule = ref coreSchedules[index];
                 bool found = false;
-                for (int attempt = 0; attempt < PlacementAttempts; attempt++)
+                for (int attempt = 0; !found && attempt < PlacementAttempts; attempt++)
                 {
                     Vector2 near = sites[index] + legionOffset + RandomDirection() *
                         RandomRange(rules.OpeningFirstCoreMinDistance, Math.Max(rules.OpeningFirstCoreMinDistance, Math.Min(rules.OpeningFirstCoreMaxDistance, rules.VisionRadius)));
@@ -627,8 +915,11 @@ namespace ElementalLegion.Shared.Sim
 
         private bool ClearPath(Vector2 from, Vector2 to)
         {
-            foreach (BuildingState building in world.Buildings)
+            for (int index = 0; index < world.ObstacleCount; index++)
+            {
+                BuildingState building = world.ObstacleAt(index);
                 if (building.BlocksMovement && CircleCollision.Limit(from, to - from, building.Position, building.Radius) < 1) return false;
+            }
             // 입장 전에도 양쪽 본진의 실제 충돌 반경을 피한다.
             foreach (Vector2 site in sites)
                 if (CircleCollision.Limit(from, to - from, site, world.Rules.BaseRadius) < 1) return false;
@@ -683,6 +974,7 @@ namespace ElementalLegion.Shared.Sim
 
         private bool InsideBuilding(Vector2 position)
         {
+            if (world.MapLayout?.OverlapsObstacle(position, 0) == true) return true;
             foreach (BuildingState building in world.Buildings)
                 if (building.BlocksMovement &&
                     Vector2.DistanceSquared(position, building.Position) < building.Radius * building.Radius)

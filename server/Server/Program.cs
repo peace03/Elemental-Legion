@@ -99,7 +99,7 @@ internal static class Program
         {
             using var trace = NetworkLoadTrace.Open(rules, "wss");
             PlayerHostedServer.Run(rules, new NetworkSettings(data), input, Console.Out, cancellation.Token,
-                connectSocketFactory: null, trace).GetAwaiter().GetResult();
+                connectSocketFactory: null, trace, mainMap: true).GetAwaiter().GetResult();
             return 0;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return 0; }
@@ -146,7 +146,7 @@ internal static class Program
             NetworkWorld? restored = saved == null ? null : new NetworkWorld(rules, settings, saved.World, saved.NextPlayerId,
                 options.Scenario, saved.AiOwners, saved.AiDifficulties);
             using var trace = NetworkLoadTrace.Open(rules, "udp");
-            using var server = new UdpGameServer(rules, settings, options.Scenario, restored, accounts, saved?.Players, room) { LoadTrace = trace };
+            using var server = new UdpGameServer(rules, settings, options.Scenario, restored, accounts, saved?.Players, room, mainMap: true) { LoadTrace = trace };
             server.Start(options.RestoreLanRoom != null ? saved!.LanPort : options.Port ??
                 (options.LanRoom ? 0 : options.Scenario == "m5-demo" ? settings.DemoPort : settings.Port));
             if (options.LanRoom) { Console.WriteLine($"ROOM_PORT={server.Port}"); Console.Out.Flush(); }
@@ -205,7 +205,8 @@ internal static class Program
             var app = OnlineGameServer.Build(rules, new NetworkSettings(data), options.RelayTest ? 0 : options.Port ?? 443,
                 certificate, OnlineStorage(options),
                 allowRoomCreation: Environment.GetEnvironmentVariable("ELEMENTAL_LEGION_DISABLE_ROOM_CREATION") != "1",
-                persistentWorldTitle: options.RelayTest ? null : Environment.GetEnvironmentVariable("ELEMENTAL_LEGION_ONLINE_WORLD_TITLE"));
+                persistentWorldTitle: options.RelayTest ? null : Environment.GetEnvironmentVariable("ELEMENTAL_LEGION_ONLINE_WORLD_TITLE"),
+                mainMap: true);
             try
             {
                 if (options.RelayTest)

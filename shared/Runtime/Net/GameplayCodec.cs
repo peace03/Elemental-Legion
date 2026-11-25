@@ -13,7 +13,8 @@ namespace ElementalLegion.Shared.Net
         public const int MaxCandidates = Protocol.MaxUnits;
         public const int HeaderBytes=29,PayloadBytes=Protocol.MaxDatagramBytes-HeaderBytes;
         public const int JourneyBytes=120;
-        private const int BuildingBytes=56, CandidateBytes=26, EventBytes=71, OwnStateBytes=355+JourneyBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int EvacuationBytes = 34;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=355+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -49,6 +50,13 @@ namespace ElementalLegion.Shared.Net
                 writer.Put(order.TargetSquad);
             }
             WriteJourney(writer,view.Journey);
+            EvacuationView evacuation = view.Evacuation;
+            writer.Put(evacuation.ScoutedSites);
+            writer.Put(evacuation.WarningEndTick);
+            writer.Put(evacuation.SiegeEndTick);
+            writer.Put((byte)evacuation.TargetSiteId);
+            writer.Put(evacuation.EndTick);
+            writer.Put((byte)(evacuation.Used ? 1 : 0));
             foreach(int value in view.ElementCounts)writer.Put(value);
             writer.Put(view.Standings.Count);
             foreach (PlayerStanding standing in view.Standings)
@@ -71,6 +79,7 @@ namespace ElementalLegion.Shared.Net
                 bool own = building.OwnerId == view.PlayerId;
                 writer.Put(own ? (byte)building.UpgradeBranch : (byte)FacilityUpgradeBranch.None);
                 writer.Put(own ? building.UpgradeRank : (byte)0);
+                writer.Put((byte)(building.Abandoned ? 1 : 0));
                 writer.Put(own ? building.NextProductionTick : 0);
             }
             writer.Put(view.Cores.Count);foreach(CoreView core in view.Cores)
@@ -144,7 +153,7 @@ namespace ElementalLegion.Shared.Net
             frame.RecallSlotCount=reader.GetUShort();
             if(frame.RecallSquad>3||frame.RecallReadyTick<0||frame.RecallReadyTick>tick+rules.RecallCooldownTicks||
                 (frame.RecallSquad==0?frame.RecallEndTick!=0:frame.RecallEndTick<=tick||frame.RecallEndTick>tick+rules.RecallCastTicks||frame.RecallReadyTick>tick)||
-                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+3+JourneyBytes+rules.Elements.Count*4+28)return false;
+                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+3+JourneyBytes+EvacuationBytes+rules.Elements.Count*4+28)return false;
             float clearance=rules.BaseRadius+rules.MinimumSeparation*0.5f;
             for(int index=0;index<frame.RecallSlotCount;index++)
             {
@@ -166,7 +175,7 @@ namespace ElementalLegion.Shared.Net
                 (frame.TrainingElement>=0 ? frame.TrainingTargetSquad<1||frame.TrainingTargetSquad>4 : frame.TrainingTargetSquad!=0)) return false;
             if(frame.TrainingElement>=0 ? frame.TrainingStartTick<0||frame.TrainingStartTick>tick||frame.TrainingEndTick<tick : frame.TrainingStartTick!=0||frame.TrainingEndTick!=0)return false;
             if(frame.SquadBuffer[3].JoinedCount+frame.SquadBuffer[3].ReservedPopulation>rules.GarrisonCap(frame.BaseLevel))return false;
-            int available = reader.AvailableBytes - JourneyBytes - rules.Elements.Count * 4 - 28;
+            int available = reader.AvailableBytes - JourneyBytes - EvacuationBytes - rules.Elements.Count * 4 - 28;
             if (available < 0 || waiting > available / TrainingOrderBytes) return false;
             frame.TrainingQueueBuffer.Clear();
             Span<int> queueReservations=stackalloc int[4];queueReservations.Clear();
@@ -185,6 +194,7 @@ namespace ElementalLegion.Shared.Net
             for(int index=0;index<4;index++)if(queueReservations[index]>frame.SquadBuffer[index].ReservedPopulation)return false;
             if(!TryReadJourney(reader,owner,out var journey))return false;
             frame.Journey=journey;
+            if (!ReadEvacuation(reader, rules, tick, frame)) return false;
             int population=0;for(int index=0;index<frame.Composition.Length;index++)
             {int value=reader.GetInt();if(value<0||value>rules.MaxPopulation)return false;frame.Composition[index]=value;population+=value;}
             if(population!=frame.Population)return false;
@@ -214,10 +224,11 @@ namespace ElementalLegion.Shared.Net
                 long constructionEnd = reader.GetLong();
                 var branch = (FacilityUpgradeBranch)reader.GetByte();
                 byte rank = reader.GetByte();
+                byte abandoned = reader.GetByte();
                 long nextProduction = reader.GetLong();
                 if(id<=previous||player<=0||kind>BuildingKind.Dome||!ValidPoint(position,rules)||!Protocol.Finite(radius)||radius<=0||radius>rules.MapSize||
                     !Protocol.Finite(health)||!Protocol.Finite(maxHealth)||health<=0||health>maxHealth||maxHealth!=rules.BuildingHealth(kind)||
-                    ghostEnd!=0&&ghostEnd<=tick)return false;
+                    ghostEnd!=0&&ghostEnd<=tick || abandoned>1 || abandoned!=0 && (kind==BuildingKind.Base || constructionEnd!=0))return false;
                 if (constructionEnd != 0 && (constructionEnd <= tick || ghostEnd != 0 ||
                     constructionEnd - tick > rules.BuildingConstructionTicks(kind))) return false;
                 if (element == Protocol.NoTowerElement) element = -1;
@@ -225,10 +236,10 @@ namespace ElementalLegion.Shared.Net
                 if (rank == 0 ? branch != FacilityUpgradeBranch.None :
                     player != owner || constructionEnd != 0 || !rules.TryGetFacilityUpgrade(kind, branch, rank, out _) ||
                     frame.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(rank)) return false;
-                bool producing = player == owner && kind == BuildingKind.Collector && ghostEnd == 0 && constructionEnd == 0;
+                bool producing = player == owner && kind == BuildingKind.Collector && ghostEnd == 0 && constructionEnd == 0 && abandoned == 0;
                 if (producing ? nextProduction <= tick || nextProduction - tick > rules.CollectorProductionTicks(branch, rank) : nextProduction != 0) return false;
                 previous=id;frame.BuildingBuffer[index]=new BuildingView(id,player,kind,position,radius,health,maxHealth,element,ghostEnd,constructionEnd,
-                    branch,rank,nextProduction);
+                    branch,rank,nextProduction,abandoned != 0);
             }
             if(!Count(reader,MaxObjects,24,out frame.CoreCount))return false;previous=0;
             for(int index=0;index<frame.CoreCount;index++)
@@ -266,7 +277,7 @@ namespace ElementalLegion.Shared.Net
                     targetKind!=ObservedEntityKind.Unit&&targetKind!=ObservedEntityKind.Building||
                     source==0&&sourceKind!=ObservedEntityKind.Unit||target==0&&targetKind!=ObservedEntityKind.Unit)return false;
                 if(hasOrigin==0 ? origin!=Vector2.Zero : source==0||element<0||!ValidPoint(origin,rules))return false;
-                if(kind==SimEventKind.BaseUnderAttack&&(player!=owner||source!=0||target!=0||entity!=0||detail!=0||sequence!=0||element!=-1||hasOrigin!=0||amount<=0))return false;
+                if(kind==SimEventKind.BaseUnderAttack&&(player!=owner||source!=0||target!=0||entity!=0||detail!=0||sequence!=0||element!=-1||hasOrigin!=0||amount<0))return false;
                 // int.MaxValue를 f32로 보내면 2^31로 반올림되므로 전송된 값의 상한도 f32로 비교한다.
                 if (kind == SimEventKind.CorePickedUp && (entityKind != ObservedEntityKind.Core || amount <= 0 ||
                     amount > (float)int.MaxValue || amount != MathF.Truncate(amount) ||
@@ -285,6 +296,24 @@ namespace ElementalLegion.Shared.Net
             }
             return true;
         }
+        private static bool ReadEvacuation(NetDataReader reader, GameRules rules, long tick, GameplayFrame frame)
+        {
+            ulong scouted = reader.GetULong();
+            long warningEnd = reader.GetLong(), siegeEnd = reader.GetLong();
+            int site = reader.GetByte();
+            long end = reader.GetLong();
+            byte used = reader.GetByte();
+            int siteCount = rules.RoomPlayers == 0 ? rules.MaxPlayers : rules.RoomPlayers;
+            if ((scouted >> siteCount) != 0 || warningEnd < 0 || warningEnd - tick > rules.SiegeWarningTicks ||
+                siegeEnd < 0 || siegeEnd - tick > rules.SiegeWarningTicks + rules.DefenseAlarmRepeatTicks ||
+                used > 1 || site > siteCount ||
+                (site == 0 ? end != 0 : used != 0 || frame.RecallSquad != 0 || end <= tick ||
+                    end - tick > rules.EvacuationCastTicks || (scouted & (1UL << (site - 1))) == 0))
+                return false;
+            frame.Evacuation = new EvacuationView(scouted, warningEnd, siegeEnd, site, end, used != 0);
+            return true;
+        }
+
         internal static void WriteJourney(NetDataWriter writer,JourneyResultView journey)
         {
             writer.Put(journey.Id);PutTotals(writer,journey.Total);PutTotals(writer,journey.SinceLast);
@@ -367,7 +396,8 @@ namespace ElementalLegion.Shared.Net
                 case CommandKind.CancelTraining:
                 case CommandKind.Recall:
                 case CommandKind.AcknowledgeJourney: return true;
-                case CommandKind.UpgradeFacility: return amount == 0;
+                case CommandKind.UpgradeFacility:
+                case CommandKind.Evacuate: return amount == 0;
                 case CommandKind.QuickTransfer:
                     return amount >= 1 && amount <= rules.QuickTransferCount && amount == MathF.Truncate(amount);
                 default: return false;
