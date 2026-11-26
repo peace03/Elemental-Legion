@@ -19,7 +19,7 @@ namespace ElementalLegion.Client.Legion
         private uint movementRevision;
         private Vector2 displayOffset;
         private Vector2? lastDisplayed;
-        private bool followsObservation;
+        private bool followsObservation, displayingDirection;
         private readonly BuildingView[] buildings = new BuildingView[GameplayCodec.MaxBuildings];
         private int buildingCount;
         private IReadOnlyList<MapObstacle> terrain = Array.Empty<MapObstacle>();
@@ -69,7 +69,7 @@ namespace ElementalLegion.Client.Legion
             lastSequence = pose.AppliedSequence;
             displayOffset = Vector2.Zero;
             lastDisplayed = null;
-            followsObservation = false;
+            followsObservation = displayingDirection = false;
             squadId = pose.SquadId;
             movementRevision = pose.MovementRevision;
             Reconcile(pose);
@@ -98,20 +98,42 @@ namespace ElementalLegion.Client.Legion
         /// <summary>직접 입력이 끝나면 원소와 같은 시점의 서버 위치를 따라간다.</summary>
         public Vector2 SampleDisplay(Vector2 direction, double remainder, double frameSeconds, Vector2? observedCenter = null)
         {
-            bool useObservation = observedCenter.HasValue && direction == Vector2.Zero && count == 0;
+            bool direct = direction != Vector2.Zero;
+            bool useObservation = observedCenter.HasValue && !direct && count == 0;
             Vector2 sample = useObservation ? observedCenter.GetValueOrDefault() : Sample(direction, remainder);
-            if (useObservation != followsObservation)
+            if (useObservation != followsObservation || displayingDirection && !direct)
             {
                 // 입력 예측과 관측 사이에서 기준이 바뀌는 프레임에도 화면 위치를 이어 간다.
                 displayOffset = lastDisplayed.HasValue ? lastDisplayed.Value - sample : Vector2.Zero;
                 LimitDisplayOffset();
                 followsObservation = useObservation;
             }
-            float distance = displayOffset.Length();
-            if (distance > 0)
+            displayingDirection = direct;
+
+            float frameTravel = rules.LegionSpeed * (float)Math.Max(0, frameSeconds);
+            bool continuing = direct && frameTravel > 0 && lastDisplayed.HasValue;
+            Vector2 start = continuing ? lastDisplayed.GetValueOrDefault() : sample;
+            float tolerance = 0;
+            if (continuing)
             {
-                float correction = rules.LegionSpeed * 0.5f * (float)Math.Max(0, frameSeconds);
-                displayOffset = distance <= correction ? Vector2.Zero : displayOffset * (1 - correction / distance);
+                // 화면의 이동 시간은 명령 접수와 별개다. 미확인 입력과 외삽의 각 한 틱만큼은 속도를 그대로 유지한다.
+                displayOffset = start + Normalize(direction) * frameTravel - sample;
+                tolerance = Math.Min(rules.LegionSpeed * (float)(2 * rules.DeltaTime), rules.CameraVisionPadding * .5f);
+            }
+            float distance = displayOffset.Length();
+            if (distance > tolerance)
+            {
+                float correction = Math.Min(distance - tolerance, frameTravel * .5f);
+                displayOffset *= 1 - correction / distance;
+            }
+            if (continuing)
+            {
+                displayOffset = MovePoint(start, sample + displayOffset) - sample;
+                LimitDisplayOffset();
+            }
+            if (displayOffset != Vector2.Zero)
+            {
+                // 늦게 확인된 건물 건너편에 표시가 고립되지 않도록 서버 기준 위치에서도 경로를 확인한다.
                 Vector2 corrected = MovePoint(sample, sample + displayOffset);
                 displayOffset = corrected - sample;
                 sample = corrected;

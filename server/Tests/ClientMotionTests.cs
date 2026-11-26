@@ -257,6 +257,93 @@ public sealed class ClientMotionTests
         Assert.Equal(prediction.Sample(Vector2.Zero, 0), prediction.SampleDisplay(Vector2.Zero, 0, 1));
     }
 
+    [Theory]
+    [InlineData(60, 60)]
+    [InlineData(144, 120)]
+    public void HeldDirectionKeepsMovingBetweenPacedCommandReceipts(int framesPerSecond, int receiptMs)
+    {
+        var rules = GameRulesTests.Rules();
+        var origin = new Vector2(150);
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(50), origin));
+        setup.Units.Add(new UnitSpawn(1, "water", origin));
+        var world = new SimulationWorld(rules, setup, 17);
+        var prediction = new MovementPrediction(rules);
+        prediction.Reset(new LegionPose(0, 1, 0, origin, Vector2.Zero));
+        var pacer = new MovementCommandPacer();
+        double frameSeconds = 1d / framesPerSecond;
+        double nextTick = rules.DeltaTime, accumulator = 0, receiptAt = 0;
+        ulong sent = 0, awaitingReceipt = 0;
+        float previous = origin.X;
+        float minSpeed = float.PositiveInfinity, maxSpeed = 0;
+
+        for (int frame = 1; frame <= 4 * framesPerSecond; frame++)
+        {
+            double now = frame * frameSeconds;
+            while (nextTick <= now + 1e-8)
+            {
+                world.Step();
+                WorldView view = world.GetView(1);
+                var squad = view.Squads[0];
+                prediction.Reconcile(new LegionPose(view.Tick, 1, squad.AppliedSequence, squad.Position, squad.Direction));
+                nextTick += rules.DeltaTime;
+            }
+            if (awaitingReceipt != 0 && now >= receiptAt)
+            {
+                Assert.True(pacer.Complete(awaitingReceipt, false, now, rules.DeltaTime));
+                awaitingReceipt = 0;
+            }
+            accumulator += frameSeconds;
+            if (accumulator >= rules.DeltaTime)
+            {
+                if (pacer.CanSend(now, rules.CommandRateLimit, false))
+                {
+                    Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Move(++sent, 1, Vector2.UnitX)));
+                    Assert.True(prediction.Push(sent, Vector2.UnitX));
+                    pacer.Sent(sent, now);
+                    awaitingReceipt = sent;
+                    receiptAt = now + receiptMs / 1000d;
+                    accumulator = Math.Min(accumulator - rules.DeltaTime, rules.DeltaTime);
+                }
+                else accumulator = rules.DeltaTime;
+            }
+            float displayed = prediction.SampleDisplay(Vector2.UnitX, accumulator, frameSeconds).X;
+            if (frame > framesPerSecond)
+            {
+                float speed = (displayed - previous) / (float)frameSeconds;
+                minSpeed = Math.Min(minSpeed, speed);
+                maxSpeed = Math.Max(maxSpeed, speed);
+            }
+            previous = displayed;
+        }
+
+        Assert.InRange(minSpeed, rules.LegionSpeed * .9f, rules.LegionSpeed * 1.1f);
+        Assert.InRange(maxSpeed, rules.LegionSpeed * .9f, rules.LegionSpeed * 1.1f);
+        Assert.InRange(Math.Abs(prediction.ConfirmedPosition.X - previous), 0, rules.LegionSpeed * (float)rules.DeltaTime * 2);
+    }
+
+    [Fact]
+    public void DisplayResumesFromTheServerSideWhenACorrectionCannotCrossABuilding()
+    {
+        var rules = GameRulesTests.Rules();
+        var building = new Vector2(105, 100);
+        var start = building - Vector2.UnitX * (rules.BaseRadius + 1);
+        var arrived = building + Vector2.UnitX * (rules.BaseRadius + 1);
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", building, start));
+        var world = new SimulationWorld(rules, setup, 5);
+        var prediction = new MovementPrediction(rules);
+        prediction.SetBuildings(world.GetView(1).Buildings.ToArray());
+        prediction.Reconcile(new LegionPose(1, 1, 0, start, Vector2.UnitX));
+        Assert.Equal(start, prediction.SampleDisplay(Vector2.UnitX, 0, 0));
+
+        // 서버는 건물을 우회했지만 중간 포즈가 늦어 화면에는 이전 위치가 남아 있다.
+        prediction.Reconcile(new LegionPose(12, 1, 0, arrived, Vector2.UnitX));
+        var displayed = prediction.SampleDisplay(Vector2.UnitX, rules.DeltaTime, rules.DeltaTime / 3);
+
+        Assert.InRange(displayed.X, building.X + rules.BaseRadius - .001f, arrived.X + rules.LegionSpeed * (float)rules.DeltaTime);
+    }
+
     [Fact]
     public void PointMovementUsesTheInterpolatedAnchorAroundABuilding()
     {
