@@ -1,6 +1,6 @@
 # 설치 도구 목록
 
-Agent Desktop은 2026-11-09에 설치·확인했다. 나머지 도구의 버전은 2026-11-03에 확인한 기록이며, 프로젝트가 지정한 버전은 연결된 설정 파일을 기준으로 한다.
+Agent Desktop과 UI/UX Pro Max의 확인일은 각각의 설치 기록에 적었다. 나머지 도구의 버전은 2026-11-03에 확인한 기록이며, 프로젝트가 지정한 버전은 연결된 설정 파일을 기준으로 한다.
 
 | 도구 | 확인한 버전 | 용도 | 실행 위치·설정 |
 | --- | --- | --- | --- |
@@ -17,18 +17,19 @@ Agent Desktop은 2026-11-09에 설치·확인했다. 나머지 도구의 버전�
 | PowerShell | 7.6.5 | Windows 개발 명령과 스크립트 실행 | `$PSVersionTable.PSVersion` |
 | Git | 2.55.0.windows.5 | 저장소 버전 관리 | `git --version` |
 
-## Codex 사용자 스킬
+## Codex 스킬
 
 | 스킬 | 확인한 버전 | 용도 | 실행·설치 위치 |
 | --- | --- | --- | --- |
 | Agent Desktop | 1.2.0 · `2b0a733` | 데스크톱 앱을 관찰하고 조작하는 절차와 결과 확인 | Codex에서 `$agent-desktop` 사용. `~/.codex/skills/agent-desktop/`에 설치. Windows용 안내는 `agent-desktop.cmd skills get platform`으로 조회. [고정 소스](https://github.com/vercel-labs/agent-desktop/tree/2b0a7334fc111730454b726e6800aa41cdafc093/skills/agent-desktop) |
 | Taste Skill | v2 · `12af471` | 웹페이지·앱 화면 디자인과 브라우저 검토 | Codex에서 `$design-taste-frontend` 사용. `~/.codex/skills/design-taste-frontend/`에 설치. [고정 소스](https://github.com/Leonxlnx/taste-skill/tree/12af471f627f866411b4bd785b19646d3672784c/skills/taste-skill) · [MIT 라이선스](https://github.com/Leonxlnx/taste-skill/blob/12af471f627f866411b4bd785b19646d3672784c/LICENSE) |
+| UI/UX Pro Max | 2.15.0 · `a38d04c` | Unity 대기실과 HUD에 적용할 가독성·대비·키보드 조작 기준 참고 | 프로젝트에서 `$ui-ux-pro-max` 사용. [프로젝트 스킬](../.agents/skills/ui-ux-pro-max/SKILL.md) · [설치 기록](third-party.md#uiux-pro-max-2026-11-16) |
 
 ## 저장소에 포함된 실행 도구
 
 | 도구 | 용도 |
 | --- | --- |
-| [Start-Server.cmd](../Start-Server.cmd) | 루트에서 실행해 서버를 빌드하고 선택한 시나리오로 시작. 5번은 친구 테스트용 중계와 임시 주소를 준비 |
+| [Start-Server.cmd](../Start-Server.cmd) | 5번 인터넷 친구 테스트와 10번 Unity MapTest 서버를 빌드하고 실행한다. 0번은 종료다. |
 | [Start-InternetTest.ps1](../client/Tools/Start-InternetTest.ps1) | Cloudflare Quick Tunnel로 테스트용 중계를 공개하고 Unity에 임시 주소를 전달. 고정 도구 버전과 출처는 [외부 자료 고지](third-party.md#cloudflare-quick-tunnel-2026-11-03) 참고 |
 | [Publish-LanServer.ps1](../client/Tools/Publish-LanServer.ps1) | Windows x64 빌드 후 자동 호출돼 인터넷·LAN 방장용 서버를 포함 |
 

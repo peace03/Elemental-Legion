@@ -1,5 +1,11 @@
 # 외부 자료와 고지
 
+## UI/UX Pro Max (2026-11-16)
+
+- 공식 npm 패키지 `ui-ux-pro-max-cli@2.15.0`의 Codex 템플릿으로 생성한 `ui-ux-pro-max` 스킬을 프로젝트의 `.agents/skills/ui-ux-pro-max/`에 설치했다. 배포본의 `gitHead`와 릴리스 태그가 가리키는 커밋은 `a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5`이다. [고정 릴리스](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/releases/tag/v2.15.0) · [Codex 템플릿](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5/cli/assets/templates/platforms/codex.json)
+- 생성된 스킬 파일을 그대로 사용하고, MIT 라이선스 전문을 스킬 폴더에 보존했다. [원본 라이선스](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5/LICENSE)
+- Python 3.14.7에서 키보드 조작과 포커스 표시를 검색하고, 프로젝트 이름으로 디자인 기준을 출력하는 명령을 확인했다. 대기실과 전투 HUD의 검토 기준에 참고하며, 실제 화면을 바꿀 때는 프로젝트의 기획과 [Unity 설정 규칙](Rules/unity.md)을 적용한다.
+
 ## Agent Desktop (2026-11-09)
 
 - [Vercel Labs Agent Desktop](https://github.com/vercel-labs/agent-desktop)의 공식 npm 패키지 **1.2.0**을 사용자 Node.js 경로에 전역 설치했다. Windows UI Automation을 사용하는 개발 도구이며 게임 빌드에 포함하지 않는다. Node.js 18 이상이 필요하고, 현재 Windows 10 22H2 x64와 Node.js 24.21.0에서 확인했다. [고정 릴리스](https://github.com/vercel-labs/agent-desktop/releases/tag/v1.2.0)
@@ -112,3 +118,31 @@ npm.cmd --prefix client/Tools/PixelFX run render -- ice/frost-nova --sheet --no-
 - 기존 CC0 Rock 08과 Studio Small 08을 `BattlefieldGround.mat`, `BattlefieldRock.mat` 및 시설 재질에서도 재사용한다. 원본 이미지와 고지는 유지한다. 새 텍스처를 다운로드하지 않았으며, 전장 셰이더·시설 셰이더와 원소 접지 그림자는 프로젝트 코드로 작성했다.
 - URP 17.6의 설치된 조명 API를 호출한다. [Unity 조명 함수 설명](https://docs.unity.com/en-us/engine/6000.0/manual/materials-and-shaders/shaders/writing-custom-shaders-urp/use-built-in-shader-methods/lighting), [Unity Graphics의 Lighting.hlsl](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl)과 기존 VFX 조사 기록을 참고했다. 외부 샘플 소스를 새로 복사하지 않았다.
 - 원소 본체에 생성 이미지 아틀라스를 다시 연결하지 않았다. 개별 불꽃·연기 입자는 기존 Particle Pack의 프레임과 노멀을 재사용하고, 본체의 위치·실루엣·유체 변형과 조명은 실제 메시·Particle System·셰이더가 계산한다.
+
+## 화산 전장 시제품 (2026-11-17)
+
+- Dimitrios Savva의 Rock Face 04 색상·OpenGL 노멀·거칠기 2K JPEG를 `client/Assets/_Project/Art/VolcanicTextures/`에 넣었다. 순서대로 원본 MD5는 `f36bdad56238f317d953b7a30047d7d1`, `7ad16065485924612421054a1a0422dc`, `e38ba02c4396186cb5abb94240df4b88`다. 파일 원본은 유지하고 Unity에서 색조, 표면 방향과 혼합을 조절한다. [Rock Face 04](https://polyhaven.com/a/rock_face_04) · [Poly Haven CC0 조건](https://polyhaven.com/license)
+- Rico Cilliers의 Boulder 01 공식 1K FBX에서 LOD3(8,264 삼각형)을 골랐다. 원본 MD5는 `e6079d3ddb9a71716d88274808e2d92c`다. Blender에서 바닥 중심과 축을 정리하고 재질을 제거한 뒤 `client/Assets/_Project/Art/VolcanicMeshes/BasaltBoulder.fbx`로 내보냈다. 시제품에서는 기존 장애물 안의 용암 둑에 배치한다. [Boulder 01](https://polyhaven.com/a/boulder_01) · [Poly Haven CC0 조건](https://polyhaven.com/license)
+- Blender에서 조형한 `client/Assets/_Project/Art/VolcanicMeshes/VolcanicBend.fbx`에도 위 스캔을 잘게 부서진 둑 암석으로 사용했다. 굽이, 판형 암반과 굳은 용암은 기존 장애물의 실측 단면을 기준으로 제작했고, 용암의 흐름과 발광은 Unity 재질에서 표현한다.
+- ambientCG Lava 002의 1K JPG 발광 맵을 `VolcanicTextures/Lava002_1K-JPG_Emission.jpg`에 넣었다. 원본 SHA-256은 `7edb096947a870d74f56844b1148f46e1d56ea2565ee3b508e0bd182de7043c8`이며 Unity에서는 선형 마스크로 읽는다. 굳은 용암의 색상 맵 `pahoehoe_generated_color.png`는 인게임 시안 우측의 주름을 참고해 imagegen으로 만든 표면 텍스처다. [Lava 002](https://ambientcg.com/view?id=Lava002) · [ambientCG CC0 조건](https://docs.ambientcg.com/license/)
+
+### 리디바탕
+
+- 원본: [리디주식회사 공식 배포본](https://ridicorp.com/ridibatang/), SHA-256 `f13a49c0815d254ac15e392953a0b056613dec08ceb378e54eeed14c4fda9a54`.
+- 사용: `client/Assets/ThirdParty/RIDIBatang/RIDIBatang.otf` 원본을 MapTest 전장 HUD의 TextMesh Pro 글꼴로 사용한다.
+- 라이선스: SIL Open Font License 1.1. 배포용 고지는 `client/Assets/StreamingAssets/ThirdParty/RIDIBatang/OFL.txt`에 포함한다.
+
+## MiDasheng으로 생성한 게임 사운드 (2026-11-24)
+
+- [midasheng-gen-mcp](https://github.com/sandraschi/midasheng-gen-mcp/tree/fc401316fd8bb7f33d190a41e630a9a12d547a99)의 프롬프트 구성과 생성 기능을 사용했다. [Xiaomi Research의 MiDashengLM-Gen 가중치](https://huggingface.co/mispeech/midashenglm-gen/tree/598b91a0abbdf15b5f979a0f8d8b0ef86533dbc1)를 로컬에서 실행했다. 래퍼와 모델은 Apache 2.0으로 표시되며, 원저자의 [모델 이용 제한](https://huggingface.co/mispeech/midashenglm-gen#use-restrictions)을 함께 확인했다.
+- `client/Assets/_Project/Audio/MiDasheng/`에 재생 상황별 16kHz 모노 PCM WAV를 저장했다. 래퍼와 가중치는 Unity의 Assets 밖에서 사용했다. 로컬 실행에서는 GPU 추론에 BF16을 사용하고 역푸리에 변환을 수행하는 출력 단계는 FP32로 계산했다. WAV에는 길이·음량 조정과 시작·끝 처리를 적용했다.
+
+## VARCO Sound MCP로 생성한 게임 사운드 (2026-11-24)
+
+- NC AI의 [VARCO Sound MCP](https://sound.varco.ai/en)로 [사운드 생성 프롬프트 115개](Art/sound-generation-prompts.md)를 실행했다. 효과음·배경음은 텍스트 효과음 생성, 음악은 보컬을 끈 음악 생성으로 요청했다. 공식 안내에 따르면 결과물의 상업 이용과 권리 범위는 요금제에 따라 달라질 수 있다. [MCP 출시 안내](https://sound.varco.ai/ko/blog/261109-releasenote)
+- `client/Assets/_Project/Audio/VARCO/`에는 원본 샘플레이트와 채널을 유지한 16비트 PCM WAV를 저장했다. 재생 상황에 맞춰 길이와 시작·끝을 다듬었다. 음악 원본은 MP3로 받아 필요한 구간을 WAV로 변환했다.
+
+## Button Sounds 클릭음 (2026-11-26)
+
+- Josh Comeau의 [`raddy-medium.wav`](https://github.com/joshwcomeau/button-sounds/blob/e0fd81a459cb7ecacd0aa677e477ba8730d6bcdc/package/audio/raddy-medium.wav)에서 첫 번째 누름 소리인 1.000~1.200초 구간을 잘랐다. 48kHz 스테레오를 유지하고 24비트 PCM으로 저장한 파일은 `client/Assets/ThirdParty/ButtonSounds/Audio/menu_button_click.wav`다. 기존 카탈로그의 기본 클릭음에 연결한다.
+- 제작자가 [원본 음원 사용 안내](https://github.com/joshwcomeau/button-sounds/blob/e0fd81a459cb7ecacd0aa677e477ba8730d6bcdc/docs/raw-audio-files.md)에서 음원에도 MIT를 적용한다고 명시한다. 배포용 라이선스 전문은 `client/Assets/StreamingAssets/ThirdParty/ButtonSounds/LICENSE.txt`에 포함한다.

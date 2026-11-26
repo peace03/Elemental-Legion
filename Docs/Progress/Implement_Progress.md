@@ -47,6 +47,6 @@
 
 ## 실행과 회귀를 확인할 때
 
-- **실행.** `Start-Server.cmd` 메뉴는 1 일반, 2 M3 양성·전향, 3 M4 건설·공성, 4 M5 복귀·저장, 5 인터넷 친구 테스트다. 새 실행 모드를 넣을 때 메뉴와 README를 함께 갱신한다. Unity Hub에서 `client/`를 열고 `Assets/_Project/Scenes/Bootstrap.unity`로 시작한다. 인터넷 5번은 개인 도메인이나 공유기 설정 없이 중계와 임시 터널을 준비한다. 다시 열면 주소가 바뀌므로 배포한 테스트 빌드의 주소 파일을 갱신한다. 장기 운영은 HTTPS/WSS 중계 주소를 별도로 설정한다. [런처](Start-Server.cmd) · [친구 테스트](README.md#다른-집-친구와-테스트) · [운영](README.md#온라인-서버-운영)
+- `Start-Server.cmd`에서 5번은 인터넷 친구 테스트, 10번은 Unity MapTest, 0번은 종료다. 메인 게임은 Unity Hub에서 `client/`를 연 뒤 `Assets/_Project/Scenes/Bootstrap.unity`로 시작한다. 5번을 다시 실행하면 임시 주소가 바뀌므로 배포한 테스트 빌드의 주소 파일을 갱신한다. [런처](../../Start-Server.cmd) · [친구 테스트](../../README.md#다른-집-친구와-테스트) · [운영](../../README.md#온라인-서버-운영)
 - **호환과 권한.** 현재 서버·클라이언트는 프로토콜 **v22**와 같은 게임 데이터 해시를 사용한다. 이전 기록과 README의 일부 실행 안내에는 v21 표기가 남아 있다. .NET 10 서버가 위치·자원·전투·시야를 판정하며 클라이언트는 명령만 보낸다. 공유 코드는 UnityEngine 의존성이 없는 C# 9 / netstandard2.1이고 Unity 6000.6.0f1의 `client/`가 `file:../../shared`로 참조한다. 게임 수치는 JSON에서, 표현 조절값은 Inspector에서 관리한다. [프로토콜](Docs/protocol.md) · [작업별 검증](Docs/Rules/workflow.md#작업별-검증)
 - **UI 수명과 시각 회귀.** 런타임 UI는 `RuntimeUiControls`를 사용한다. 기본 UI 생성 도구가 등록한 Undo가 Editor 크래시를 낸 이력이 있다. 파괴된 선택 UI를 읽어 원소 렌더링이 끊긴 오류는 일반 UI 선택을 이동 허용 조건에서 빼면서 제거했다. 원소 위에 다른 원소가 겹쳐 보이던 현상은 보호막·빙결에 전체 원소 메시를 사용하던 별도 표현 문제였다. 현재는 전용 외피를 그린다. [Undo 수정](Docs/Reports/2026-11-05-editor-undo-fix.md) · [입력 수정](Docs/Reports/2026-11-10-play-feedback.md) · [상태 외피](Docs/Reports/2026-11-10-unit-status-overlap.md)
