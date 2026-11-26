@@ -1,3 +1,4 @@
+using System;
 using System.Reflection;
 using ElementalLegion.Client.Bootstrap;
 using ElementalLegion.Client.Editor;
@@ -13,6 +14,8 @@ using TMPro;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
 
 namespace ElementalLegion.Client.Tests
 {
@@ -58,7 +61,197 @@ namespace ElementalLegion.Client.Tests
             hud.ShowBaseUnderAttack(1001);
             hud.ResetHud();
             Assert.That(alertPanel.activeSelf, Is.False);
-            Assert.That(ControlBindings.Count, Is.EqualTo(18));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EvacuationCanBeRequestedWithoutASiegeFromHudOrKeyboardHandler(bool click)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            using var connection = new ClientConnection(rules, new NetworkSettings(document));
+            typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+            var connectionField = typeof(ClientBootstrap).GetField("connection", flags);
+            connectionField.SetValue(bootstrap, connection);
+            typeof(ClientBootstrap).GetField("rules", flags).SetValue(bootstrap, rules);
+            var frame = connection.Gameplay.State;
+            SetFrame("Tick", 100L);
+            SetFrame("SpatialReady", true);
+            SetFrame("BaseLevel", 1);
+            var send = typeof(ClientBootstrap).GetMethod("Evacuate", flags);
+            System.Action request = () => send.Invoke(bootstrap, null);
+            hud.EvacuationRequested += request;
+            try
+            {
+                var button = Field<Button>("evacuationStart");
+                hud.ObserveEvacuation(frame);
+                Assert.That(button.interactable, Is.True);
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Does.Contain("[T]"));
+                if (click) button.onClick.Invoke();
+                else send.Invoke(bootstrap, null);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", flags).GetValue(connection);
+                Assert.That(writer.Length, Is.EqualTo(9));
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var command), Is.True);
+                Assert.That(command.Kind, Is.EqualTo(CommandKind.Evacuate));
+                Assert.That(command.Sequence, Is.EqualTo(1));
+
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo("철수 취소 [T]"));
+                typeof(ClientBootstrap).GetMethod("OnCommandResponse", flags).Invoke(bootstrap,
+                    new object[] { 1UL, CommandAdmission.RateLimited });
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo("양자 철수 [T]"));
+                Assert.That(button.IsInteractable(), Is.True);
+                button.onClick.Invoke();
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out command), Is.True);
+                Assert.That(command.Kind, Is.EqualTo(CommandKind.Evacuate));
+                Assert.That(command.Sequence, Is.EqualTo(2));
+
+                SetFrame("Evacuation", new EvacuationView(0, 0, 100 + rules.EvacuationCastTicks, false));
+                hud.ObserveEvacuation(frame);
+                Assert.That(Field<TMP_Text>("evacuationStatus").text, Does.Contain("3.0"));
+                Assert.That(button.interactable, Is.True);
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo("철수 취소 [T]"));
+                SetFrame("Evacuation", new EvacuationView(0, 0, 0, true));
+                Assert.That(hud.ObserveEvacuation(frame), Is.True);
+                Assert.That(button.interactable, Is.False);
+                Assert.That(Field<TMP_Text>("evacuationStatus").text, Does.Contain("완료"));
+            }
+            finally
+            {
+                hud.EvacuationRequested -= request;
+                connectionField.SetValue(bootstrap, null);
+            }
+
+            void SetFrame(string property, object value) =>
+                typeof(GameplayFrame).GetProperty(property).SetValue(frame, value);
+        }
+
+        [Test]
+        public void CompletedSquadRecallLetsEvacuationReachTheServerAgain()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            using var connection = new ClientConnection(rules, new NetworkSettings(document));
+            var type = typeof(ClientBootstrap);
+            var connectionField = type.GetField("connection", flags);
+            try
+            {
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+                connectionField.SetValue(bootstrap, connection);
+                type.GetField("rules", flags).SetValue(bootstrap, rules);
+                type.GetField("prediction", flags).SetValue(bootstrap, new MovementPrediction(rules));
+                type.GetField("timeline", flags).SetValue(bootstrap, new SnapshotTimeline(4));
+                type.GetField("recallCommand", flags).SetValue(bootstrap, 1UL);
+                type.GetField("sequence", flags).SetValue(bootstrap, 1UL);
+                var frame = connection.Gameplay.State;
+                SetFrame("Tick", 100L);
+                SetFrame("SpatialReady", true);
+                SetFrame("BaseLevel", 1);
+                SetFrame("RecallSquad", (byte)1);
+                SetFrame("RecallEndTick", 100L + rules.RecallCastTicks);
+                SetEvent(frame, 1UL, CommandKind.Recall);
+                var receive = type.GetMethod("OnGameplay", flags);
+                receive.Invoke(bootstrap, new object[] { frame });
+                type.GetMethod("Evacuate", flags).Invoke(bootstrap, null);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", flags).GetValue(connection);
+                Assert.That(writer.Length, Is.Zero);
+
+                SetFrame("Tick", frame.RecallEndTick);
+                SetFrame("RecallSquad", (byte)0);
+                SetFrame("RecallEndTick", 0L);
+                typeof(GameplayFrame).GetField("EventCount", flags).SetValue(frame, 0);
+                receive.Invoke(bootstrap, new object[] { frame });
+                type.GetMethod("Evacuate", flags).Invoke(bootstrap, null);
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var sent), Is.True);
+                Assert.That(sent.Kind, Is.EqualTo(CommandKind.Evacuate));
+                Assert.That(sent.Sequence, Is.EqualTo(2));
+
+                void SetFrame(string property, object value) => typeof(GameplayFrame).GetProperty(property).SetValue(frame, value);
+            }
+            finally { connectionField.SetValue(bootstrap, null); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RepeatedEvacuationInputCancelsPendingOrActiveCastAndAllowsRetry(bool casting)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            using var connection = new ClientConnection(rules, new NetworkSettings(document));
+            var type = typeof(ClientBootstrap);
+            var connectionField = type.GetField("connection", flags);
+            var press = type.GetMethod("Evacuate", flags);
+            Action request = () => press.Invoke(bootstrap, null);
+            hud.EvacuationRequested += request;
+            try
+            {
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.PlayerId)).SetValue(connection, 1);
+                connectionField.SetValue(bootstrap, connection);
+                type.GetField("rules", flags).SetValue(bootstrap, rules);
+                type.GetField("prediction", flags).SetValue(bootstrap, new MovementPrediction(rules));
+                type.GetField("timeline", flags).SetValue(bootstrap, new SnapshotTimeline(4));
+                var frame = connection.Gameplay.State;
+                SetFrame("Tick", 100L);
+                SetFrame("SpatialReady", true);
+                SetFrame("BaseLevel", 1);
+                var respond = type.GetMethod("OnCommandResponse", flags);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", flags).GetValue(connection);
+                var button = Field<Button>("evacuationStart");
+                hud.ObserveEvacuation(frame);
+                press.Invoke(bootstrap, null);
+                if (casting)
+                {
+                    SetFrame("Evacuation", new EvacuationView(0, 0, 100 + rules.EvacuationCastTicks, false));
+                    hud.ObserveEvacuation(frame);
+                }
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo("철수 취소 [T]"));
+                Assert.That(button.IsInteractable(), Is.True);
+
+                if (casting) button.onClick.Invoke();
+                else press.Invoke(bootstrap, null);
+                AssertSent(CommandKind.CancelEvacuation, 2);
+                respond.Invoke(bootstrap, new object[] { 1UL, CommandAdmission.Accepted });
+                respond.Invoke(bootstrap, new object[] { 2UL, CommandAdmission.Accepted });
+                Assert.That(Field<TMP_Text>("evacuationStatus").text, Does.Contain("취소 확인 중"));
+                Assert.That(button.IsInteractable(), Is.False);
+                press.Invoke(bootstrap, null);
+                AssertSent(CommandKind.CancelEvacuation, 2);
+
+                SetFrame("Tick", 101L);
+                SetFrame("Evacuation", default(EvacuationView));
+                SetEvent(frame, 2, CommandKind.CancelEvacuation);
+                type.GetMethod("OnGameplay", flags).Invoke(bootstrap, new object[] { frame });
+                Assert.That(Field<TMP_Text>("evacuationStatus").text, Is.EqualTo("양자 철수 시전 취소"));
+                Assert.That(button.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo("양자 철수 [T]"));
+                Assert.That(button.IsInteractable(), Is.True);
+                button.onClick.Invoke();
+                AssertSent(CommandKind.Evacuate, 3);
+
+                void SetFrame(string property, object value) => typeof(GameplayFrame).GetProperty(property).SetValue(frame, value);
+                void AssertSent(CommandKind kind, ulong sequence)
+                {
+                    Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var sent), Is.True);
+                    Assert.That((sent.Kind, sent.Sequence), Is.EqualTo((kind, sequence)));
+                }
+            }
+            finally
+            {
+                hud.EvacuationRequested -= request;
+                connectionField.SetValue(bootstrap, null);
+            }
+        }
+
+        private static void SetEvent(GameplayFrame frame, ulong sequence, CommandKind command)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var data = (SimEvent)Activator.CreateInstance(typeof(SimEvent), flags, null,
+                new object[] { SimEventKind.CommandApplied, 1, 0, 0, System.Numerics.Vector2.Zero,
+                    0f, (int)command, sequence, -1, System.Numerics.Vector2.Zero, false, 0,
+                    ObservedEntityKind.Unit, ObservedEntityKind.Unit, ObservedEntityKind.Unit }, null);
+            var entry = (NetworkEvent)Activator.CreateInstance(typeof(NetworkEvent), flags, null,
+                new object[] { sequence, frame.Tick, data }, null);
+            ((NetworkEvent[])typeof(GameplayFrame).GetField("EventBuffer", flags).GetValue(frame))[0] = entry;
+            typeof(GameplayFrame).GetField("EventCount", flags).SetValue(frame, 1);
         }
 
         [TestCase(5, 3)]
@@ -100,6 +293,7 @@ namespace ElementalLegion.Client.Tests
         public void DefenseSoundUsesVarcoClipWithoutSpatialDirection()
         {
             var audio = root.GetComponent<CombatAudio>();
+            audio.enabled = true;
             audio.Initialize();
             audio.DefenseAlert();
             var sources = (AudioSource[])typeof(CombatAudio).GetField("sources",
@@ -116,6 +310,7 @@ namespace ElementalLegion.Client.Tests
         public void SpatialLoopUpdatesAndStopsWithObservation()
         {
             var audio = root.GetComponent<CombatAudio>();
+            audio.enabled = true;
             audio.Initialize();
             var entity = new ObservedEntityId(ObservedEntityKind.Building, 42);
             audio.SetLoop(entity, "collector_running_loop", Vector3.one);

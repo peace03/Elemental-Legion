@@ -13,8 +13,9 @@ namespace ElementalLegion.Shared.Net
         public const int MaxCandidates = Protocol.MaxUnits;
         public const int HeaderBytes=29,PayloadBytes=Protocol.MaxDatagramBytes-HeaderBytes;
         public const int JourneyBytes=120;
-        private const int EvacuationBytes = 34;
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=355+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int EvacuationBytes = sizeof(long) * 3 + sizeof(byte);
+        private const int SquadCombatBytes = 4 * sizeof(long);
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=355+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -35,7 +36,7 @@ namespace ElementalLegion.Shared.Net
                 writer.Put(squad.Id);PutPoint(writer,squad.Position);PutPoint(writer,squad.Direction);
                 PutPoint(writer,squad.Heading);PutPoint(writer,squad.Destination);writer.Put((byte)squad.Order);
                 writer.Put(squad.AppliedSequence);writer.Put(squad.JoinedCount);writer.Put(squad.ReinforcingCount);
-                writer.Put(squad.ReservedPopulation);writer.Put(squad.MovementRevision);
+                writer.Put(squad.ReservedPopulation);writer.Put(squad.MovementRevision);writer.Put(squad.LastCombatTick);
             }
             writer.Put(view.RecallSquad);writer.Put(view.RecallEndTick);writer.Put(view.RecallReadyTick);
             writer.Put((ushort)view.RecallArrivalSlots.Count);
@@ -51,10 +52,8 @@ namespace ElementalLegion.Shared.Net
             }
             WriteJourney(writer,view.Journey);
             EvacuationView evacuation = view.Evacuation;
-            writer.Put(evacuation.ScoutedSites);
             writer.Put(evacuation.WarningEndTick);
             writer.Put(evacuation.SiegeEndTick);
-            writer.Put((byte)evacuation.TargetSiteId);
             writer.Put(evacuation.EndTick);
             writer.Put((byte)(evacuation.Used ? 1 : 0));
             foreach(int value in view.ElementCounts)writer.Put(value);
@@ -143,10 +142,12 @@ namespace ElementalLegion.Shared.Net
                 byte id=reader.GetByte();Vector2 position=Point(reader),direction=Point(reader),heading=Point(reader),destination=Point(reader);
                 SquadOrderKind order=(SquadOrderKind)reader.GetByte();ulong sequence=reader.GetULong();
                 int joined=reader.GetInt(),reinforcing=reader.GetInt(),reserved=reader.GetInt();uint movement=reader.GetUInt();
+                long combatTick=reader.GetLong();
                 if(id!=index+1||!ValidPoint(position,rules)||!ValidPoint(destination,rules)||!ValidDirection(direction)||!ValidDirection(heading)||
-                    order>SquadOrderKind.MoveTo||joined<0||joined>rules.MaxPopulation||reinforcing<0||reinforcing>rules.MaxPopulation||reserved<0||reserved>rules.MaxPopulation)return false;
+                    order>SquadOrderKind.MoveTo||joined<0||joined>rules.MaxPopulation||reinforcing<0||reinforcing>rules.MaxPopulation||reserved<0||reserved>rules.MaxPopulation||
+                    combatTick<0||combatTick>tick)return false;
                 squadPopulation+=joined+reinforcing;squadReservations+=reserved;
-                frame.SquadBuffer[index]=new SquadView(id,position,direction,heading,destination,order,sequence,joined,reinforcing,reserved,movement);
+                frame.SquadBuffer[index]=new SquadView(id,position,direction,heading,destination,order,sequence,joined,reinforcing,reserved,movement,combatTick);
             }
             if(squadPopulation!=frame.Population||squadReservations!=frame.ReservedPopulation)return false;
             frame.RecallSquad=reader.GetByte();frame.RecallEndTick=reader.GetLong();frame.RecallReadyTick=reader.GetLong();
@@ -298,19 +299,15 @@ namespace ElementalLegion.Shared.Net
         }
         private static bool ReadEvacuation(NetDataReader reader, GameRules rules, long tick, GameplayFrame frame)
         {
-            ulong scouted = reader.GetULong();
             long warningEnd = reader.GetLong(), siegeEnd = reader.GetLong();
-            int site = reader.GetByte();
             long end = reader.GetLong();
             byte used = reader.GetByte();
-            int siteCount = rules.RoomPlayers == 0 ? rules.MaxPlayers : rules.RoomPlayers;
-            if ((scouted >> siteCount) != 0 || warningEnd < 0 || warningEnd - tick > rules.SiegeWarningTicks ||
+            if (warningEnd < 0 || warningEnd - tick > rules.SiegeWarningTicks ||
                 siegeEnd < 0 || siegeEnd - tick > rules.SiegeWarningTicks + rules.DefenseAlarmRepeatTicks ||
-                used > 1 || site > siteCount ||
-                (site == 0 ? end != 0 : used != 0 || frame.RecallSquad != 0 || end <= tick ||
-                    end - tick > rules.EvacuationCastTicks || (scouted & (1UL << (site - 1))) == 0))
+                used > 1 || end < 0 || (end != 0 && (rules.EvacuationMinimumDistance <= 0 || used != 0 || frame.RecallSquad != 0 ||
+                    end <= tick || end - tick > rules.EvacuationCastTicks)))
                 return false;
-            frame.Evacuation = new EvacuationView(scouted, warningEnd, siegeEnd, site, end, used != 0);
+            frame.Evacuation = new EvacuationView(warningEnd, siegeEnd, end, used != 0);
             return true;
         }
 
@@ -397,7 +394,9 @@ namespace ElementalLegion.Shared.Net
                 case CommandKind.Recall:
                 case CommandKind.AcknowledgeJourney: return true;
                 case CommandKind.UpgradeFacility:
-                case CommandKind.Evacuate: return amount == 0;
+                case CommandKind.Evacuate:
+                case CommandKind.CancelEvacuation:
+                case CommandKind.Demolish: return amount == 0;
                 case CommandKind.QuickTransfer:
                     return amount >= 1 && amount <= rules.QuickTransferCount && amount == MathF.Truncate(amount);
                 default: return false;

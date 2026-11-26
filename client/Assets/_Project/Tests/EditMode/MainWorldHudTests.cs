@@ -20,7 +20,7 @@ using Point = System.Numerics.Vector2;
 
 namespace ElementalLegion.Client.Tests
 {
-    /// <summary>권위 HUD와 선택을 보존하며 안내와 밀집 타이머를 제한하는지 검증한다.</summary>
+    /// <summary>관측 상태를 표시하는 HUD의 경고, 선택, 타이머를 검증한다.</summary>
     public sealed class MainWorldHudTests
     {
         private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -225,35 +225,152 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void GuidanceFollowsConfirmedRewardForgeTrainingAndDestinationThenUsesConfiguredKeys()
+        public void LockedConstructionClickShowsTheBaseUpgradeHint()
         {
+            Set("CoreBalance", 0L);
             hud.Apply(frame);
-            var guidance = Field<TMP_Text>("guidance");
-            Assert.That(guidance.text, Does.Contain("첫 보상"));
-            Set("Journey", new JourneyResultView(1, new JourneyTotals(0, 0, 0, rules.StartingCores + 1L, 0, 0, 0), default));
+            hud.SetPanel(HudPanelKind.Construction);
+            var alert = Field<TMP_Text>("battlefieldAlert");
+            Assert.That(Field<RectTransform>("battlefieldAlertPanel").gameObject.activeSelf, Is.False);
+            var construction = Field<ConstructionPanel>("construction");
+            var forge = construction.Window.GetComponentsInChildren<UnityEngine.UI.Button>(true)
+                .Single(button => button.name == BuildingTooltip.Name(BuildingKind.EnergyForge));
+            var click = new UnityEngine.EventSystems.PointerEventData(null) { button = UnityEngine.EventSystems.PointerEventData.InputButton.Left };
+
+            forge.OnPointerClick(click);
+            Assert.That(alert.text, Is.EqualTo("원시핵을 업그레이드하세요."));
+            Assert.That(hud.CancelConstruction(), Is.False);
+            AssertFits(alert);
+
+            Set("BaseLevel", 3);
             hud.Apply(frame);
-            Assert.That(guidance.text, Does.Contain("자연 양성소").And.Contain(rules.BuildingCost(BuildingKind.NatureForge).ToString("N0")));
-            Buffer<BuildingView>("BuildingBuffer")[0] = new BuildingView(3, 1, BuildingKind.NatureForge, new Point(100), 2);
-            Count("BuildingCount", 1);
+            forge.OnPointerClick(click);
+            Assert.That(alert.text, Is.EqualTo("원소핵이 부족합니다."));
+            Assert.That(hud.CancelConstruction(), Is.False);
+
+            Set("CoreBalance", (long)rules.BuildingCost(BuildingKind.EnergyForge));
             hud.Apply(frame);
-            Assert.That(guidance.text, Does.Contain("양성").And.Contain(rules.TrainingCost(0, 0).ToString("N0")));
-            Set("TrainingElement", 0); Set("TrainingTargetSquad", (byte)3); Set("TrainingEndTick", 160L); hud.Apply(frame);
-            Assert.That(guidance.text, Does.Contain("목적 분대 3"));
-            Set("TrainingElement", -1); Set("TrainedCount", 1L);
+            forge.OnPointerClick(click);
+            Assert.That(hud.CancelConstruction(), Is.True);
+        }
+
+        [Test]
+        public void BattlefieldAlertShowsTheHighestPriorityMessageWithNoIdleGuidance()
+        {
+            hud.Apply(frame, 10);
+            var panel = Field<RectTransform>("battlefieldAlertPanel");
+            var label = Field<TMP_Text>("battlefieldAlert");
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Assert.That(hud.GetComponentsInChildren<TMP_Text>(true).Any(text => text.name == "World guidance"), Is.False);
+            Assert.That(label.raycastTarget, Is.False);
+            Assert.That(panel.GetComponent<UnityEngine.UI.Image>().raycastTarget, Is.False);
+
+            hud.SetPanel(HudPanelKind.Training);
+            SetCombatTick(1, 100);
+            hud.Apply(frame, 10);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."));
+            hud.ShowInsufficientCores(10.1);
+            Assert.That(label.text, Is.EqualTo("원소핵이 부족합니다."));
             var controls = new ControlBindings();
             Assert.That(controls.TrySet(ControlBindings.BaseFocus, UnityEngine.InputSystem.Key.F6, out _), Is.True);
-            Assert.That(controls.TrySet(ControlBindings.Recall, UnityEngine.InputSystem.Key.F7, out _), Is.True);
-            hud.ApplyPreferences(controls, 100); hud.Apply(frame);
-            Assert.That(guidance.text, Does.Contain("F6").And.Contain("F7").And.Contain("연습"));
-            hud.SelectSquad(2);
-            hud.SetGuidanceEnabled(false);
-            Assert.That(guidance.gameObject.activeSelf, Is.False);
-            Assert.That(hud.TryGetRecall(out byte squad), Is.True);
-            Assert.That(squad, Is.EqualTo(2));
-            hud.ShowBaseUnderAttack(Time.unscaledTimeAsDouble);
-            Assert.That(Field<TMP_Text>("defenseAlert").transform.parent.gameObject.activeSelf, Is.True);
-            hud.SetGuidanceEnabled(true);
-            Assert.That(guidance.text, Does.Contain("실제 경보").And.Contain("F6"));
+            hud.ApplyPreferences(controls, 100);
+            hud.ShowBaseUnderAttack(10.2);
+            Assert.That(label.text, Is.EqualTo("기지가 공격받고 있습니다."));
+            Assert.That(Field<TMP_Text>("defenseAlert").text, Does.Contain("F6"));
+            AssertFits(label);
+
+            hud.ShowInsufficientCores(16);
+            Assert.That(label.text, Is.EqualTo("기지가 공격받고 있습니다."));
+            hud.TickDefenseAlert(16.25);
+            hud.RefreshBattlefieldAlert(16.25);
+            Assert.That(label.text, Is.EqualTo("원소핵이 부족합니다."));
+            hud.RefreshBattlefieldAlert(19.01);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+
+            hud.ResetHud();
+            hud.Apply(frame);
+            hud.CommandFailed(CommandFailure.InsufficientCores);
+            Assert.That(label.text, Is.EqualTo("원소핵이 부족합니다."));
+            hud.ResetHud();
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+        }
+
+        [Test]
+        public void RepeatedBattlefieldAlertRestartsTheFadeAndItsDisplayTime()
+        {
+            hud.Apply(frame, 10);
+            var panel = Field<RectTransform>("battlefieldAlertPanel");
+            var opacity = panel.GetComponent<CanvasGroup>();
+            var label = Field<TMP_Text>("battlefieldAlert");
+
+            hud.ShowInsufficientCores(10);
+            float initialOpacity = opacity.alpha;
+            Assert.That(initialOpacity, Is.LessThan(1));
+            hud.RefreshBattlefieldAlert(10.5);
+            Assert.That(opacity.alpha, Is.EqualTo(1));
+            hud.ShowInsufficientCores(12.9);
+            Assert.That(label.text, Is.EqualTo("원소핵이 부족합니다."));
+            Assert.That(opacity.alpha, Is.EqualTo(initialOpacity));
+            hud.RefreshBattlefieldAlert(13.1);
+            Assert.That(panel.gameObject.activeSelf, Is.True, "같은 문구를 다시 띄우면 표시 시간도 새로 시작합니다.");
+            hud.RefreshBattlefieldAlert(15.91);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+
+            hud.ShowBaseUnderAttack(16);
+            hud.RefreshBattlefieldAlert(16.5);
+            hud.ShowInsufficientCores(17);
+            Assert.That(label.text, Is.EqualTo("기지가 공격받고 있습니다."));
+            Assert.That(opacity.alpha, Is.EqualTo(1), "하위 경고가 현재 보이는 경고를 다시 재생하지 않습니다.");
+            hud.ShowBaseUnderAttack(17.1);
+            Assert.That(opacity.alpha, Is.EqualTo(initialOpacity));
+
+            Field<ObservatoryUi>("skin").ReduceMotion = true;
+            hud.ShowBaseUnderAttack(17.2);
+            Assert.That(opacity.alpha, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void BattlefieldCombatAlertUsesOwnSquadTicksWithoutWaitingForSpatialData()
+        {
+            var label = Field<TMP_Text>("battlefieldAlert");
+            var panel = Field<RectTransform>("battlefieldAlertPanel");
+            Set("SpatialReady", false);
+            SetCombatTick(1, 100);
+            hud.Apply(frame, 10.1);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."));
+            SetCombatTick(1, 150);
+            Set("Tick", 150L);
+            hud.Apply(frame, 12.9);
+            hud.RefreshBattlefieldAlert(13.2);
+            Assert.That(panel.gameObject.activeSelf, Is.False, "이어지는 공격은 문구를 다시 띄우거나 연장하지 않습니다.");
+            SetCombatTick(1, 180);
+            Set("Tick", 180L);
+            hud.Apply(frame, 15);
+            Assert.That(panel.gameObject.activeSelf, Is.False, "표시가 사라진 뒤에도 이어지는 교전은 한 번만 알립니다.");
+            SetCombatTick(2, 181);
+            Set("Tick", 181L);
+            hud.Apply(frame, 15.1);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."), "다른 분대의 첫 교전에도 알립니다.");
+            hud.RefreshBattlefieldAlert(18.2);
+            SetCombatTick(1, 180 + 6 * rules.TickRate);
+            Set("Tick", 180L + 6L * rules.TickRate);
+            hud.Apply(frame, 21);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."));
+            hud.ResetHud();
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Set("Tick", 1000L);
+            hud.Apply(frame, 22);
+            Assert.That(panel.gameObject.activeSelf, Is.False, "다시 접속했을 때 지난 교전으로 알림을 띄우지 않습니다.");
+            SetCombatTick(1, 1000);
+            hud.Apply(frame, 22);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."));
+
+            hud.ResetBattlefieldCombat(22.5);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            SetCombatTick(1, 990);
+            Set("Tick", 990L);
+            hud.Apply(frame, 22.6);
+            Assert.That(label.text, Is.EqualTo("전투가 발생했습니다."), "승계한 호스트가 이전 틱으로 복원해도 새 교전을 알립니다.");
         }
 
         [Test]
@@ -312,9 +429,9 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void PresentationSettingsExposeGuidanceWithoutRemovingAnyControlBinding()
+        public void PresentationSettingsRemoveOldGuidanceAndKeepControlBindings()
         {
-            var holder = new GameObject("Guidance settings");
+            var holder = new GameObject("Presentation settings");
             holder.transform.SetParent(root.transform, false);
             holder.SetActive(false);
             var screen = holder.AddComponent<ClientSettingsScreen>();
@@ -322,36 +439,9 @@ namespace ElementalLegion.Client.Tests
             var controls = new ControlBindings();
             var ui = new ObservatoryUi(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset"));
             screen.Build(ui, preferences, controls, () => { }, () => { }, _ => { });
-            var choice = (TMP_Dropdown)typeof(ClientSettingsScreen).GetField("guidance", Hidden).GetValue(screen);
-            Assert.That(choice.options[1].text, Is.EqualTo("켜기"));
-            Assert.That(choice.value, Is.EqualTo(preferences.Guidance ? 1 : 0));
+            Assert.That(holder.GetComponentsInChildren<TMP_Text>(true).Any(label => label.text == "조작 안내"), Is.False);
             var keys = (TMP_Text[])typeof(ClientSettingsScreen).GetField("keyLabels", Hidden).GetValue(screen);
-            Assert.That(keys.Length, Is.EqualTo(18));
-            bool previous = preferences.Guidance;
-            choice.value = previous ? 0 : 1;
-            Assert.That(preferences.Guidance, Is.EqualTo(previous), "기존 표현 설정처럼 적용할 때 저장합니다.");
-        }
-
-        [Test]
-        public void GuidanceDefaultsOnAndLoadsAnOffPreferenceWithoutChangingExistingKeys()
-        {
-            const string key = "ElementalLegion.Guidance";
-            bool existed = PlayerPrefs.HasKey(key);
-            int previous = PlayerPrefs.GetInt(key);
-            string controls = PlayerPrefs.GetString("ElementalLegion.Controls");
-            try
-            {
-                PlayerPrefs.DeleteKey(key);
-                Assert.That(new ClientPreferences().Guidance, Is.True);
-                PlayerPrefs.SetInt(key, 0);
-                Assert.That(new ClientPreferences().Guidance, Is.False);
-                Assert.That(PlayerPrefs.GetString("ElementalLegion.Controls"), Is.EqualTo(controls));
-                Assert.That(ControlBindings.Count, Is.EqualTo(18));
-            }
-            finally
-            {
-                if (existed) PlayerPrefs.SetInt(key, previous); else PlayerPrefs.DeleteKey(key);
-            }
+            Assert.That(keys.Length, Is.EqualTo(ControlBindings.Count));
         }
 
         [Test]
@@ -422,6 +512,15 @@ namespace ElementalLegion.Client.Tests
 
         private static BuildingView Base(int owner, float health, float maximum) =>
             new BuildingView(owner, owner, BuildingKind.Base, new Point(100), 6, health, maximum, -1, 0);
+
+        private void SetCombatTick(byte squad, long tick)
+        {
+            SquadView[] squads = Buffer<SquadView>("SquadBuffer");
+            SquadView previous = squads[squad - 1];
+            squads[squad - 1] = new SquadView(squad, previous.Position, previous.Direction, previous.Heading, previous.Destination,
+                previous.Order, previous.AppliedSequence, previous.JoinedCount, previous.ReinforcingCount, previous.ReservedPopulation,
+                previous.MovementRevision, lastCombatTick: tick);
+        }
 
         private static NetworkEvent Pickup(ulong serial, int owner, int amount, int collector = 0, bool spatial = true, bool produced = false)
         {

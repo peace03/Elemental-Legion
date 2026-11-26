@@ -88,6 +88,7 @@ public static class WorldSaveMigration
                             current["DataHash"] = targetRules.DataHash;
                         else
                             throw new InvalidDataException("저장 스키마와 게임 데이터가 지원하는 이관 범위에 맞지 않습니다.");
+                        WorldCheckpointUpgrade.ClampNeutralRespawnWait((JObject)payload["World"]!, sourceData, targetRules);
                         wrapper["DataHash"] = targetRules.DataHash;
                         WriteMigration(written, wrapper);
                         break;
@@ -146,10 +147,12 @@ public static class WorldSaveMigration
 
     private static void RemoveCompatibleSettings(JObject data)
     {
-        // 탐색 설정과 새 처치의 처리 방식은 기존 핵·후보의 타이머를 바꾸지 않는다.
+        // 맵 크기와 개체는 저장한 값을 유지한다. 중립 재생성 대기는 새 상한을 넘을 때만 줄인다.
         foreach (string path in new[] { "neutral.walkSpacingSeconds", "economy.mapCoreWalkSpacingSeconds", "mainWorldLayout.openingRouteSeconds",
                      "economy.opening.explorationBundlesPerMinute",
-                     "economy.opening.explorationCoreLifetimeSeconds", "economy.pvpRecovery.instant" })
+                     "economy.opening.explorationCoreLifetimeSeconds", "economy.pvpRecovery.instant",
+                     "legion.evacuation.minimumDistance", "construction.demolitionRefundRatio", "world.roomMapSizeAtTwoPlayers",
+                     "neutral.respawnSeconds", "neutral.energyNeutralsOnlyInCenter" })
             data.SelectToken(path)?.Parent?.Remove();
     }
 
@@ -183,7 +186,7 @@ public static class WorldSaveMigration
         RemoveCompatibleSettings(after);
         RemoveMainWorldAdditions(before);
         RemoveMainWorldAdditions(after);
-        string[] changed = ["_meta", QuickTransferCountPath, "world.roomMapSizeAtTwoPlayers",
+        string[] changed = ["_meta", QuickTransferCountPath,
             "buildings.collector.production", "facilityUpgrades", "population.max"];
         foreach (string path in changed)
         {

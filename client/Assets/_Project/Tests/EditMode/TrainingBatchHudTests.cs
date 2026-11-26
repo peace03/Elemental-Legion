@@ -13,6 +13,7 @@ using NUnit.Framework;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
@@ -55,6 +56,99 @@ namespace ElementalLegion.Client.Tests
 
         [TearDown]
         public void TearDown() => Object.DestroyImmediate(root);
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EveryVisibleTrainingElementShowsItsPriceBeforeSelection(bool tactical)
+        {
+            if (tactical)
+            {
+                Object.DestroyImmediate(root);
+                BuildHud(tactical: true);
+            }
+
+            var buttons = Field<Button[]>("train");
+            var tabs = Field<Button[]>("trainingTabs");
+            int quantity = 1;
+            void AssertPrices(ElementGroup group, FacilityUpgradeBranch branch = FacilityUpgradeBranch.None, int rank = 0)
+            {
+                for (int index = 0; index < buttons.Length; index++)
+                {
+                    var element = rules.Elements[index];
+                    if (element.Group != group) continue;
+                    Assert.That(buttons[index].gameObject.activeInHierarchy, Is.True, element.Id);
+                    var price = buttons[index].transform.Find("Training price");
+                    Assert.That(price, Is.Not.Null, element.Id);
+                    var icon = price.Find("Core icon")?.GetComponent<TacticalUiGlyph>();
+                    Assert.That(icon, Is.Not.Null, element.Id);
+                    Assert.That(icon.raycastTarget, Is.False);
+                    var label = price.Find("Training cost").GetComponent<TMP_Text>();
+                    long expected = (long)rules.TrainingCost(index, frame.MainElement, branch, rank) * quantity;
+                    Assert.That(label.text, Is.EqualTo(expected.ToString("N0")), element.Id);
+                    Assert.That(label.raycastTarget, Is.False);
+                }
+            }
+
+            AssertPrices(ElementGroup.Nature);
+            if (!tactical)
+            {
+                quantity = 4;
+                Field<Button[]>("trainingQuantities")[quantity - 1].onClick.Invoke();
+                AssertPrices(ElementGroup.Nature);
+            }
+
+            tabs[(int)ElementGroup.Energy].onClick.Invoke();
+            AssertPrices(ElementGroup.Energy);
+            var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
+            buildings[1] = new BuildingView(2, 1, BuildingKind.EnergyForge, default, 1, 100, 100,
+                -1, 0, 0, FacilityUpgradeBranch.A, 3);
+            hud.Apply(frame);
+            AssertPrices(ElementGroup.Energy, FacilityUpgradeBranch.A, 3);
+
+            buildings[1] = default;
+            hud.Apply(frame);
+            AssertPrices(ElementGroup.Energy);
+        }
+
+        [Test]
+        public void UnavailableTacticalTrainingFeedbackExpiresAndReappearsOnEveryClick()
+        {
+            Object.DestroyImmediate(root);
+            BuildHud(tactical: true);
+            typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 0);
+            hud.Apply(frame);
+            int orders = 0;
+            hud.TrainRequested += (_, _, _) => orders++;
+            var water = Field<Button[]>("train")[rules.ElementIndex("water")];
+            var feedback = Field<TMP_Text>("feedback");
+            var opacity = feedback.GetComponent<CanvasGroup>();
+            var click = new PointerEventData(null) { button = PointerEventData.InputButton.Left };
+
+            water.OnPointerClick(click);
+            Assert.That(feedback.text, Is.EqualTo("미해금 · 양성소 필요"));
+            float initialOpacity = opacity.alpha;
+            Assert.That(initialOpacity, Is.LessThan(1));
+            hud.TickHudFeedback(Field<double>("feedbackShownAt") + Field<float>("messageRevealSeconds") + .01);
+            Assert.That(opacity.alpha, Is.EqualTo(1));
+
+            water.OnPointerClick(click);
+            Assert.That(feedback.text, Is.EqualTo("미해금 · 양성소 필요"));
+            Assert.That(opacity.alpha, Is.EqualTo(initialOpacity));
+            double expires = Field<double>("feedbackUntil");
+            hud.TickHudFeedback(expires - .01);
+            Assert.That(feedback.text, Is.EqualTo("미해금 · 양성소 필요"));
+            hud.TickHudFeedback(expires);
+            Assert.That(feedback.text, Is.Empty);
+            Assert.That(orders, Is.Zero);
+
+            hud.ShowMigrationNotice(true);
+            hud.TickHudFeedback(Field<double>("feedbackShownAt") + Field<float>("battlefieldAlertSeconds") + 1);
+            hud.ShowMigrationNotice(true);
+            Assert.That(feedback.text, Is.EqualTo("연결 복구 중…"));
+            Assert.That(opacity.alpha, Is.EqualTo(1));
+            hud.ShowMigrationNotice(false);
+            Assert.That(feedback.text, Is.Empty);
+        }
 
         [Test]
         public void DefaultAndEveryBatchTargetReachTheNetworkWithoutChangingPopulation()
@@ -115,7 +209,13 @@ namespace ElementalLegion.Client.Tests
             Assert.That(Field<TMP_Text[]>("labels")[0].text, Does.Contain("주력"));
             Assert.That(text, Does.Contain("근접"));
             Set("CoreBalance", cost - 1); hud.Apply(frame);
-            Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
+            var confirm = Field<Button>("trainingConfirm");
+            int orders = 0;
+            hud.TrainRequested += (_, _, _) => orders++;
+            Assert.That(confirm.interactable, Is.True);
+            confirm.OnPointerClick(new PointerEventData(null) { button = PointerEventData.InputButton.Left });
+            Assert.That(orders, Is.Zero);
+            Assert.That(Field<TMP_Text>("battlefieldAlert").text, Is.EqualTo("원소핵이 부족합니다."));
             Set("CoreBalance", cost); Set("Population", 97); hud.Apply(frame);
             Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
             Set("Population", 96); hud.Apply(frame);
@@ -223,9 +323,18 @@ namespace ElementalLegion.Client.Tests
             Canvas.ForceUpdateCanvases();
             hud.ApplyPreferences(new ElementalLegion.Client.Input.ControlBindings(), 110);
             Field<Button[]>("trainingQuantities")[3].onClick.Invoke();
+            Canvas.ForceUpdateCanvases();
             foreach (TMP_Text label in Field<TMP_Text[]>("labels"))
                 Assert.That(label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity).y,
                     Is.LessThanOrEqualTo(label.rectTransform.rect.height), label.text);
+            foreach (Button button in Field<Button[]>("train"))
+            {
+                if (!button.gameObject.activeInHierarchy) continue;
+                var price = button.transform.Find("Training price/Training cost").GetComponent<TMP_Text>();
+                price.ForceMeshUpdate();
+                Assert.That(price.rectTransform.rect.width, Is.GreaterThan(0), price.text);
+                Assert.That(price.isTextTruncated, Is.False, price.text);
+            }
             Assert.That(((RectTransform)Field<ScrollRect>("trainingQueueScroll").transform).rect.height, Is.GreaterThan(28));
         }
 
@@ -282,7 +391,8 @@ namespace ElementalLegion.Client.Tests
             squads[3] = garrison;
             Set("CoreBalance", (long)rules.TrainingCost(water, frame.MainElement) - 1);
             hud.Apply(frame);
-            buttons[water].onClick.Invoke();
+            buttons[water].OnPointerClick(new PointerEventData(null) { button = PointerEventData.InputButton.Left });
+            Assert.That(Field<TMP_Text>("battlefieldAlert").text, Is.EqualTo("원소핵이 부족합니다."));
             Assert.That(requests, Has.Count.EqualTo(2), "핵이 부족하면 새 주문을 보내지 않습니다.");
 
             Set("CoreBalance", 999);

@@ -3,12 +3,153 @@ using System.Reflection;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace ElementalLegion.Tests;
 
 public sealed class FacilityProgressionTests
 {
+    [Fact]
+    public void DemolitionRefundsHalfOfConstructionAndAllPaidRanksAfterSave()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 3);
+        Apply(world, SimCommand.Build(1, BuildingKind.Collector, 216, 200));
+        BuildingState facility = State(world).Buildings.Single(building => building.Kind == BuildingKind.Collector);
+        StepUntil(world, facility.ConstructionEndTick);
+        Apply(world, SimCommand.UpgradeFacility(2, facility.Id, FacilityUpgradeBranch.B, 1));
+        Apply(world, SimCommand.UpgradeFacility(3, facility.Id, FacilityUpgradeBranch.B, 2));
+        Apply(world, SimCommand.UpgradeFacility(4, facility.Id, FacilityUpgradeBranch.B, 2), CommandFailure.Busy);
+        facility.Health = 1;
+
+        long paid = 2000 - world.GetView(1).CoreBalance;
+        Assert.Equal(129, paid);
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        Assert.Equal(paid, (long)saved["Buildings"]!.Single(b => (int)b["Id"]! == facility.Id)["PaidCores"]!);
+        world = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
+        Assert.True(world.TryResumeGhost(1));
+        long balance = world.GetView(1).CoreBalance;
+        Apply(world, SimCommand.Demolish(1, facility.Id));
+        Assert.False(State(world).BuildingById.ContainsKey(facility.Id));
+        Assert.Equal(balance + 64, world.GetView(1).CoreBalance);
+        Apply(world, SimCommand.Demolish(2, facility.Id), CommandFailure.InvalidPlacement);
+        Assert.Equal(balance + 64, world.GetView(1).CoreBalance);
+        Apply(world, SimCommand.Build(3, BuildingKind.Collector, 216, 200));
+    }
+
+    [Fact]
+    public void DemolitionDuringConstructionRefundsRoundedDownAndAllowsTheSameTypeAgain()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 4);
+        WorldState state = State(world);
+        int initialCount = state.PlayerById[1].BuildingCount;
+        Apply(world, SimCommand.Build(1, BuildingKind.Dome, 0, 0));
+        BuildingState dome = state.Buildings.Single(building => building.Kind == BuildingKind.Dome);
+        Assert.True(dome.IsUnderConstruction);
+        long balance = world.GetView(1).CoreBalance;
+
+        Apply(world, SimCommand.Demolish(2, dome.Id));
+        Assert.Equal(balance + 37, world.GetView(1).CoreBalance);
+        Assert.False(state.BuildingById.ContainsKey(dome.Id));
+        Assert.Null(state.PlayerById[1].Dome);
+
+        Apply(world, SimCommand.Build(3, BuildingKind.Dome, 0, 0));
+        dome = state.Buildings.Single(building => building.Kind == BuildingKind.Dome);
+        StepUntil(world, dome.ConstructionEndTick);
+        Assert.Same(dome, state.PlayerById[1].Dome);
+        Apply(world, SimCommand.Demolish(4, dome.Id));
+        Assert.Null(state.PlayerById[1].Dome);
+        Assert.Equal(initialCount, state.PlayerById[1].BuildingCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FreeOpeningForgeOnlyRefundsPaidUpgradeEvenForOldSaves(bool oldSave)
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 2);
+        BuildingState forge = State(world).Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        Apply(world, SimCommand.UpgradeFacility(1, forge.Id, FacilityUpgradeBranch.B, 1));
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        if (oldSave) ((JObject)saved["Buildings"]!.Single(b => (int)b["Id"]! == forge.Id)).Remove("PaidCores");
+        world = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
+        Assert.True(world.TryResumeGhost(1));
+
+        Apply(world, SimCommand.Demolish(1, forge.Id));
+        Assert.Equal(2000 - 25 + 12, world.GetView(1).CoreBalance);
+        Assert.False(State(world).PlayerById[1].NatureForge);
+    }
+
+    [Fact]
+    public void OldSaveRefundsTheForgeRebuiltOnTheFreeOpeningForgeSite()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 3);
+        WorldState state = State(world);
+        BuildingState opening = state.Buildings.Single(building => building.Kind == BuildingKind.EnergyForge);
+        opening.Health = 0;
+        world.Step();
+        Apply(world, SimCommand.Build(1, BuildingKind.EnergyForge, (int)opening.Position.X, (int)opening.Position.Y));
+        BuildingState replacement = state.Buildings.Single(building => building.Kind == BuildingKind.EnergyForge);
+        Assert.Equal(opening.Position, replacement.Position);
+        StepUntil(world, replacement.ConstructionEndTick);
+
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        ((JObject)saved["Buildings"]!.Single(b => (int)b["Id"]! == replacement.Id)).Remove("PaidCores");
+        world = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
+        Assert.True(world.TryResumeGhost(1));
+        Apply(world, SimCommand.Demolish(1, replacement.Id));
+        Assert.Equal(2000 - 55 + 27, world.GetView(1).CoreBalance);
+    }
+
+    [Fact]
+    public void DemolitionChecksOwnershipAndProtectsTheCoreAndRuins()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 4, secondPlayer: true);
+        WorldState state = State(world);
+        BuildingState forge = state.Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        BuildingState core = state.Buildings.Single(building => building.Kind == BuildingKind.Base && building.OwnerId == 1);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.Demolish(1, forge.Id)));
+        world.Step();
+        Assert.Contains(world.GetView(2).Events, item => item.Kind == SimEventKind.CommandRejected &&
+            item.Sequence == 1 && item.Detail == (int)CommandFailure.InvalidPlacement);
+        Assert.Equal(2000, world.GetView(2).CoreBalance);
+
+        Apply(world, SimCommand.Demolish(1, core.Id), CommandFailure.InvalidPlacement);
+        forge.Abandoned = true;
+        Apply(world, SimCommand.Demolish(2, forge.Id), CommandFailure.InvalidPlacement);
+        Assert.Same(core, state.BuildingById[core.Id]);
+        Assert.Same(forge, state.BuildingById[forge.Id]);
+        Assert.Equal(2000, world.GetView(1).CoreBalance);
+    }
+
+    [Fact]
+    public void DemolishingAForgeKeepsOnlyTrainingSupportedBySurvivingForges()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 4);
+        WorldState state = State(world);
+        PlayerState player = state.PlayerById[1];
+        BuildingState forge = state.Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(1, "water", 2, 1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(2, "light", 1, 1)));
+        world.Step();
+        Assert.Equal(3, player.TrainingQueue.Count);
+        int waitingCost = player.TrainingQueue[1].Cost;
+        long balance = player.Cores;
+
+        Apply(world, SimCommand.Demolish(3, forge.Id));
+        Assert.False(player.NatureForge);
+        Assert.True(player.EnergyForge);
+        Assert.Equal(rules.ElementIndex("light"), Assert.Single(player.TrainingQueue).Element);
+        Assert.True(player.TrainingEndTick > state.Tick);
+        Assert.Equal(balance + waitingCost, player.Cores);
+    }
+
     [Fact]
     public void BaseLevelsUnlockOneRankAtATimeAndStopAtPopulation300()
     {

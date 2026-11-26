@@ -44,11 +44,15 @@ namespace ElementalLegion.Shared.Sim
             if (reach < 0 || position.X < radius || position.Y < radius || position.X > rules.MapSize - radius ||
                 position.Y > rules.MapSize - radius || Vector2.DistanceSquared(position, player.BasePosition) > reach * reach)
                 return CommandFailure.InvalidPlacement;
-            if (kind != BuildingKind.Dome && Occupied(world, position, radius)) return CommandFailure.InvalidPlacement;
+            Vector2[] adjustedSlots = null;
+            if (kind != BuildingKind.Dome && (Occupied(world, position, radius) ||
+                !RecallSystem.TryPlanConstruction(world, player, position, radius, out adjustedSlots)))
+                return CommandFailure.InvalidPlacement;
 
             player.SpendCores(cost);
             long duration = rules.BuildingConstructionTicks(kind);
-            world.AddBuilding(player, kind, position, command.TowerElement, duration == 0 ? 0 : world.Tick + duration);
+            world.AddBuilding(player, kind, position, command.TowerElement, duration == 0 ? 0 : world.Tick + duration, paidCores: cost);
+            if (adjustedSlots != null) player.RecallArrivalSlots = Array.AsReadOnly(adjustedSlots);
             return CommandFailure.None;
         }
 
@@ -68,10 +72,34 @@ namespace ElementalLegion.Shared.Sim
             {
                 BuildingState building = world.Buildings[index];
                 if (building.OwnerId != player.Id || !building.IsUnderConstruction) continue;
-                player.GainCores(world.Rules.BuildingCost(building.Kind));
+                player.GainCores(building.PaidCores);
                 world.BuildingById.Remove(building.Id);
                 world.Buildings.RemoveAt(index);
             }
+        }
+
+        internal static bool ValidDemolitionIntent(SimCommand command) => command.BuildingId > 0;
+
+        internal static CommandFailure Demolish(WorldState world, PlayerState player, SimCommand command)
+        {
+            if (player.BaseDestroyed || player.GhostEndTick != 0 ||
+                !world.BuildingById.TryGetValue(command.BuildingId, out BuildingState building) ||
+                building.OwnerId != player.Id || building.Kind == BuildingKind.Base || building.Health <= 0 || building.Abandoned)
+                return CommandFailure.InvalidPlacement;
+
+            int index = world.Buildings.IndexOf(building);
+            long refund = (long)decimal.Floor(building.PaidCores * world.Rules.DemolitionRefundRatio);
+            // 다음 이동에서 제거한 건물을 표적이나 우회 장애물로 사용하지 않게 한다.
+            foreach (UnitState unit in world.Units)
+            {
+                if (unit.BuildingTarget == building) unit.BuildingTarget = null;
+                if (unit.Detour != building) continue;
+                unit.Detour = null;
+                unit.DetourSide = 0;
+            }
+            PlayerLifecycle.RemoveFacility(world, player, index);
+            player.GainCores(refund);
+            return CommandFailure.None;
         }
 
         internal static CommandFailure Upgrade(WorldState world, PlayerState player)
@@ -104,6 +132,7 @@ namespace ElementalLegion.Shared.Sim
             if (player.Cores < upgrade.Cost) return CommandFailure.InsufficientCores;
 
             player.SpendCores(upgrade.Cost);
+            building.PaidCores += upgrade.Cost;
             building.UpgradeBranch = command.UpgradeBranch;
             building.UpgradeRank = command.TargetRank;
             if (building.Kind == BuildingKind.Collector && building.UpgradeBranch == FacilityUpgradeBranch.A)
@@ -118,7 +147,7 @@ namespace ElementalLegion.Shared.Sim
 
         private static bool Occupied(WorldState world, Vector2 position, float radius)
         {
-            if (RecallSystem.Reserved(world, position, radius) || world.MapLayout?.OverlapsObstacle(position, radius) == true) return true;
+            if (world.MapLayout?.OverlapsObstacle(position, radius) == true) return true;
             foreach (BuildingState building in world.Buildings)
             {
                 float clearance = building.Radius + radius;

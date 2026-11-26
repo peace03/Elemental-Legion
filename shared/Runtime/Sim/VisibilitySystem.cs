@@ -61,13 +61,13 @@ namespace ElementalLegion.Shared.Sim
                 view.FocusAnchor = player.FocusAnchor;
                 view.RecallSquad = player.RecallSquad; view.RecallEndTick = player.RecallEndTick;
                 view.RecallReadyTick = player.RecallReadyTick; view.RecallArrivalSlots = player.RecallArrivalSlots;
-                view.Evacuation = new EvacuationView(player.ScoutedRetreatSites, player.RaidWarningEndTick, player.SiegeEndTick,
-                    player.EvacuationSite, player.EvacuationEndTick, player.EvacuationUsed);
+                view.Evacuation = new EvacuationView(player.RaidWarningEndTick, player.SiegeEndTick,
+                    player.EvacuationEndTick, player.EvacuationUsed);
                 foreach (SquadState squad in player.Squads)
                 {
                     view.SquadBuffer[squad.Id - 1] = new SquadView(squad.Id, squad.Position, squad.Direction, squad.Heading, squad.Destination,
                         squad.Order, squad.AppliedSequence, joined[squadOffset + squad.Id - 1], reinforcing[squadOffset + squad.Id - 1],
-                        TrainingSystem.ReservedFor(player, squad.Id), squad.MovementRevision);
+                        TrainingSystem.ReservedFor(player, squad.Id), squad.MovementRevision, squad.LastCombatTick);
                 }
                 view.BasePosition = player.BasePosition; view.Population = player.Population; view.PopulationCap = player.PopulationCap;
                 view.OwnBuildingCount = player.BuildingCount; view.BattleWins = player.BattleWins; view.Standings = world.StandingView;

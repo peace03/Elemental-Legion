@@ -117,10 +117,15 @@ namespace ElementalLegion.Shared.Sim
                     if (squad.FormationDirty)
                     {
                         squad.Units.Sort(CompareSlots);
-                        int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(squad.Units.Count)));
-                        int rows = (squad.Units.Count + columns - 1) / columns;
-                        for (int i = 0; i < squad.Units.Count; i++)
-                            squad.Units[i].Slot = new Vector2(i % columns - (columns - 1) * 0.5f, (rows - 1) * 0.5f - i / columns) * world.Rules.SlotSpacing;
+                        int count = squad.Units.Count;
+                        int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(count)));
+                        int rows = (count + columns - 1) / columns;
+                        for (int i = 0; i < count; i++)
+                        {
+                            int row = i / columns;
+                            int rowWidth = Math.Min(columns, count - row * columns);
+                            squad.Units[i].Slot = new Vector2(i % columns - (rowWidth - 1) * 0.5f, (rows - 1) * 0.5f - row) * world.Rules.SlotSpacing;
+                        }
                         squad.FormationDirty = false;
                     }
                     Vector2 right = new Vector2(squad.Heading.Y, -squad.Heading.X);
@@ -265,7 +270,12 @@ namespace ElementalLegion.Shared.Sim
                 if (unit.Separation == Vector2.Zero) continue;
                 Vector2 destination = StepTowards(unit.MoveStart, unit.Position + unit.Separation, unit.MoveStep);
                 if (unit.SquadId == 4 && !unit.IsReinforcing) destination = SquadSystem.ClampGuardPosition(world, player, destination);
-                unit.Position = MovePoint(world, unit.MoveStart, destination);
+                Vector2 separated = MovePoint(world, unit.MoveStart, destination, out BuildingState obstacle);
+                // 자리에 도착하기 전에는 건물 앞에서 간격 보정으로 확보한 진행을 되돌리지 않는다.
+                if ((obstacle == null && unit.Detour == null) ||
+                    (!unit.IsReinforcing && Vector2.DistanceSquared(unit.MoveStart, unit.Home) <= Square(unit.MoveStep)) ||
+                    Vector2.Dot(separated - unit.Position, unit.Position - unit.MoveStart) >= 0)
+                    unit.Position = separated;
                 unit.Separation = Vector2.Zero;
             }
         }
@@ -279,8 +289,8 @@ namespace ElementalLegion.Shared.Sim
         {
             Vector2 start = unit.Position;
             destination = ClampToMap(world, destination);
-            bool guard = unit.SquadId == 4 && !unit.IsReinforcing && unit.OwnerId >= 0;
-            if (guard) destination = SquadSystem.ClampGuardPosition(world, world.PlayerById[unit.OwnerId], destination);
+            PlayerState guard = unit.SquadId == 4 && !unit.IsReinforcing && unit.OwnerId >= 0 ? world.PlayerById[unit.OwnerId] : null;
+            if (guard != null) destination = SquadSystem.ClampGuardPosition(world, guard, destination);
             float step = unit.MoveStep;
             BuildingState obstacle = unit.Detour;
             Vector2 offset = destination - start;
@@ -298,13 +308,15 @@ namespace ElementalLegion.Shared.Sim
             Vector2 tangent = Perpendicular(normal) * unit.DetourSide;
             // 한 틱 이동분만큼 벽에서 여유를 두면 접선 이동이 연속해서 원에 걸리지 않는다.
             Vector2 edge = obstacle.Position + normal * (obstacle.Radius + step);
-            Vector2 next = MovePoint(world, start, StepTowards(start, edge + tangent * step, step));
-            if (guard) next = MovePoint(world, start, SquadSystem.ClampGuardPosition(world, world.PlayerById[unit.OwnerId], next));
+            Vector2 next = MoveAlongObstacle(world, guard, start, edge, tangent, step, out BuildingState blocker);
+            // 맞닿은 건물이 만드는 틈으로 들어가다가 갇히면 두 건물의 바깥쪽으로 돈다.
+            bool closedGap = blocker != null && blocker != obstacle &&
+                Vector2.DistanceSquared(obstacle.Position, blocker.Position) <= Square(obstacle.Radius + blocker.Radius) &&
+                Vector2.Dot(blocker.Position - start, tangent) > 0;
             // 맵 경계나 이웃 건물이 선택한 쪽을 막으면 반대쪽을 검사한다.
-            if (Vector2.Dot(next - start, tangent) <= 0)
+            if (closedGap || Vector2.Dot(next - start, tangent) <= 0)
             {
-                Vector2 reverse = MovePoint(world, start, StepTowards(start, edge - tangent * step, step));
-                if (guard) reverse = MovePoint(world, start, SquadSystem.ClampGuardPosition(world, world.PlayerById[unit.OwnerId], reverse));
+                Vector2 reverse = MoveAlongObstacle(world, guard, start, edge, -tangent, step, out _);
                 if (Vector2.Dot(reverse - start, tangent) < 0)
                 {
                     next = reverse;
@@ -312,6 +324,20 @@ namespace ElementalLegion.Shared.Sim
                 }
             }
             unit.Position = next;
+        }
+
+        private static Vector2 MoveAlongObstacle(WorldState world, PlayerState guard, Vector2 start, Vector2 edge, Vector2 tangent, float step,
+            out BuildingState blocker)
+        {
+            Vector2 next = MovePoint(world, start, StepTowards(start, edge + tangent * step, step), out blocker);
+            if (guard != null) next = MovePoint(world, start, SquadSystem.ClampGuardPosition(world, guard, next));
+            if (Vector2.Dot(next - start, tangent) > 0) return next;
+
+            // 벽에서 벌어지면 이웃 건물에 걸리는 통로에서는 현재 위치의 접선으로 이동한다.
+            Vector2 destination = start + tangent * step;
+            if (guard != null) destination = SquadSystem.ClampGuardPosition(world, guard, destination);
+            Vector2 slide = MovePoint(world, start, destination);
+            return Vector2.Dot(slide - start, tangent) > 0 ? slide : next;
         }
 
         private static Vector2 ResolveSlot(WorldState world, Vector2 center, Vector2 slot)

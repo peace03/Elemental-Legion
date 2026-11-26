@@ -67,7 +67,8 @@ namespace ElementalLegion.Shared.Sim
                 {
                     Id = player.Id, Nickname = player.Nickname, ColorId = player.ColorId, Slot = player.Slot, MainElement = player.MainElement,
                     BaseLevel = player.BaseLevel, BasePosition = player.BasePosition, LegionPosition = player.LegionPosition,
-                    SettlementRegionId = player.SettlementRegionId,
+                    // 구형 전장에서 철수하기 전에는 본진 좌표만으로 정착 권역을 복원할 수 있다.
+                    SettlementRegionId = world.MapLayout == null && !player.EvacuationUsed ? 0 : player.SettlementRegionId,
                     Heading = player.Heading, Cores = player.Cores, GhostEndTick = player.GhostEndTick,
                     BattleWins = player.BattleWins, Trained = player.TrainedCount, Converted = player.ConvertedCount,
                     JourneyTotal = new JourneyData(player.JourneyTotal), JourneyAcknowledged = new JourneyData(player.JourneyAcknowledged),
@@ -75,8 +76,7 @@ namespace ElementalLegion.Shared.Sim
                     TrainingStartTick = player.TrainingStartTick, TrainingEndTick = player.TrainingEndTick,
                     TrainingPausedAtTick = player.TrainingPausedAtTick, NextTrainingOrderId = player.NextTrainingOrderId,
                     NextDefenseAlarmTick = player.NextDefenseAlarmTick,
-                    ScoutedRetreatSites = player.ScoutedRetreatSites, RaidWarningEndTick = player.RaidWarningEndTick,
-                    SiegeEndTick = player.SiegeEndTick, EvacuationSite = player.EvacuationSite,
+                    RaidWarningEndTick = player.RaidWarningEndTick, SiegeEndTick = player.SiegeEndTick,
                     EvacuationEndTick = player.EvacuationEndTick, EvacuationSequence = player.EvacuationSequence,
                     EvacuationUsed = player.EvacuationUsed,
                     FocusAnchor = player.FocusAnchor, Squads = CaptureSquads(player),
@@ -128,7 +128,8 @@ namespace ElementalLegion.Shared.Sim
                     NextProductionTick = building.NextProductionTick, ProductionPausedAtTick = building.ProductionPausedAtTick,
                     ConstructionEndTick = building.ConstructionEndTick, KillerOwner = building.KillerOwner,
                     KillerSource = building.KillerSource, KillerElement = building.KillerElement, KillerSquad = building.KillerSquad,
-                    FreeOrigin = building.FreeOrigin, Abandoned = building.Abandoned
+                    FreeOrigin = building.FreeOrigin, Abandoned = building.Abandoned,
+                    PaidCores = building.Kind == BuildingKind.Base ? (long?)null : building.PaidCores
                 };
             }
             for (int index = 0; index < snapshot.Cores.Length; index++)
@@ -253,7 +254,8 @@ namespace ElementalLegion.Shared.Sim
                     (saved.GhostEndTick == 0 || saved.GhostEndTick >= Tick &&
                         (saved.GhostEndTick - Tick <= rules.GhostDecayTicks || Tick == 0 && saved.GhostEndTick == 1)), "플레이어");
                 int colorId = saved.ColorId ?? 0;
-                Check(saved.SettlementRegionId >= 0 && saved.SettlementRegionId <= (world.MapLayout?.RetreatSites.Count ?? 0), "정착 권역");
+                int settlementRegions = world.MapLayout?.RetreatSites.Count ?? Ecology?.Sites?.Length ?? 0;
+                Check(saved.SettlementRegionId >= 0 && saved.SettlementRegionId <= settlementRegions, "정착 권역");
                 Check(saved.JourneyTotal != null && saved.JourneyAcknowledged != null, "여정 결과 누락");
                 JourneyTotals total = saved.JourneyTotal.Restore(), acknowledged = saved.JourneyAcknowledged.Restore();
                 Check(total.Contains(acknowledged), "여정 확인 기준");
@@ -271,8 +273,7 @@ namespace ElementalLegion.Shared.Sim
                     Cores = saved.Cores, GhostEndTick = saved.GhostEndTick, BattleWins = saved.BattleWins, NextDefenseAlarmTick = saved.NextDefenseAlarmTick,
                     TrainedCount = saved.Trained, ConvertedCount = saved.Converted, GarrisonArrivals = saved.GarrisonArrivals,
                     JourneyTotal = total, JourneyAcknowledged = acknowledged,
-                    ScoutedRetreatSites = saved.ScoutedRetreatSites, RaidWarningEndTick = saved.RaidWarningEndTick,
-                    SiegeEndTick = saved.SiegeEndTick, EvacuationSite = saved.EvacuationSite,
+                    RaidWarningEndTick = saved.RaidWarningEndTick, SiegeEndTick = saved.SiegeEndTick,
                     EvacuationEndTick = saved.EvacuationEndTick, EvacuationSequence = saved.EvacuationSequence,
                     EvacuationUsed = saved.EvacuationUsed,
                     PopulationCap = rules.PopulationCap(saved.BaseLevel), Vision = new VisionGrid(rules.MapSize, rules.CellSize)
@@ -334,35 +335,37 @@ namespace ElementalLegion.Shared.Sim
                 }
                 slots = (Vector2[])slots.Clone();
                 player.RecallArrivalSlots = Array.AsReadOnly(slots);
-                ValidateEvacuation(world, player);
+                ValidateEvacuation(world, player, saved);
             }
         }
 
-        private static void ValidateEvacuation(WorldState world, PlayerState player)
+        private static void ValidateEvacuation(WorldState world, PlayerState player, PlayerData saved)
         {
             int count = world.MapLayout?.RetreatSites.Count ?? 0;
-            Check(player.ScoutedRetreatSites >> count == 0 &&
-                player.RaidWarningEndTick >= 0 && player.RaidWarningEndTick <= world.Tick + world.Rules.SiegeWarningTicks &&
+            bool legacyCast = saved.EvacuationSite != 0;
+            Check(saved.ScoutedRetreatSites >> count == 0 && (!legacyCast ||
+                (saved.EvacuationSite > 0 && saved.EvacuationSite <= count && player.RaidWarningEndTick != 0 &&
+                 (saved.ScoutedRetreatSites & (1UL << (saved.EvacuationSite - 1))) != 0 && player.EvacuationEndTick != 0)),
+                "이전 양자 철수 정찰");
+            Check(player.RaidWarningEndTick >= 0 && player.RaidWarningEndTick <= world.Tick + world.Rules.SiegeWarningTicks &&
                 player.SiegeEndTick >= 0 && player.SiegeEndTick <= world.Tick + world.Rules.DefenseAlarmRepeatTicks &&
-                (player.RaidWarningEndTick != 0 ? count > 0 : !player.EvacuationUsed && player.SiegeEndTick == 0), "공성 예고 및 정찰");
-            Check(player.EvacuationSite == 0 ? player.EvacuationEndTick == 0 && player.EvacuationSequence == 0 :
-                player.GhostEndTick == 0 && player.RecallSquad == 0 && !player.EvacuationUsed && player.RaidWarningEndTick != 0 &&
-                player.EvacuationSite > 0 && player.EvacuationSite <= count &&
-                (player.ScoutedRetreatSites & EvacuationSystem.SiteMask(player.EvacuationSite)) != 0 &&
-                player.EvacuationSequence > 0 && player.EvacuationEndTick > world.Tick &&
-                player.EvacuationEndTick <= world.Tick + world.Rules.EvacuationCastTicks, "양자 철수 타이머");
+                (player.RaidWarningEndTick != 0 ? world.MapLayout != null : player.SiegeEndTick == 0), "공성 예고");
+            Check(player.EvacuationEndTick == 0 ? player.EvacuationSequence == 0 :
+                (world.Rules.EvacuationMinimumDistance > 0 || legacyCast) && player.GhostEndTick == 0 &&
+                player.RecallSquad == 0 && !player.EvacuationUsed && player.EvacuationSequence > 0 &&
+                player.EvacuationEndTick > world.Tick && player.EvacuationEndTick <= world.Tick + world.Rules.EvacuationCastTicks,
+                "양자 철수 타이머");
             if (!player.EvacuationUsed) return;
-            Check(player.RaidWarningEndTick <= world.Tick, "양자 철수 완료 예고");
-            foreach (RetreatSite site in world.MapLayout.RetreatSites)
-                if (site.Position == player.BasePosition && (player.ScoutedRetreatSites & EvacuationSystem.SiteMask(site.Id)) != 0)
-                    return;
-            Check(false, "철수한 본진 위치");
+            float radius = world.Rules.BaseRadius;
+            Vector2 position = player.BasePosition;
+            Check(position.X >= radius && position.Y >= radius && position.X <= world.Rules.MapSize - radius &&
+                position.Y <= world.Rules.MapSize - radius, "철수한 본진 위치");
         }
 
         private void RestoreBuildings(WorldState world)
         {
             GameRules rules = world.Rules;
-            var bases = new HashSet<int>();
+            var bases = new Dictionary<int, int>();
             int previous = 0;
             foreach (BuildingData saved in Buildings)
             {
@@ -377,17 +380,21 @@ namespace ElementalLegion.Shared.Sim
                     saved.ConstructionEndTick - Tick <= rules.BuildingConstructionTicks(saved.Kind) && player.GhostEndTick == 0),
                     "건설 타이머");
                 if (saved.Kind == BuildingKind.Base)
-                    Check(saved.ConstructionEndTick == 0 && saved.Position == player.BasePosition && bases.Add(player.Id), "본진");
+                    Check(saved.ConstructionEndTick == 0 && saved.Position == player.BasePosition && bases.TryAdd(player.Id, saved.Id), "본진");
                 Check(!saved.Abandoned || saved.Kind != BuildingKind.Base && player.EvacuationUsed &&
                     saved.ConstructionEndTick == 0 && saved.AttackRemaining == 0, "철수한 시설");
                 ValidateFacility(rules, player, saved);
+                long paidCores = saved.PaidCores ?? RecoverPaidCores(rules, player, saved,
+                    LayoutVersion == 0 && Ecology == null && bases.TryGetValue(player.Id, out int baseId) ? baseId : 0);
+                Check(paidCores >= 0 && paidCores <= (saved.UpgradeRank + 1L) * int.MaxValue &&
+                    (saved.Kind != BuildingKind.Base || paidCores == 0), "시설 실지불 비용");
                 var building = new BuildingState(saved.Id, saved.Owner, saved.Kind, saved.Position, rules, saved.TowerElement)
                 {
                     Health = saved.Health, AttackRemaining = saved.AttackRemaining, ConstructionEndTick = saved.ConstructionEndTick,
                     UpgradeBranch = saved.UpgradeBranch, UpgradeRank = saved.UpgradeRank,
                     NextProductionTick = saved.NextProductionTick, ProductionPausedAtTick = saved.ProductionPausedAtTick,
                     KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource, KillerElement = saved.KillerElement, KillerSquad = saved.KillerSquad,
-                    FreeOrigin = saved.FreeOrigin, Abandoned = saved.Abandoned
+                    FreeOrigin = saved.FreeOrigin, Abandoned = saved.Abandoned, PaidCores = paidCores
                 };
                 world.Buildings.Add(building);
                 world.BuildingById.Add(building.Id, building);
@@ -551,6 +558,29 @@ namespace ElementalLegion.Shared.Sim
             return false;
         }
 
+        private static long RecoverPaidCores(GameRules rules, PlayerState player, BuildingData saved, int baseId)
+        {
+            bool initialForge = saved.ConstructionEndTick == 0 && baseId != 0 &&
+                IsLegacyOpeningForge(saved.Kind, saved.Id - baseId, saved.Position, player.BasePosition, rules.MapSize,
+                    rules.BaseRadius + rules.BuildingRadius(saved.Kind) + rules.SlotSpacing);
+            long paid = saved.Kind == BuildingKind.Base || saved.FreeOrigin || initialForge ? 0 : rules.BuildingCost(saved.Kind);
+            for (int rank = 1; rank <= saved.UpgradeRank; rank++)
+                if (rules.TryGetFacilityUpgrade(saved.Kind, saved.UpgradeBranch, rank, out FacilityUpgrade upgrade)) paid += upgrade.Cost;
+            return paid;
+        }
+
+        internal static bool IsLegacyOpeningForge(BuildingKind kind, int idOffset, Vector2 position,
+            Vector2 origin, float mapSize, float distance)
+        {
+            // 이전 저장의 무료 양성소는 본진과 함께 발급된 ID와 시작 좌표를 확인한다.
+            bool initialId = kind == BuildingKind.NatureForge && idOffset == 1 ||
+                kind == BuildingKind.EnergyForge && (idOffset == 1 || idOffset == 2);
+            if (!initialId) return false;
+            var offset = new Vector2(kind == BuildingKind.EnergyForge ? -distance : distance, 0);
+            Vector2 openingForge = Vector2.Clamp(origin + offset, Vector2.Zero, new Vector2(mapSize));
+            return Vector2.DistanceSquared(position, openingForge) <= 0.000001f;
+        }
+
         private void ValidateFacility(GameRules rules, PlayerState player, BuildingData saved)
         {
             Check(saved.UpgradeRank == 0 ? saved.UpgradeBranch == FacilityUpgradeBranch.None :
@@ -658,9 +688,11 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.Default)] public Vector2[] RecallArrivalSlots;
             [JsonProperty(Required = Required.Default)] public int? ColorId;
             [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Ignore)] public int SettlementRegionId;
-            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong ScoutedRetreatSites, EvacuationSequence;
+            // 기존 스키마 5 저장에서 읽는 후방지 데이터다. 새 철수에는 목적지를 저장하지 않는다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong ScoutedRetreatSites { get; private set; }
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong EvacuationSequence;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long RaidWarningEndTick, SiegeEndTick, EvacuationEndTick;
-            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int EvacuationSite;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int EvacuationSite { get; private set; }
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool EvacuationUsed;
             public string Nickname;
             public int Id, Slot, MainElement, BaseLevel, BattleWins;
@@ -732,6 +764,7 @@ namespace ElementalLegion.Shared.Sim
         {
             [JsonProperty(Required = Required.Default)] public bool FreeOrigin;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Abandoned;
+            [JsonProperty(Required = Required.DisallowNull, NullValueHandling = NullValueHandling.Ignore)] public long? PaidCores;
             public int Id, Owner, TowerElement, KillerOwner, KillerSource, KillerElement;
             public byte KillerSquad;
             public BuildingKind Kind;

@@ -67,7 +67,7 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
-        private void UpdateLocalLights(int displayCount)
+        private void UpdateLocalLights(int displayCount, int owner, QuantumPull pull)
         {
             if (localLightStrengths == null || targetCamera == null) { ClearLocalLights(); return; }
             Vector3 center = targetCamera.transform.position;
@@ -81,15 +81,18 @@ namespace ElementalLegion.Client.Legion
                 ref DisplayUnit item = ref displayUnits[index];
                 int element = item.Unit.Element;
                 if (item.Unit.Ghost || (uint)element >= localLightStrengths.Length || localLightStrengths[element] <= 0) continue;
-                float dx = item.Position.X - center.x, dz = item.Position.Y - center.z;
+                bool pulled = pull.Affects(item.Unit, owner);
+                float scale = pulled ? pull.UnitWarp(item.Unit).Scale : 1f;
+                Vector3 position = pulled ? renderedUnitBounds[index].center : new Vector3(item.Position.X, bodyHeight, item.Position.Y);
+                float dx = position.x - center.x, dz = position.z - center.z;
                 OfferLocalLight(limit, new LocalLightCandidate
                 {
                     Source = new ObservedEntityId(ObservedEntityKind.Unit, item.Unit.Id),
-                    Position = new Vector3(item.Position.X, bodyHeight, item.Position.Y),
+                    Position = position,
                     Color = localLightColors[element],
-                    Intensity = localLightIntensity,
-                    Range = Mathf.Max(.1f, localLightRange),
-                    Score = localLightStrengths[element] / (1 + dx * dx + dz * dz)
+                    Intensity = localLightIntensity * scale,
+                    Range = Mathf.Max(.1f, localLightRange * scale),
+                    Score = localLightStrengths[element] * scale / (1 + dx * dx + dz * dz)
                 });
             }
             OfferSpaceFacilityLights(center, limit);
@@ -126,10 +129,13 @@ namespace ElementalLegion.Client.Legion
                 if (building.IsUnderConstruction || building.GhostEndTick > 0 || building.Health <= 0 || building.Radius <= 0
                     || !TryGetSpaceFacilityModel(building.Kind, out var model)) continue;
                 float x = building.Position.X, z = building.Position.Y;
-                float dx = x - focus.x, dz = z - focus.z;
+                QuantumTransform warp = FacilityEvacuationWarp(building);
+                Vector3 center = warp.TransformPoint(new Vector3(x, 0, z));
+                float dx = center.x - focus.x, dz = center.z - focus.z;
                 float radius = SpaceFacilityVisualRadius(building.Kind, building.Radius);
+                float visualRadius = warp.TransformSize(radius);
                 float distanceSquared = dx * dx + dz * dz;
-                float cutoff = Mathf.Max(20, radius * 6);
+                float cutoff = Mathf.Max(20, visualRadius * 6);
                 if (distanceSquared > cutoff * cutoff) continue;
                 Color color = SpaceFacilityEnergyColor(model, building.TowerElement);
                 float peak = color.maxColorComponent;
@@ -137,14 +143,16 @@ namespace ElementalLegion.Client.Legion
                 float offset = IsTower(building.Kind) ? .66f : .08f;
                 float pulse = .85f + .15f * Mathf.Sin(seconds * 1.67f + building.Id * .73f);
                 if (building.Kind == BuildingKind.Collector) pulse += CollectorGlow(building.Id, seconds) * .30f;
+                float scale = warp.TransformSize(1f);
                 OfferLocalLight(limit, new LocalLightCandidate
                 {
                     Source = new ObservedEntityId(ObservedEntityKind.Building, building.Id),
-                    Position = new Vector3(x, SpaceFacilityVisualY(x, z, seconds) + offset * radius, z),
+                    Position = warp.TransformPoint(new Vector3(x, SpaceFacilityVisualY(x, z, seconds), z) +
+                        FacilityRotation(building.Kind) * (Vector3.up * (offset * radius))),
                     Color = color / peak,
-                    Intensity = spaceFacilityLightIntensity * pulse,
-                    Range = Mathf.Max(.1f, radius * spaceFacilityLightRange),
-                    Score = Mathf.Min(2, peak) / (1 + distanceSquared / Mathf.Max(1, radius * radius))
+                    Intensity = spaceFacilityLightIntensity * pulse * scale,
+                    Range = Mathf.Max(.1f, visualRadius * spaceFacilityLightRange),
+                    Score = Mathf.Min(2, peak) * scale / (1 + distanceSquared / Mathf.Max(1, visualRadius * visualRadius))
                 });
             }
         }

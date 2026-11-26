@@ -87,10 +87,10 @@ namespace ElementalLegion.Client.UI
             for (int group = 0; group < towerElements.Length; group++) BuildTacticalElementRow(group, names);
             tacticalElementTip = TacticalLabel(tacticalContent, "Element hover name", "", 14, 21, 518, 388, 22, PaleGold);
             tacticalElementTip.alignment = TextAlignmentOptions.Center;
-            MoveTactical((RectTransform)place.transform, tacticalContent, 21, 539, 388, 42);
-            ObservatoryUi.Fill(placeLabel.rectTransform);
-            placeLabel.fontSize = 22;
-            StyleTacticalButton(place, new Color32(72, 57, 36, 255), PaleGold, 6);
+            MoveTactical((RectTransform)cancel.transform, tacticalContent, 21, 539, 388, 42);
+            ObservatoryUi.Fill(cancelLabel.rectTransform);
+            cancelLabel.fontSize = 22;
+            StyleTacticalButton(cancel, new Color32(72, 57, 36, 255), PaleGold, 6);
             MoveTactical(status.rectTransform, tacticalContent, 21, 517, 388, 22);
             status.fontSize = 14;
             status.color = PaleGold;
@@ -197,14 +197,13 @@ namespace ElementalLegion.Client.UI
                 bool active = chosen == Kinds[index];
                 StyleTacticalButton(build[index], active ? new Color32(68, 55, 38, 255) : CardFill,
                     active ? PaleGold : CardEdge, 6, active);
-                facilityIcons[index].GetComponent<Image>().color = build[index].interactable || tacticalInstalled[index].gameObject.activeSelf
+                bool available = build[index].interactable && availability[index] == null;
+                facilityIcons[index].GetComponent<Image>().color = available || tacticalInstalled[index].gameObject.activeSelf
                     ? Color.white : new Color32(192, 187, 181, 242);
             }
             BuildingKind? shown = selected ?? hovered ?? chosen;
             bool hasFacility = shown.HasValue;
             tacticalDetail.gameObject.SetActive(hasFacility);
-            place.interactable = chosen.HasValue && build[Array.IndexOf(Kinds, chosen.Value)].interactable;
-            place.gameObject.SetActive(chosen.HasValue);
             int group = -1;
             bool showHoverDescription = false;
             if (hasFacility)
@@ -253,9 +252,9 @@ namespace ElementalLegion.Client.UI
 
         private void UpdateTacticalElementTip(Transform target)
         {
-            // 배치 안내와 서버 응답을 먼저 보여 주고 원소 위에 포인터가 있을 때만 이름을 표시한다.
+            // 위성을 배치하는 동안 원소 칩에 커서를 올리면 안내 대신 원소 이름을 보여 준다.
             Button chip = null;
-            if (target != null && string.IsNullOrEmpty(status.text))
+            if (target != null && (selected.HasValue || string.IsNullOrEmpty(status.text)))
             {
                 for (int group = 0; group < tacticalElementRows.Length; group++)
                 {
@@ -267,6 +266,7 @@ namespace ElementalLegion.Client.UI
             if (chip == hoveredElementChip) return;
             hoveredElementChip = chip;
             tacticalElementTip.text = chip == null ? string.Empty : chip.GetComponentInChildren<TMP_Text>().text;
+            status.enabled = chip == null;
         }
 
         private TMP_Text TacticalLabel(Transform parent, string name, string value, float size,

@@ -271,6 +271,13 @@ namespace ElementalLegion.Shared.Net
             Send();
         }
 
+        public void SendDemolish(ulong sequence, int buildingId)
+        {
+            if (State != ConnectionState.Connected || IsMigrating) return;
+            Protocol.WriteDemolish(writer, sequence, buildingId);
+            Send();
+        }
+
         public void SendMove(ulong sequence, Vector2 direction) => SendMove(sequence, 1, direction);
         public void SendMove(ulong sequence, byte mask, Vector2 direction)
         {
@@ -297,10 +304,17 @@ namespace ElementalLegion.Shared.Net
             Protocol.WriteQuickTransfer(writer, sequence, from, to); Send();
         }
 
-        public void SendEvacuate(ulong sequence, int siteId)
+        public void SendEvacuate(ulong sequence)
         {
-            if (State != ConnectionState.Connected || IsMigrating || MapLayoutVersion == 0) return;
-            Protocol.WriteEvacuate(writer, sequence, siteId);
+            if (State != ConnectionState.Connected || IsMigrating) return;
+            Protocol.WriteEvacuate(writer, sequence);
+            Send();
+        }
+
+        public void SendCancelEvacuation(ulong sequence)
+        {
+            if (State != ConnectionState.Connected || IsMigrating) return;
+            Protocol.WriteCancelEvacuation(writer, sequence);
             Send();
         }
 

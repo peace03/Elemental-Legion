@@ -163,12 +163,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 72bf42588dd140e58a6f19314ffe5d81, type: 3}
   m_Name:
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Bootstrap.ClientFlow
+  menuBackgroundMusic: {fileID: 8300000, guid: 5b408884b6c850d4c8b18c0aa5ebac6b, type: 3}
+  menuMusicFadeSeconds: 1
+  onlineServiceUrl:
   gameData: {fileID: 4900000, guid: 5161505818af6d64ba167f9c4372553a, type: 3}
   actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   menuFont: {fileID: 12800000, guid: 41a120400bd08bf41949f97014bfadb3, type: 3}
   previewClip: {fileID: 8300000, guid: 1849c9018bc334c489bd7dfaafe23c77, type: 3}
   varcoCatalog: {fileID: 11400000, guid: 5abdc96b384a4ef394d11aa1ad89a1e6, type: 2}
-  onlineServiceUrl:
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

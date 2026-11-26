@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace ElementalLegion.Client.Camera
 {
-    /// <summary>군단을 따라가거나 미니맵에서 고른 전장 위치를 비춘다.</summary>
+    /// <summary>군단을 따라가거나 플레이어가 살펴보는 전장 위치를 비춘다.</summary>
     public sealed class LegionCamera : MonoBehaviour
     {
         [SerializeField, Tooltip("따라갈 실제 카메라 참조입니다.")] private UnityEngine.Camera view;
@@ -15,12 +15,15 @@ namespace ElementalLegion.Client.Camera
         [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최소 반높이(m)입니다.")] private float minimumViewSize = 10;
         [SerializeField, Range(.05f, .5f), Tooltip("마우스 휠 한 단계의 배율 변화입니다.")] private float zoomStep = .2f;
         [SerializeField, Min(0.01f), Tooltip("카메라가 중심을 따라가는 시간(초)입니다.")] private float followSeconds = 0.12f;
+        [SerializeField, Min(1), Tooltip("커서로 카메라를 움직일 수 있는 화면 가장자리 폭(px)입니다.")] private float edgeScrollWidth = 24;
+        [SerializeField, Min(1), Tooltip("화면 가장자리에서 카메라가 이동하는 속도(m/s)입니다.")] private float edgeScrollSpeed = 180;
         private Vector3 target, confirmed, placedOffset;
         private Vector3? inspectionCenter;
         private Vector2 visionHalfSize;
         private float visionPadding, mapSize;
         private float requestedViewSize;
         private bool initialized;
+        private bool waitForEdgeExit;
         internal UnityEngine.Camera View => view;
 
         internal void ConfigureVision(GameRules rules)
@@ -39,6 +42,7 @@ namespace ElementalLegion.Client.Camera
 
         internal void SnapFollow(System.Numerics.Vector2 position, System.Numerics.Vector2 confirmedPosition)
         {
+            waitForEdgeExit = initialized;
             inspectionCenter = null;
             Follow(position, confirmedPosition);
             Place(ClampToVision(target));
@@ -49,22 +53,57 @@ namespace ElementalLegion.Client.Camera
             initialized = false;
             requestedViewSize = 0;
             inspectionCenter = null;
+            waitForEdgeExit = false;
         }
 
         internal void Inspect(System.Numerics.Vector2 position)
         {
             if (!initialized || !float.IsFinite(position.X) || !float.IsFinite(position.Y)) return;
-            var center = new Vector3(Mathf.Clamp(position.X, 0, mapSize), 0, Mathf.Clamp(position.Y, 0, mapSize));
+            var center = ClampToMap(new Vector3(position.X, 0, position.Y));
             inspectionCenter = center;
             Place(center);
         }
 
         internal void CenterOnLegion()
         {
+            waitForEdgeExit = initialized;
             if (!inspectionCenter.HasValue) return;
             inspectionCenter = null;
             Place(ClampToVision(target));
         }
+
+        internal void ScrollAtEdge(Vector2 pointer, bool overUi, float seconds)
+        {
+            if (!initialized) return;
+            Rect viewport = view.pixelRect;
+            Vector2 direction = Vector2.zero;
+            if (viewport.Contains(pointer))
+            {
+                float width = Mathf.Min(edgeScrollWidth, Mathf.Min(viewport.width, viewport.height) * .5f);
+                direction.x = EdgeDirection(pointer.x, viewport.xMin, viewport.xMax, width);
+                direction.y = EdgeDirection(pointer.y, viewport.yMin, viewport.yMax, width);
+            }
+            if (direction == Vector2.zero)
+            {
+                waitForEdgeExit = false;
+                return;
+            }
+            if (overUi || waitForEdgeExit || seconds <= 0) return;
+
+            // 미니맵으로 화면을 옮길 때와 같은 보기 위치를 사용해 커서를 떼도 그 위치를 유지한다.
+            Vector2 movement = direction.normalized * (edgeScrollSpeed * seconds);
+            Vector3 center = inspectionCenter ?? (transform.position - placedOffset);
+            inspectionCenter = ClampToMap(center + new Vector3(movement.x, 0, movement.y));
+        }
+
+        private static int EdgeDirection(float position, float lower, float upper, float width)
+        {
+            if (position < lower + width) return -1;
+            return position >= upper - width ? 1 : 0;
+        }
+
+        private Vector3 ClampToMap(Vector3 center) =>
+            new Vector3(Mathf.Clamp(center.x, 0, mapSize), 0, Mathf.Clamp(center.z, 0, mapSize));
 
         internal void ZoomByWheel(float scroll)
         {
@@ -139,6 +178,8 @@ namespace ElementalLegion.Client.Camera
             minimumViewSize = Mathf.Clamp(minimumViewSize, 1, viewSize);
             zoomStep = Mathf.Clamp(zoomStep, .05f, .5f);
             followSeconds = Mathf.Max(.01f, followSeconds);
+            edgeScrollWidth = Mathf.Max(1, edgeScrollWidth);
+            edgeScrollSpeed = Mathf.Max(1, edgeScrollSpeed);
         }
     }
 }

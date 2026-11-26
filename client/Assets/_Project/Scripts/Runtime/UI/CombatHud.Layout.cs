@@ -50,6 +50,10 @@ namespace ElementalLegion.Client.UI
         [Header("전장 HUD 배치")]
         [SerializeField, Range(8, 26), Tooltip("전투 UI를 화면 가장자리에서 띄우는 거리(Canvas 픽셀)입니다.")] private float hudMargin = 16;
         [SerializeField, Range(10, 24), Tooltip("미니맵 분대 번호의 글자 크기(Canvas 픽셀)입니다.")] private float mapNumberSize = 10;
+        [SerializeField, Tooltip("미니맵에서 카메라가 보는 영역을 둘러싼 선의 색입니다.")]
+        private Color mapCameraOutlineColor = new Color32(210, 248, 255, 255);
+        [SerializeField, Range(.75f, 3), Tooltip("미니맵 카메라 시야 테두리의 두께(Canvas 픽셀)입니다.")]
+        private float mapCameraOutlineWidth = 1.5f;
         [SerializeField, Range(10, 24), Tooltip("전장 원소 위 분대 번호의 글자 크기(Canvas 픽셀)입니다.")] private float battlefieldNumberSize = 13;
         [SerializeField, Range(0, 360), Tooltip("시설 투영 카드가 미니맵과 분대 조작을 가리지 않도록 아래쪽에 남기는 공간입니다.")] private float buildingCardBottomClearance = 240;
         [SerializeField, Range(0, 200), Tooltip("시설 투영 카드가 상단 자원과 본진 상태를 가리지 않도록 남기는 공간입니다.")] private float buildingCardTopClearance = 88;
@@ -131,7 +135,7 @@ namespace ElementalLegion.Client.UI
             feedback.alignment = TextAlignmentOptions.Center;
             feedback.color = useElementalHudFrame ? TacticalHudFrame.Text : ObservatoryUi.Gold;
             feedback.raycastTarget = false;
-            BuildMainWorldGuidance(ui);
+            BuildBattlefieldAlerts(ui);
             buildingTimerLayer = ObservatoryUi.Rect(content.transform, "Building timers", 0, 0, 0, 0);
             ObservatoryUi.Fill(buildingTimerLayer);
             buildingTimerLayer.SetAsFirstSibling();
@@ -433,6 +437,7 @@ namespace ElementalLegion.Client.UI
             ObservatoryUi.Fill(markers);
             Map = markers.gameObject.AddComponent<ObservatoryMap>();
             Map.Initialize(mapImage, gameRules);
+            Map.ConfigureCameraOutline(mapCameraOutlineColor, mapCameraOutlineWidth);
             if (useElementalHudFrame) Map.ConfigureTacticalMarkers(TacticalIcon("Base"), tacticalMinimapRelief);
             Map.ConfigureMarkers(ui, mapNumberSize, mapMotionThreshold, mapMotionPeriod);
             Map.SetSelectedSquads(selectedSquadMask);

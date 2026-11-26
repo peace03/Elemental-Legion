@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 30;
+        public const ushort Version = 34;
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
         public const int UnitsPerChunk = (MaxDatagramBytes-UnitHeaderBytes)/UnitBytes;
@@ -167,11 +167,10 @@ namespace ElementalLegion.Shared.Net
         { writer.Reset(); writer.Put((byte)PacketKind.Focus); writer.Put(sequence); writer.Put(anchorSquad); }
         public static void WriteRecall(NetDataWriter writer,ulong sequence,byte squad)
         {writer.Reset();writer.Put((byte)PacketKind.Recall);writer.Put(sequence);writer.Put(squad);}
-        public static void WriteEvacuate(NetDataWriter writer, ulong sequence, int siteId)
-        {
-            if (siteId < 1 || siteId > byte.MaxValue) throw new ArgumentOutOfRangeException(nameof(siteId));
-            writer.Reset(); writer.Put((byte)PacketKind.Evacuate); writer.Put(sequence); writer.Put((byte)siteId);
-        }
+        public static void WriteEvacuate(NetDataWriter writer, ulong sequence)
+        { writer.Reset(); writer.Put((byte)PacketKind.Evacuate); writer.Put(sequence); }
+        public static void WriteCancelEvacuation(NetDataWriter writer, ulong sequence)
+        { writer.Reset(); writer.Put((byte)PacketKind.CancelEvacuation); writer.Put(sequence); }
         public static void WriteAcknowledgeJourney(NetDataWriter writer,ulong sequence)
         {writer.Reset();writer.Put((byte)PacketKind.AcknowledgeJourney);writer.Put(sequence);}
 
@@ -256,6 +255,14 @@ namespace ElementalLegion.Shared.Net
             writer.Put(targetRank);
         }
 
+        public static void WriteDemolish(NetDataWriter writer, ulong sequence, int buildingId)
+        {
+            writer.Reset();
+            writer.Put((byte)PacketKind.Demolish);
+            writer.Put(sequence);
+            writer.Put(buildingId);
+        }
+
         public static bool TryReadCommand(NetDataReader reader,GameRules rules,out SimCommand command)
         {
             command=default;if(reader.AvailableBytes<1)return false;
@@ -298,12 +305,14 @@ namespace ElementalLegion.Shared.Net
                 byte squad=reader.GetByte();if(squad<1||squad>3)return false;
                 command=SimCommand.Recall(sequence,squad);return true;
             }
-            if (kind == PacketKind.Evacuate && reader.AvailableBytes == 1)
+            if (kind == PacketKind.Evacuate && reader.AvailableBytes == 0)
             {
-                int siteId = reader.GetByte();
-                int siteCount = rules.RoomPlayers == 0 ? rules.MaxPlayers : rules.RoomPlayers;
-                if (siteId < 1 || siteId > siteCount) return false;
-                command = SimCommand.Evacuate(sequence, siteId);
+                command = SimCommand.Evacuate(sequence);
+                return true;
+            }
+            if (kind == PacketKind.CancelEvacuation && reader.AvailableBytes == 0)
+            {
+                command = SimCommand.CancelEvacuation(sequence);
                 return true;
             }
             if(kind==PacketKind.UpgradeBase&&reader.AvailableBytes==0){command=SimCommand.UpgradeBase(sequence);return true;}
@@ -314,6 +323,13 @@ namespace ElementalLegion.Shared.Net
                 byte targetRank = reader.GetByte();
                 SimCommand intent = SimCommand.UpgradeFacility(sequence, buildingId, branch, targetRank);
                 if (!ConstructionSystem.ValidUpgradeIntent(intent)) return false;
+                command = intent;
+                return true;
+            }
+            if (kind == PacketKind.Demolish && reader.AvailableBytes == sizeof(int))
+            {
+                SimCommand intent = SimCommand.Demolish(sequence, reader.GetInt());
+                if (!ConstructionSystem.ValidDemolitionIntent(intent)) return false;
                 command = intent;
                 return true;
             }

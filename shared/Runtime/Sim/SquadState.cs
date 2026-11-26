@@ -13,6 +13,8 @@ namespace ElementalLegion.Shared.Sim
         internal SquadOrderKind Order;
         internal ulong AppliedSequence, ElementMask;
         internal uint MovementRevision;
+        // 전장 알림에만 쓰는 실행 상태다.
+        internal long LastCombatTick;
         internal bool FormationDirty = true;
         internal bool FollowFormation;
         internal readonly List<UnitState> Units = new List<UnitState>();

@@ -8,7 +8,7 @@ using Xunit;
 
 namespace ElementalLegion.Tests;
 
-/// <summary>지점 이동의 우회와 빈 분대 명령, 귀환 이후의 진형 복귀를 검증한다.</summary>
+/// <summary>지점 이동의 우회와 빈 분대 명령, 사망·귀환 이후의 진형을 검증한다.</summary>
 public sealed class MovementFeedbackTests
 {
     private static WorldState State(SimulationWorld world) => (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
@@ -80,6 +80,68 @@ public sealed class MovementFeedbackTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 8, 100.25f, 5, null)]
+    [InlineData(true, 8, 100.25f, 5, null)]
+    [InlineData(false, 16, 100.5f, 5, 1)]
+    [InlineData(false, 24, 101f, 4, 0)]
+    public void SquadMembersRejoinAfterPassingCloseBuildings(bool direct, int unitCount, float startY, int buildingSpacing, int? secondPairOffset)
+    {
+        var start = new Vector2(86, startY);
+        var goal = new Vector2(130, start.Y);
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(104, 116), start, baseLevel: 4));
+        var rules = GameRulesTests.Rules();
+        int columns = (int)Math.Ceiling(Math.Sqrt(unitCount));
+        int rows = (unitCount + columns - 1) / columns;
+        for (int index = 0; index < unitCount; index++)
+        {
+            var slot = new Vector2((rows - 1) * 0.5f - index / columns, (columns - 1) * 0.5f - index % columns);
+            setup.Units.Add(new UnitSpawn(1, "water", start + slot * rules.SlotSpacing));
+        }
+        var world = new SimulationWorld(rules, setup, 31);
+        var state = State(world);
+        PlayerState player = state.Players[0];
+        // 포집기 반경은 2m다. 중심 간격 5m는 열린 통로, 4m는 맞닿은 벽을 만든다.
+        var lower = new Vector2(100, 98);
+        Vector2 upper = lower + Vector2.UnitY * buildingSpacing;
+        state.AddBuilding(player, BuildingKind.Collector, lower);
+        state.AddBuilding(player, BuildingKind.Collector, upper);
+        if (secondPairOffset is int offset)
+        {
+            var shift = new Vector2(4, offset);
+            state.AddBuilding(player, BuildingKind.Collector, lower + shift);
+            state.AddBuilding(player, BuildingKind.Collector, upper + shift);
+        }
+        var squad = player.Squads[0];
+        var previous = new Vector2[state.Units.Count];
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1,
+            direct ? SimCommand.Move(1, 1, Vector2.UnitX) : SimCommand.MoveTo(1, 1, goal)));
+        for (int tick = 0; tick < 430; tick++)
+        {
+            for (int i = 0; i < previous.Length; i++) previous[i] = state.Units[i].Position;
+            world.Step();
+            for (int i = 0; i < previous.Length; i++)
+            {
+                UnitState unit = state.Units[i];
+                Vector2 delta = unit.Position - previous[i];
+                Assert.InRange(delta.Length(), 0, unit.MoveStep + .001f);
+                foreach (BuildingState obstacle in state.Buildings)
+                {
+                    float along = delta == Vector2.Zero ? 0 : Math.Clamp(Vector2.Dot(obstacle.Position - previous[i], delta) / delta.LengthSquared(), 0, 1);
+                    Assert.True(Vector2.Distance(previous[i] + delta * along, obstacle.Position) >= obstacle.Radius - .001f);
+                }
+            }
+            if (direct && squad.Direction != Vector2.Zero && squad.Position.X >= goal.X)
+                Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Move(2, 1, Vector2.Zero)));
+        }
+
+        Assert.InRange(squad.Position.X, goal.X, goal.X + rules.LegionSpeed * (float)rules.DeltaTime);
+        Assert.All(state.Units, unit =>
+            Assert.True(Vector2.Distance(unit.Position, unit.Home) <= rules.SlotSpacing,
+                $"원소 {unit.Id} 위치 {unit.Position}, 복귀 위치 {unit.Home}"));
+    }
+
     [Fact]
     public void RallyIntoStationarySquadDoesNotLeaveStackedUnits()
     {
@@ -144,6 +206,66 @@ public sealed class MovementFeedbackTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void SquadSurvivorsWalkIntoACompactFormationAfterDeaths(int losses)
+    {
+        var rules = GameRulesTests.Rules();
+        var center = new Vector2(200);
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), center));
+        for (int index = 0; index < 9; index++)
+        {
+            var slot = new Vector2(index % 3 - 1, 1 - index / 3);
+            setup.Units.Add(new UnitSpawn(1, index < 3 ? "earth" : "water", center + slot * rules.SlotSpacing));
+        }
+        var world = new SimulationWorld(rules, setup, 31);
+        WorldState state = State(world);
+        world.Step();
+
+        UnitState front = state.Units[1];
+        CombatSystem.Damage(state, front, 10000, -1, 0, front.Element, impact: false);
+        if (losses == 2)
+        {
+            UnitState middle = state.Units[4];
+            CombatSystem.Damage(state, middle, 10000, -1, 0, middle.Element, impact: false);
+        }
+        for (int tick = 0; tick < rules.TickRate * 3; tick++) world.Step();
+
+        Assert.Equal(9 - losses, world.GetView(1).Squads[0].JoinedCount);
+        Assert.DoesNotContain(front, state.Units);
+        UnitState[] survivors = state.Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
+        for (int index = 0; index < 6; index++)
+        {
+            var slot = new Vector2(index % 3 - 1, 1 - index / 3);
+            Assert.Equal(center + slot * rules.SlotSpacing, survivors[index].Position);
+        }
+        float[] rearColumns = losses == 1 ? new[] { -0.5f, 0.5f } : new[] { 0f };
+        Assert.Equal(rearColumns.Select(column => center + new Vector2(column, -1) * rules.SlotSpacing),
+            survivors.Skip(6).Select(unit => unit.Position));
+    }
+
+    [Fact]
+    public void DeathInAnotherSquadDoesNotChangeRecallArrivalPositions()
+    {
+        var world = World(new Vector2(200), new Vector2(100), 8);
+        WorldState state = State(world);
+        UnitState[] recalled = state.Units.Skip(5).ToArray();
+        foreach (UnitState unit in recalled) unit.SquadId = 2;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(1, 2)));
+        for (int tick = 0; tick <= state.Rules.RecallCastTicks; tick++) world.Step();
+        Assert.True(state.Players[0].RecallReadyTick > state.Tick);
+        Vector2[] positions = recalled.Select(unit => unit.Position).ToArray();
+
+        UnitState fallen = state.Units[0];
+        CombatSystem.Damage(state, fallen, 10000, -1, 0, fallen.Element, impact: false);
+        for (int tick = 0; tick < state.Rules.TickRate; tick++) world.Step();
+
+        Assert.DoesNotContain(fallen, state.Units);
+        Assert.Equal(positions, recalled.Select(unit => unit.Position));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void RecallKeepsArrivalSlotsUntilMovementThenRestoresRoleFormation(bool moveTo)
@@ -157,9 +279,14 @@ public sealed class MovementFeedbackTests
         Assert.Equal(arrivals, state.Units.Select(unit => unit.Position));
         world.TryEnqueue(1, moveTo ? SimCommand.MoveTo(2, 1, new Vector2(150, 130)) : SimCommand.Move(2, 1, Vector2.UnitX));
         world.Step();
-        var members = state.Players[0].Squads[0].Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
-        for (int i = 0; i < members.Length; i++)
-            Assert.Equal(new Vector2(i % 3 - 1, 1 - i / 3) * state.Rules.SlotSpacing, members[i].Slot);
+        Vector2[] slots =
+        {
+            new Vector2(-1, 1), Vector2.UnitY, new Vector2(1, 1),
+            -Vector2.UnitX, Vector2.Zero, Vector2.UnitX,
+            new Vector2(-0.5f, -1), new Vector2(0.5f, -1)
+        };
+        var members = state.Players[0].Squads[0].Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id);
+        Assert.Equal(slots.Select(slot => slot * state.Rules.SlotSpacing), members.Select(unit => unit.Slot));
     }
 
     private static void AdvanceSafely(SimulationWorld world, int ticks, bool continuous = false)

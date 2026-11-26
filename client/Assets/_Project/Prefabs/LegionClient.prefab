@@ -446,6 +446,8 @@ MonoBehaviour:
   minimumViewSize: 10
   zoomStep: 0.2
   followSeconds: 0.12
+  edgeScrollWidth: 24
+  edgeScrollSpeed: 180
 --- !u!114 &8773677069701999089
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -4628,18 +4630,49 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: fd99151bfc0b778428b02d2d5eca09f6, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.UI.CombatHud
-  solarFlareEffectPrefab: {fileID: 6632651180750531077, guid: 5c5323a19d21fe24e90830ebf59b41a8, type: 3}
+  battlefieldAlertSeconds: 3
+  messageRevealSeconds: 0.18
+  combatAlertQuietSeconds: 6
+  battlefieldAlertFontSize: 18
+  battlefieldAlertSize: {x: 328, y: 38}
+  battlefieldAlertTop: 76
   maxWorldTimers: 32
-  guidanceWidth: 650
-  guidanceFontSize: 14
-  guidanceHeight: 64
-  guidanceTop: 76
+  timerSummaryWidth: 650
+  timerSummaryFontSize: 14
+  timerSummaryOffset: 64
+  corePickupGroupSeconds: 0.35
+  corePickupPulseSeconds: 0.32
+  corePickupLabelSeconds: 1
+  corePickupPeakScale: 1.24
+  corePickupRise: 10
+  useElementalHudFrame: 0
+  battlefieldFont: {fileID: 0}
+  tacticalFooterHeight: 60
+  tacticalMargin: 22
+  tacticalEmblemSize: {x: 183, y: 73}
+  solarFlareEffectPrefab: {fileID: 6632651180750531077, guid: 5c5323a19d21fe24e90830ebf59b41a8, type: 3}
+  hudFlowBrightness: 0.44
+  hudFlowWidth: 42
+  hudFlowHaloStrength: 0.2
+  hudFlowSpeed: 110
   hudMargin: 16
   mapNumberSize: 10
+  mapCameraOutlineColor: {r: 0.8235294, g: 0.972549, b: 1, a: 1}
+  mapCameraOutlineWidth: 1.5
   battlefieldNumberSize: 13
+  buildingCardBottomClearance: 240
+  buildingCardTopClearance: 88
   mapMotionThreshold: 0.2
   mapMotionPeriod: 2.4
+  tacticalMinimapRelief: {fileID: 0}
+  mapTestInitialSize: 189
+  mapTestMinimumSize: 166
+  mapTestMaximumSize: 336
+  mapTestHeaderColor:
+    serializedVersion: 2
+    rgba: 4279769887
   quickTransferFeedbackSeconds: 3
+  transferArrivalSeconds: 0.42
   recallRowHeight: 40
   recallRowSpacing: 6
   recallFontSize: 11
@@ -5029,6 +5062,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 8a0816860c2e9414bb58cfd3a8f156cf, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Bootstrap.ClientBootstrap
+  battlefieldExplorationMusic: {fileID: 8300000, guid: ac013836328e41344a3ea5acb81c9f5c, type: 3}
+  battlefieldCombatMusic: {fileID: 8300000, guid: 2c018e79076269a4eb8f83463e6936e4, type: 3}
+  battlefieldMusicFadeSeconds: 1
+  combatMusicHoldSeconds: 5
+  battlefieldMusicVolume: 0.35
   gameData: {fileID: 4900000, guid: 5161505818af6d64ba167f9c4372553a, type: 3}
   input: {fileID: 9127022942598933153}
   presentation: {fileID: 1030997056309238128}
@@ -5040,6 +5078,7 @@ MonoBehaviour:
   audioPool: {fileID: 730131562623613045}
   menuFont: {fileID: 12800000, guid: 41a120400bd08bf41949f97014bfadb3, type: 3}
   menuPreview: {fileID: 8300000, guid: 1849c9018bc334c489bd7dfaafe23c77, type: 3}
+  combatCursor: {fileID: 11400000, guid: 9a320dbf1dd44e247b7431a6db5f83a2, type: 2}
   chatVisibleSeconds: 6
   chatBackgroundAlpha: 0.5
 --- !u!114 &9127022942598933153
@@ -5088,7 +5127,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2156056342002599539}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 821b04f319d4fc043ab9da6c2d73280c, type: 3}
   m_Name: 
@@ -5103,6 +5142,7 @@ MonoBehaviour:
   - {fileID: 8300000, guid: 2c44649fe1ba8f646807988e9cf2a9ef, type: 3}
   varcoCatalog: {fileID: 11400000, guid: 5abdc96b384a4ef394d11aa1ad89a1e6, type: 2}
   maxVoices: 32
+  maxLoops: 12
   master: 0.7
   sfx: 0.7
   ui: 0.5
@@ -5113,6 +5153,9 @@ MonoBehaviour:
   defensePriority: 32
   defenseVolume: 1
   defenseRepeatInterval: 1
+  musicVolume: 0.35
+  ambienceVolume: 0.24
+  loopVolume: 0.2
 --- !u!114 &7684103125291953257
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5125,20 +5168,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c3b8f1a2f8ca877458baccc5798dc595, type: 3}
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.ElementalVisuals
+  actionVfxScale: 1
+  actionMoveDuration: 0.29
+  actionCombatDuration: 1
+  rememberedBuildingOpacity: 0.65
   facilityModels: {fileID: 11400000, guid: 03437b37066ef4c479ad59eb336d34b0, type: 2}
-  spaceFacilityModels: {fileID: 11400000, guid: c63cd56030e68c24ebc2a880f9e53ebb, type: 2}
-  spaceFacilityBody: {fileID: 2100000, guid: 6abf7468089449cfa88173a2d500b743, type: 2}
-  spaceFacilityShield: {fileID: 2100000, guid: f58e2ab1a6174099868d3970c831c739, type: 2}
-  spaceFacilityVortex: {fileID: 2100000, guid: e27ae94a6364448592de6bf201ddc86a, type: 2}
-  spaceFacilityAccents: {fileID: 2100000, guid: b207baecc3a54efd9fe8c13f27ac078e, type: 2}
-  spaceFacilityHeight: 2.2
-  spaceFacilityHoverAmplitude: 0.65
-  spaceFacilityHoverPeriod: 7.8
-  spaceFacilityCollectorScale: 1.35
-  spaceFacilityNatureScale: 1.18
-  spaceFacilityTowerScale: 1.38
-  spaceFacilityShieldScale: 0.84
   facilityTeamBrightness: 1
+  baseCameraTilt: -30
+  natureForgeCameraTilt: -30
+  energyForgeCameraTilt: -20
+  collectorCameraTilt: -25
+  natureTowerCameraTilt: 0
+  energyTowerCameraTilt: 0
   nucleusLocalLight: {r: 0.24, g: 2.7, b: 3.6, a: 1}
   collectorLocalLight: {r: 1.75, g: 0.82, b: 0.24, a: 1}
   cohesionLocalLight: {r: 0.14, g: 1.65, b: 3.15, a: 1}
@@ -5183,6 +5224,10 @@ MonoBehaviour:
   spaceFacilityLightIntensity: 1.45
   spaceFacilityLightRange: 1.3
   facingTurnDegreesPerSecond: 360
+  actionBodyDeformation: 1
+  moveMarkerRadius: 2.2
+  moveMarkerDuration: 0.55
+  moveMarkerColor: {r: 0.22, g: 0.95, b: 0.72, a: 1}
   conversionParticles: 20
   conversionDuration: 0.95
   conversionRadius: 0.9
@@ -5198,6 +5243,25 @@ MonoBehaviour:
   constructionRangeThickness: 0.01
   constructionRangeTint: {r: 0.3, g: 0.92, b: 0.78, a: 1}
   constructionFillOpacity: 0.12
+  recallMinimumRadius: 3
+  recallPadding: 1
+  recallCollapseDuration: 0.95
+  recallArrivalDuration: 0.8
+  recallDistortionRadius: 1.8
+  recallDistortionStrength: 0.92
+  recallDistortionSpeed: 8
+  spaceFacilityModels: {fileID: 11400000, guid: c63cd56030e68c24ebc2a880f9e53ebb, type: 2}
+  spaceFacilityBody: {fileID: 2100000, guid: 6abf7468089449cfa88173a2d500b743, type: 2}
+  spaceFacilityShield: {fileID: 2100000, guid: f58e2ab1a6174099868d3970c831c739, type: 2}
+  spaceFacilityVortex: {fileID: 2100000, guid: e27ae94a6364448592de6bf201ddc86a, type: 2}
+  spaceFacilityAccents: {fileID: 2100000, guid: b207baecc3a54efd9fe8c13f27ac078e, type: 2}
+  spaceFacilityHeight: 2.2
+  spaceFacilityHoverAmplitude: 0.65
+  spaceFacilityHoverPeriod: 7.8
+  spaceFacilityCollectorScale: 1.35
+  spaceFacilityNatureScale: 1.18
+  spaceFacilityTowerScale: 1.38
+  spaceFacilityShieldScale: 0.84
   crowdedFootprintMinimum: 0.35
   profiles:
   - {fileID: 11400000, guid: a0c1cafb19d479a439a277d8f1b8cae5, type: 2}
@@ -5247,10 +5311,7 @@ MonoBehaviour:
   towerHeight: 4
   candidateSize: 0.7
   coreSize: 0.8
-  squadRingRadius: 3
-  squadMarkSize: 0.4
-  squadIndicatorHeight: 8
-  recallArrivalDuration: 0.8
+  squadBadgeGap: 0.4
 --- !u!114 &4992351044722186297
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5264,14 +5325,17 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.BattlefieldPresentation
   groundMaterial: {fileID: 2100000, guid: 9da54c53c3d4a9642974383a996d3877, type: 2}
-  rockMaterial: {fileID: 2100000, guid: 2a3942da10ad3774ab40b0a1ae8c3d65, type: 2}
   volcanicGroundMaterial: {fileID: 2100000, guid: f7c68fee296d4230949c5ca725f6286b, type: 2}
-  buriedRockMaterial: {fileID: 2100000, guid: 66d63fb8cc8d476b94a7bb36a310269f, type: 2}
+  rockMaterial: {fileID: 2100000, guid: 2a3942da10ad3774ab40b0a1ae8c3d65, type: 2}
   groundSegments: 128
-  reliefDepth: 0.075
   borderRockCount: 64
   borderRockRadius: 1.6
   decorationSeed: 104729
+  buriedRockMaterial: {fileID: 2100000, guid: 66d63fb8cc8d476b94a7bb36a310269f, type: 2}
+  shardSpacing: 46
+  shardLength: 2.4
+  shardHeight: 0.13
+  shardSettlementClearance: 19
   keyColor: {r: 1, g: 0.9, b: 0.76, a: 1}
   keyIntensity: 1.25
   keyEuler: {x: 48, y: -32, z: 0}

@@ -19,6 +19,30 @@ public sealed class WorldSaveMigrationTests
     private static string TargetData => Path.Combine(Root, "shared/Data/gamedata.json");
 
     [Fact]
+    public void LegacyDemolitionUsesSourceConstructionCostWhenTargetPriceChanges()
+    {
+        var rules = GameRulesTests.Rules();
+        var simulation = new SimulationWorld(rules, WorldCoreTests.Setup(), 7);
+        Assert.Equal(CommandAdmission.Accepted, simulation.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 216, 200)));
+        simulation.Step();
+        for (long remaining = rules.BuildingConstructionTicks(BuildingKind.Collector); remaining > 0; remaining--) simulation.Step();
+        JObject source = ToLegacy(JObject.FromObject(simulation.CaptureCheckpoint()));
+        JObject data = JObject.Parse(File.ReadAllText(TargetData));
+        data["buildings"]!["collector"]!["cost"] = 30;
+        var updatedRules = new GameRules(new GameDataDocument(data.ToString()));
+
+        WorldCheckpoint migrated = WorldCheckpointUpgrade.Upgrade(source.ToString(), SourceRules(), updatedRules);
+        var restored = SimulationWorld.RestoreCheckpoint(updatedRules, migrated);
+        Assert.True(restored.TryResumeGhost(1));
+        var view = restored.GetView(1);
+        long balance = view.CoreBalance;
+        int collector = view.Buildings.Single(building => building.Kind == BuildingKind.Collector).Id;
+        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Demolish(1, collector)));
+        restored.Step();
+        Assert.Equal(balance + 10, view.CoreBalance);
+    }
+
+    [Fact]
     public void UpgradePreservesExistingAssetsWithoutRegrantingRewards()
     {
         var rules = GameRulesTests.Rules();
@@ -403,6 +427,234 @@ public sealed class WorldSaveMigrationTests
         string report = File.ReadAllText(Path.Combine(destination, "migration-report.json"));
         Assert.DoesNotContain("00112233445566778899aabbccddeeff", report);
         Assert.True(File.Exists(Path.Combine(destination, "world-test.json.bak")));
+    }
+
+    [Fact]
+    public void AddingDemolitionRefundMigratesAWorldWithoutPaymentRecords()
+    {
+        using var directory = new TestDirectory();
+        JObject previous = JObject.Parse(File.ReadAllText(TargetData));
+        previous.SelectToken("construction.demolitionRefundRatio")!.Parent!.Remove();
+        string oldJson = previous.ToString(Formatting.None);
+        string oldData = directory.PathFor("before-demolition.json");
+        File.WriteAllText(oldData, oldJson);
+        var oldRules = new GameRules(new GameDataDocument(oldJson));
+        string source = directory.Child("source"), output = directory.PathFor("result");
+        var world = new SimulationWorld(oldRules, WorldCoreTests.Setup(), 8);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 216, 200)));
+        world.Step();
+        for (long remaining = oldRules.BuildingConstructionTicks(BuildingKind.Collector); remaining > 0; remaining--) world.Step();
+        new FileWorldStore(source, oldRules).Save(new WorldSave("test", world.CaptureCheckpoint(),
+            new Dictionary<string, int> { ["00112233445566778899aabbccddeeff"] = 1 }, 2));
+        string path = Path.Combine(source, "world-test.json");
+        JObject wrapper = JObject.Parse(File.ReadAllText(path));
+        foreach (JObject building in wrapper["Save"]!["World"]!["Buildings"]!) building.Remove("PaidCores");
+        File.WriteAllText(path, wrapper.ToString(Formatting.None));
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, oldData, TargetData));
+        var rules = GameRulesTests.Rules();
+        var saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("test"));
+        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
+        Assert.True(restored.TryResumeGhost(1));
+        var view = restored.GetView(1);
+        long balance = view.CoreBalance;
+        int collector = view.Buildings.Single(building => building.Kind == BuildingKind.Collector).Id;
+        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Demolish(1, collector)));
+        restored.Step();
+        Assert.Equal(balance + 10, view.CoreBalance);
+    }
+
+    [Fact]
+    public void FasterFieldSpawnMigrationShortensOnlyWaitsAboveTheNewRespawnLimit()
+    {
+        using var directory = new TestDirectory();
+        var current = GameRulesTests.Rules();
+        long targetWaitTicks = (long)Math.Ceiling(current.NeutralRespawnSeconds * current.TickRate);
+        JObject previous = JObject.Parse(File.ReadAllText(TargetData));
+        previous["neutral"]!["respawnSeconds"] = 300;
+        previous["neutral"]!["energyNeutralsOnlyInCenter"] = true;
+        previous["economy"]!["opening"]!["explorationBundlesPerMinute"] = 5;
+        string oldJson = previous.ToString(Formatting.None);
+        string oldData = directory.PathFor("before-field-spawn.json");
+        File.WriteAllText(oldData, oldJson);
+        var oldRules = new GameRules(new GameDataDocument(oldJson));
+        var world = new SimulationWorld(oldRules.ForRoom(2), new WorldSetup { MapLayoutVersion = WorldMapLayout.CurrentVersion }, 8);
+        world.EnableEcology(oldRules.RoomMinBaseDistance);
+        for (int owner = 1; owner <= 2; owner++)
+        {
+            Assert.True(world.TryChooseSpawn(out Vector2 home, out Vector2 legion));
+            Assert.True(world.TryAddPlayer(new PlayerSpawn(owner, "water", home, legion)));
+        }
+        var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
+        JToken[] groups = OpeningRouteTests.Snapshot(world)["Ecology"]!["Groups"]!.ToArray();
+        Defeat(groups[0]);
+        long elapsedTicks = 300L * oldRules.TickRate - Math.Max(1, targetWaitTicks / 2);
+        for (long index = 0; index < elapsedTicks; index++) world.Step();
+        Defeat(groups[1]);
+        JObject before = OpeningRouteTests.Snapshot(world);
+        long tick = (long)before["Tick"]!;
+        JToken savedGroups = before["Ecology"]!["Groups"]!;
+        Assert.InRange((long)savedGroups[0]!["Slots"]![0]!["ReadyTick"]! - tick, 1, targetWaitTicks);
+        Assert.Equal(300 * oldRules.TickRate, (long)savedGroups[1]!["Slots"]![0]!["ReadyTick"]! - tick);
+
+        string source = directory.Child("source"), output = directory.PathFor("result");
+        new FileWorldStore(source, oldRules).Save(new WorldSave("test", world.CaptureCheckpoint(),
+            new Dictionary<string, int> { ["00112233445566778899aabbccddeeff"] = 1, ["10112233445566778899aabbccddeeff"] = 2 },
+            3, "재생성 대기 방", 2, 2));
+        string input = Path.Combine(source, "world-test.json");
+        byte[] original = File.ReadAllBytes(input);
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, oldData, TargetData));
+        var saved = Assert.IsType<WorldSave>(new FileWorldStore(output, current).Load("test"));
+        JObject migrated = JObject.FromObject(saved.World);
+        JToken migratedGroups = migrated["Ecology"]!["Groups"]!;
+        Assert.True(JToken.DeepEquals(savedGroups[0], migratedGroups[0]));
+        Assert.Equal(savedGroups[1]!["Anchor"], migratedGroups[1]!["Anchor"]);
+        Assert.All(migratedGroups[1]!["Slots"]!, slot =>
+        {
+            Assert.True((bool)slot["Reserved"]!);
+            Assert.Equal(tick + targetWaitTicks, (long)slot["ReadyTick"]!);
+        });
+        Assert.Equal(original, File.ReadAllBytes(input));
+
+        // 새 상한을 적용하기 전에 원본 설정으로도 불가능한 대기 시각을 거절한다.
+        JObject invalid = JObject.Parse(File.ReadAllText(input));
+        invalid["Save"]!["World"]!["Ecology"]!["Groups"]![1]!["Slots"]![0]!["ReadyTick"] = tick + 300 * oldRules.TickRate + 1;
+        string corrupt = directory.Child("invalid-source"), rejected = directory.PathFor("rejected");
+        File.WriteAllText(Path.Combine(corrupt, "world-test.json"), invalid.ToString(Formatting.None));
+        Assert.Throws<ArgumentException>(() => WorldSaveMigration.Run(corrupt, rejected, oldData, TargetData));
+        Assert.False(Directory.Exists(rejected));
+
+        void Defeat(JToken group)
+        {
+            foreach (JToken slot in group["Slots"]!)
+            {
+                UnitState unit = state.UnitById[(int)slot["Unit"]!];
+                unit.Health = 0;
+                unit.Dead = true;
+            }
+            world.Step();
+        }
+    }
+
+    [Fact]
+    public void RespawnDelayMigrationRespectsSubsecondInspectorValues()
+    {
+        JObject source = JObject.Parse(File.ReadAllText(TargetData));
+        source["neutral"]!["respawnSeconds"] = 2;
+        JObject target = (JObject)source.DeepClone();
+        target["neutral"]!["respawnSeconds"] = 0.2;
+        var targetRules = new GameRules(new GameDataDocument(target.ToString(Formatting.None)));
+        const long tick = 100;
+        var slot = new JObject { ["ReadyTick"] = tick + 2 * targetRules.TickRate };
+        var world = new JObject
+        {
+            ["Tick"] = tick,
+            ["Ecology"] = new JObject { ["Groups"] = new JArray(new JObject { ["Slots"] = new JArray(slot) }) }
+        };
+
+        WorldCheckpointUpgrade.ClampNeutralRespawnWait(world, source, targetRules);
+
+        Assert.Equal(tick + (long)Math.Ceiling(0.2 * targetRules.TickRate), (long)slot["ReadyTick"]!);
+    }
+
+    [Fact]
+    public void SmallerNewRoomDefaultPreservesTheLargerSavedRoomAndItsPositions()
+    {
+        using var directory = new TestDirectory();
+        JObject previous = JObject.Parse(File.ReadAllText(TargetData));
+        previous["world"]!["roomMapSizeAtTwoPlayers"] = 720;
+        string oldJson = previous.ToString(Formatting.None);
+        string oldData = directory.PathFor("before-room-resize.json");
+        File.WriteAllText(oldData, oldJson);
+        var oldRules = new GameRules(new GameDataDocument(oldJson));
+        var setup = new WorldSetup();
+        var nearOldEdge = new Vector2(650, 500);
+        setup.Players.Add(new PlayerSpawn(1, "water", nearOldEdge, nearOldEdge + new Vector2(0, 30)));
+        setup.Players.Add(new PlayerSpawn(2, "fire", new Vector2(160, 200), new Vector2(160, 230)));
+        var oldRoom = new SimulationWorld(oldRules.ForRoom(2), setup, 8);
+        string source = directory.Child("source"), output = directory.PathFor("result");
+        new FileWorldStore(source, oldRules).Save(new WorldSave("test", oldRoom.CaptureCheckpoint(),
+            new Dictionary<string, int> { ["00112233445566778899aabbccddeeff"] = 1, ["10112233445566778899aabbccddeeff"] = 2 },
+            3, "저장한 2인 방", 2, 2));
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, oldData, TargetData));
+        var current = GameRulesTests.Rules();
+        Assert.Equal(600, current.ForRoom(2).MapSize);
+        var saved = Assert.IsType<WorldSave>(new FileWorldStore(output, current).Load("test"));
+        Assert.Equal(720, saved.World.MapSize);
+        Assert.Equal(current.DataHash, saved.World.DataHash);
+        var restored = SimulationWorld.RestoreCheckpoint(current, saved.World);
+        Assert.Equal(nearOldEdge, restored.GetView(1).BasePosition);
+        Assert.Equal(oldRoom.GetView(2).BasePosition, restored.GetView(2).BasePosition);
+    }
+
+    [Fact]
+    public void AddingEvacuationDistanceMigratesExistingWorldWithoutMutatingTheSource()
+    {
+        using var directory = new TestDirectory();
+        var target = GameRulesTests.Rules();
+        var previous = JObject.Parse(File.ReadAllText(TargetData));
+        previous.SelectToken("legion.evacuation.minimumDistance")!.Parent!.Remove();
+        string oldJson = previous.ToString(Formatting.None);
+        var oldRules = new GameRules(new GameDataDocument(oldJson));
+        string oldData = directory.PathFor("before-evacuation.json");
+        File.WriteAllText(oldData, oldJson);
+        string source = directory.PathFor("source"), output = directory.PathFor("result");
+        Directory.CreateDirectory(source);
+        var world = new SimulationWorld(oldRules, WorldCoreTests.Setup(cores: 75), 8);
+        var savedView = world.GetView(1);
+        new FileWorldStore(source, oldRules).Save(new WorldSave("test", world.CaptureCheckpoint(),
+            new Dictionary<string, int> { ["00112233445566778899aabbccddeeff"] = 1 }, 2));
+        string originalPath = Path.Combine(source, "world-test.json");
+        var original = File.ReadAllBytes(originalPath);
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, oldData, TargetData));
+        Assert.Equal(original, File.ReadAllBytes(originalPath));
+        var saved = Assert.IsType<WorldSave>(new FileWorldStore(output, target).Load("test"));
+        var restored = SimulationWorld.RestoreCheckpoint(target, saved.World);
+        var view = restored.GetView(1);
+        Assert.Equal(savedView.BasePosition, view.BasePosition);
+        Assert.Equal(savedView.CoreBalance, view.CoreBalance);
+        Assert.Equal(savedView.RecallArrivalSlots.ToArray(), view.RecallArrivalSlots);
+        Assert.True(restored.TryResumeGhost(1));
+        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Evacuate(1)));
+        restored.Step();
+        Assert.True(view.Evacuation.IsCasting);
+    }
+
+    [Fact]
+    public void LegacyMapKeepsItsCoreSupplyRegionAfterEvacuationAndRestore()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = new SimulationWorld(rules, new WorldSetup(), 8);
+        world.EnableEcology(rules.RoomMinBaseDistance, legacyPlacement: true);
+        Assert.True(world.TryChooseSpawn(out Vector2 origin, out Vector2 legion));
+        Assert.True(world.TryAddPlayer(new PlayerSpawn(1, "water", origin, legion)));
+        var view = world.GetView(1);
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Evacuate(1)));
+        world.Step();
+        long due = view.Evacuation.EndTick;
+        while (view.Tick < due) world.Step();
+        Assert.True(view.Evacuation.Used);
+        Assert.NotEqual(origin, view.BasePosition);
+
+        var checkpoint = world.CaptureCheckpoint();
+        var saved = JObject.FromObject(checkpoint);
+        int index = (int)saved["Players"]![0]!["SettlementRegionId"]! - 1;
+        Assert.True(index >= 0);
+        var schedule = saved["Ecology"]!["Schedules"]![index]!;
+        Assert.True((bool)schedule["FirstGranted"]!);
+        long credit = (long)schedule["Credit"]!;
+
+        var restored = SimulationWorld.RestoreCheckpoint(rules, checkpoint);
+        Assert.True(restored.TryResumeGhost(1));
+        restored.Step();
+        var resumed = JObject.FromObject(restored.CaptureCheckpoint());
+        Assert.Equal(view.BasePosition, restored.GetView(1).BasePosition);
+        Assert.Equal(credit + rules.MapCoreSpawnPerPlayerPerMinute,
+            (long)resumed["Ecology"]!["Schedules"]![index]!["Credit"]!);
     }
 
     [Fact]
@@ -826,7 +1078,7 @@ public sealed class WorldSaveMigrationTests
         if (world["Candidates"] is JArray candidates)
             foreach (JObject candidate in candidates) candidate.Remove("TrainingAttackBonus");
         foreach (JObject building in world["Buildings"]!)
-            foreach (string field in new[] { "UpgradeBranch", "UpgradeRank", "NextProductionTick", "ProductionPausedAtTick" })
+            foreach (string field in new[] { "UpgradeBranch", "UpgradeRank", "NextProductionTick", "ProductionPausedAtTick", "PaidCores" })
                 building.Remove(field);
     }
 

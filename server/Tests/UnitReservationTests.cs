@@ -142,6 +142,9 @@ public sealed class UnitReservationTests
 
         var world = new SimulationWorld(rules, setup, 1);
         world.EnableEcology(rules.RoomMinBaseDistance);
+        // 인구 예약 검사에서 주변 전투로 추가 사망이 발생하지 않도록 한다.
+        var units = (System.Collections.IEnumerable)State(world).GetType().GetField("Units", Internal)!.GetValue(State(world))!;
+        foreach (object unit in units) unit.GetType().GetField("AttackRemaining", Internal)!.SetValue(unit, 10d);
         KillFirstEcologyNeutral(world, -1);
         foreach (PlayerSpawn player in setup.Players)
         {

@@ -112,14 +112,16 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
         void Enqueue(SimCommand command) => Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, command));
     }
 
-    [Fact]
-    public void EverySupportedRoomSizeHasSeparatedRandomNeutralGroupsAndNoOpeningCoreGrant()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(11)]
+    public void EverySupportedRoomSizeHasSeparatedRandomNeutralGroupsAndNoOpeningCoreGrant(int seed)
     {
         GameRules defaults = GameRulesTests.Rules();
         for (int count = 2; count <= defaults.MaxPlayers; count++)
         {
             GameRules rules = defaults.ForRoom(count);
-            SimulationWorld world = Create(rules);
+            SimulationWorld world = Create(rules, seed);
             for (int owner = 1; owner <= count; owner++)
             {
                 Assert.True(world.TryGetSettlementOptions(out SettlementSite inner, out SettlementSite outer), $"{count}인 방, {owner}번");
@@ -134,49 +136,82 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
             Assert.False(world.TryGetSettlementOptions(out _, out _));
             world.Step();
             Assert.Equal(0, world.Metrics.EcologyCoreSpawns);
-            JObject snapshot = OpeningRouteTests.Snapshot(world);
-            JToken[] groups = snapshot["Ecology"]!["Groups"]!.ToArray();
-            Assert.All(groups, group => Assert.Equal(-1, (int)group["StarterSite"]!));
-            AssertSpacing(groups.Select(group => OpeningRouteTests.Position(group["Anchor"]!)),
-                rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
-            Assert.InRange(groups.Sum(group => group["Slots"]!.Count()) + count * rules.MaxPopulation, 0, Protocol.MaxUnits);
+            WorldCheckpoint.GroupData[] groups = Groups(world);
+            Assert.All(groups, group => Assert.Equal(-1, group.StarterSite));
+            AssertNeutralGeometry(world, rules, groups);
+            int energyCount = Math.Max(1, (int)Math.Floor(groups.Length * rules.NeutralEnergyGroupRatio));
+            Assert.Equal(energyCount, groups.Count(group => group.Energy));
+            Assert.Contains(groups, group => group.Energy && OutsideFormerEnergyZone(rules, group.Anchor));
+            Assert.Contains(groups, group => !group.Energy && OutsideFormerEnergyZone(rules, group.Anchor));
+            Assert.InRange(groups.Sum(group => group.Slots.Length) + count * rules.MaxPopulation, 0, Protocol.MaxUnits);
             var restored = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
             Assert.Equal(count, restored.PlayerCount);
             Assert.Equal(world.MapLayout.Obstacles.Count, restored.MapLayout.Obstacles.Count);
+            Assert.Equal(groups.Select(group => (group.Anchor, group.Element)), Groups(restored).Select(group => (group.Anchor, group.Element)));
         }
     }
 
-    [Fact]
-    public void FieldCoresUseRandomSpacedCoordinatesAndRestoreTheirSupply()
+    [Theory]
+    [InlineData(0.0, 0)]
+    [InlineData(0.001, 1)]
+    public void RandomLayoutHonorsEnergyRatioEvenWhenTheFormerCentralZoneIsTooSmall(double ratio, int expected)
+    {
+        JObject json = GameRulesTests.Data().Root;
+        json["neutral"]!["energyGroupRatio"] = ratio;
+        json["neutral"]!["energyZoneFraction"] = .001;
+        GameRules rules = new GameRules(new GameDataDocument(json.ToString())).ForRoom(2);
+        SimulationWorld world = Create(rules);
+        Assert.Equal(expected, Groups(world).Count(group => group.Energy));
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    public void FieldCoresUseBothSupplySchedulesAndRestoreTheirSpacedCoordinates(int seed, int players)
     {
         GameRules rules = GameRulesTests.Rules().ForRoom(2);
-        var world = Start(1);
+        SimulationWorld world = Start(seed);
+        SimulationWorld differentSeed = Start(seed + 1);
         Assert.Equal(0, world.Metrics.EcologyCoreSpawns);
-        var restored = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
-        var differentSeed = Start(2);
-        for (int tick = 1; tick < 60 * rules.TickRate; tick++)
+        SimulationWorld? restored = null;
+        long ticksPerMinute = 60 * rules.TickRate;
+        Assert.Equal(5, rules.MapCoreSpawnPerPlayerPerMinute / rules.OpeningCoreBundleSize);
+        Assert.Equal(10, rules.ExplorationBundlesPerMinute);
+        for (int tick = 1; tick <= ticksPerMinute; tick++)
         {
+            long before = world.Metrics.EcologyCoreSpawns;
             world.Step();
-            restored.Step();
             differentSeed.Step();
+            restored?.Step();
+            if (tick == ticksPerMinute / 2) restored = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
+            int bundles = tick % (12 * rules.TickRate) == 0 ? 2 : tick % (6 * rules.TickRate) == 0 ? 1 : 0;
+            Assert.Equal(bundles * players, world.Metrics.EcologyCoreSpawns - before);
         }
-        JToken[] cores = OpeningRouteTests.Snapshot(world)["Cores"]!.Where(core => (bool?)core["MapSpawn"] == true).ToArray();
-        Assert.InRange(cores.Length, 5, 10);
-        Vector2[] positions = cores.Select(core => OpeningRouteTests.Position(core["Position"]!)).ToArray();
-        AssertSpacing(positions, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
-        Assert.True(JToken.DeepEquals(OpeningRouteTests.Snapshot(world)["Cores"], OpeningRouteTests.Snapshot(restored)["Cores"]));
+        Assert.Equal(15 * players, world.Metrics.EcologyCoreSpawns);
+        CoreState[] cores = StateOf(world).Cores.ToArray();
+        Assert.Equal(15 * players, cores.Length);
+        Assert.All(cores, core =>
+        {
+            Assert.True(core.MapSpawn);
+            Assert.Equal(4, core.Amount);
+            Assert.InRange(core.Position.X, 0, rules.MapSize);
+            Assert.InRange(core.Position.Y, 0, rules.MapSize);
+            Assert.All(StateOf(world).Buildings, building =>
+                Assert.True(Vector2.Distance(core.Position, building.Position) >= building.Radius));
+        });
+        AssertSpacing(cores.Select(core => core.Position), rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.True(JToken.DeepEquals(OpeningRouteTests.Snapshot(world)["Cores"], OpeningRouteTests.Snapshot(restored!)["Cores"]));
         Assert.False(JToken.DeepEquals(OpeningRouteTests.Snapshot(world)["Cores"], OpeningRouteTests.Snapshot(differentSeed)["Cores"]));
-        Assert.NotEqual(FirstNeutralAnchor(world), FirstNeutralAnchor(differentSeed));
-
-        static Vector2 FirstNeutralAnchor(SimulationWorld simulation) =>
-            OpeningRouteTests.Position(OpeningRouteTests.Snapshot(simulation)["Ecology"]!["Groups"]![0]!["Anchor"]!);
+        Assert.NotEqual(Groups(world)[0].Anchor, Groups(differentSeed)[0].Anchor);
 
         SimulationWorld Start(int seed)
         {
             SimulationWorld result = Create(rules, seed);
-            Assert.True(result.TryChooseSpawn(out Vector2 home, out Vector2 legion));
-            Assert.True(result.TryAddPlayer(new PlayerSpawn(1, "water", home, legion)));
-            result.Step();
+            for (int player = 1; player <= players; player++)
+            {
+                Assert.True(result.TryChooseSpawn(out Vector2 home, out Vector2 legion));
+                Assert.True(result.TryAddPlayer(new PlayerSpawn(player, "water", home, legion)));
+            }
             return result;
         }
     }
@@ -208,32 +243,127 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void DefeatedNeutralGroupRespawnsAtAnotherSpacedAnchorAfterRestore()
+    public void FieldCoresRespectTheObjectCapAndRetryAFailedBaseSupply()
     {
-        var json = GameRulesTests.Data().Root;
-        json["neutral"]!["respawnSeconds"] = .2;
-        GameRules rules = new GameRules(new GameDataDocument(json.ToString())).ForRoom(2);
+        GameRules rules = GameRulesTests.Rules().ForRoom(2);
         SimulationWorld world = Create(rules);
-        JToken[] initial = Groups(world);
-        Vector2 oldAnchor = OpeningRouteTests.Position(initial[0]["Anchor"]!);
-        var ids = initial[0]["Slots"]!.Select(slot => (int)slot["Unit"]!).ToHashSet();
-        foreach (UnitState unit in StateOf(world).Units.Where(unit => ids.Contains(unit.Id)))
+        Assert.True(world.TryChooseSpawn(out Vector2 home, out Vector2 legion));
+        Assert.True(world.TryAddPlayer(new PlayerSpawn(1, "water", home, legion)));
+        WorldState state = StateOf(world);
+        while (state.Tick < 12 * rules.TickRate - 1) world.Step();
+        Assert.Equal(1, world.Metrics.EcologyCoreSpawns);
+        while (state.Cores.Count < GameplayCodec.MaxObjects)
+            state.Cores.Add(new CoreState { Id = state.NextId++, Amount = 1, Position = Vector2.Zero, Expires = state.Time + rules.CoreLifetime });
+        world.Step();
+        Assert.Equal(GameplayCodec.MaxObjects, state.Cores.Count);
+        Assert.Equal(1, world.Metrics.EcologyCoreSpawns);
+        state.Cores.RemoveAt(state.Cores.Count - 1);
+        while (state.Tick < 13 * rules.TickRate) world.Step();
+        Assert.Equal(GameplayCodec.MaxObjects, state.Cores.Count);
+        Assert.Equal(2, world.Metrics.EcologyCoreSpawns);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(11, false)]
+    public void DefeatedNeutralGroupWaitsAndRespawnsOutsideTheFormerCenterAfterRestore(int seed, bool energy)
+    {
+        GameRules rules = GameRulesTests.Rules().ForRoom(2);
+        long respawnTicks = (long)Math.Ceiling(rules.NeutralRespawnSeconds * rules.TickRate);
+        Assert.True(respawnTicks > 0);
+        SimulationWorld world = Create(rules, seed);
+        WorldState state = StateOf(world);
+        WorldCheckpoint.GroupData[] initial = Groups(world);
+        int index = Array.FindIndex(initial, group => group.Energy == energy);
+        WorldCheckpoint.GroupData defeated = initial[index];
+        foreach (WorldCheckpoint.SlotData slot in defeated.Slots)
         {
+            UnitState unit = state.UnitById[slot.Unit];
             unit.Health = 0;
             unit.Dead = true;
         }
         world.Step();
-        Assert.All(Groups(world)[0]["Slots"]!, slot => Assert.Equal(0, (int)slot["Unit"]!));
+        long ready = state.Tick + respawnTicks;
+        Assert.All(Groups(world)[index].Slots, slot =>
+        {
+            Assert.Equal(0, slot.Unit);
+            Assert.True(slot.Reserved);
+            Assert.Equal(ready, slot.ReadyTick);
+        });
         SimulationWorld restored = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
-        for (int tick = 0; tick < 5 * rules.TickRate && restored.Metrics.EcologyRespawns == 0; tick++) restored.Step();
-        Assert.Equal(ids.Count, restored.Metrics.EcologyRespawns);
-        JToken[] current = Groups(restored);
-        Assert.NotEqual(oldAnchor, OpeningRouteTests.Position(current[0]["Anchor"]!));
-        Assert.All(current[0]["Slots"]!, slot => Assert.True((int)slot["Unit"]! > 0));
-        AssertSpacing(current.Select(group => OpeningRouteTests.Position(group["Anchor"]!)),
-            rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.Equal(defeated.Anchor, Groups(restored)[index].Anchor);
+        AdvanceTo(ready - 1);
+        Assert.Equal(0, restored.Metrics.EcologyRespawns);
+        AdvanceTo(ready);
+        // 배치 후보를 모두 거절한 틱에는 기존 자리와 예약을 유지하고 1초 뒤 다시 시도한다.
+        long deadline = ready + 15L * rules.TickRate;
+        while (restored.Metrics.EcologyRespawns == 0 && ready < deadline)
+        {
+            ready += rules.TickRate;
+            WorldCheckpoint.GroupData waiting = Groups(restored)[index];
+            Assert.Equal(defeated.Anchor, waiting.Anchor);
+            Assert.All(waiting.Slots, slot =>
+            {
+                Assert.Equal(0, slot.Unit);
+                Assert.True(slot.Reserved);
+                Assert.Equal(ready, slot.ReadyTick);
+            });
+            AdvanceTo(ready - 1);
+            Assert.Equal(0, restored.Metrics.EcologyRespawns);
+            AdvanceTo(ready);
+        }
+        Assert.Equal(defeated.Slots.Length, restored.Metrics.EcologyRespawns);
+        WorldCheckpoint.GroupData[] current = Groups(restored);
+        Assert.Equal(defeated.Element, current[index].Element);
+        Assert.True(OutsideFormerEnergyZone(rules, current[index].Anchor));
+        Assert.True(Vector2.Distance(defeated.Anchor, current[index].Anchor) >= rules.SlotSpacing + 2 * NeutralRadius(rules));
+        Assert.All(current[index].Slots, slot =>
+        {
+            Assert.True(slot.Unit > 0);
+            Assert.False(slot.Reserved);
+        });
+        AssertNeutralGeometry(restored, rules, current);
+        Assert.Equal(Groups(world).Select(group => group.Anchor), current.Select(group => group.Anchor));
 
-        static JToken[] Groups(SimulationWorld simulation) => OpeningRouteTests.Snapshot(simulation)["Ecology"]!["Groups"]!.ToArray();
+        void AdvanceTo(long tick)
+        {
+            while (state.Tick < tick)
+            {
+                world.Step();
+                restored.Step();
+            }
+        }
+    }
+
+    private static WorldCheckpoint.GroupData[] Groups(SimulationWorld simulation) => simulation.CaptureCheckpoint().Ecology.Groups;
+
+    private static float NeutralRadius(GameRules rules) =>
+        (MathF.Ceiling(MathF.Sqrt(rules.NeutralMaxGroupSize)) - 1) * rules.SlotSpacing / MathF.Sqrt(2);
+
+    private static bool OutsideFormerEnergyZone(GameRules rules, Vector2 anchor)
+    {
+        float inset = rules.MapSize * (1 - rules.NeutralEnergyZoneFraction) / 2;
+        return anchor.X < inset || anchor.X > rules.MapSize - inset || anchor.Y < inset || anchor.Y > rules.MapSize - inset;
+    }
+
+    private static void AssertNeutralGeometry(SimulationWorld world, GameRules rules, WorldCheckpoint.GroupData[] groups)
+    {
+        AssertSpacing(groups.Select(group => group.Anchor), rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+        float radius = NeutralRadius(rules);
+        Assert.All(groups, group =>
+        {
+            Assert.InRange(group.Anchor.X, radius, rules.MapSize - radius);
+            Assert.InRange(group.Anchor.Y, radius, rules.MapSize - radius);
+            Assert.Equal(group.Energy ? ElementGroup.Energy : ElementGroup.Nature, rules.Elements[group.Element].Group);
+            Assert.False(world.MapLayout.OverlapsObstacle(group.Anchor, radius));
+            Assert.All(world.MapLayout.SettlementSites, site =>
+            {
+                Assert.True(Vector2.Distance(group.Anchor, site.Position) >= rules.VisionRadius + radius);
+                Assert.True(Vector2.Distance(group.Anchor, site.LegionPosition) >= rules.VisionRadius + radius);
+            });
+            Assert.All(world.MapLayout.RetreatSites, site =>
+                Assert.True(Vector2.Distance(group.Anchor, site.Position) >= rules.VisionRadius + radius));
+        });
     }
 
     [Fact]
@@ -379,16 +509,8 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
             Assert.Equal(expected, view.Squads[0].JoinedCount);
             Assert.All(view.Units.Where(unit => unit.OwnerId == index + 1), unit => Assert.InRange(Vector2.Distance(unit.Position, routes[index][1]), 0, 15));
         }
-        WorldView scout = world.GetView(3);
-        RetreatSite rear = layout.RetreatSites.Where(site => site.Position.X > middle)
-            .MinBy(site => Vector2.DistanceSquared(site.Position, scout.LegionPosition));
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(3, SimCommand.MoveTo(2, 1, rear.LegionPosition)));
-        long startedScouting = scout.Tick;
-        while ((scout.Evacuation.ScoutedSites & EvacuationSystem.SiteMask(rear.Id)) == 0 && scout.Tick < startedScouting + 60 * rules.TickRate)
-            world.Step();
-        Assert.NotEqual(0UL, scout.Evacuation.ScoutedSites & EvacuationSystem.SiteMask(rear.Id));
         output.WriteLine($"room={rules.MaxPlayers} size={rules.MapSize} two_front_30_units={arrived[0] * rules.DeltaTime:F2}/{arrived[1] * rules.DeltaTime:F2}s " +
-            $"two_flanks_3_units={arrived[2] * rules.DeltaTime:F2}/{arrived[3] * rules.DeltaTime:F2}s far_side_scout={(scout.Tick - startedScouting) * rules.DeltaTime:F2}s site={rear.Id}");
+            $"two_flanks_3_units={arrived[2] * rules.DeltaTime:F2}/{arrived[3] * rules.DeltaTime:F2}s");
     }
 
     [Fact]

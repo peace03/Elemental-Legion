@@ -144,6 +144,45 @@ namespace ElementalLegion.Client.Tests
             Assert.That(card.Find("시설 업그레이드 1").GetComponent<UnityEngine.UI.Button>().interactable, Is.False);
         }
 
+        [TestCase(BuildingKind.Collector, 1, 0L, false, true)]
+        [TestCase(BuildingKind.Collector, 1, 120L, false, true)]
+        [TestCase(BuildingKind.Collector, 2, 0L, false, false)]
+        [TestCase(BuildingKind.Collector, 1, 0L, true, false)]
+        [TestCase(BuildingKind.Base, 1, 0L, false, false)]
+        public void FacilityDemolitionRequiresSelectionAndOwnership(BuildingKind kind, int owner, long constructionEnd,
+            bool abandoned, bool allowed)
+        {
+            var requests = new List<int>();
+            var cards = new WorldInfoCards(ui, (RectTransform)parent.transform, rules, names, demolishFacility: requests.Add);
+            var visuals = parent.AddComponent<ElementalVisuals>();
+            var building = new BuildingView(8, owner, kind, WorldPoint.Zero, 2, 27, 91, -1, 0, constructionEnd,
+                abandoned: abandoned);
+            GameplayFrame frame = CreateFrame(building);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            var ray = new Ray(Vector3.up * 15, Vector3.down);
+            var demolition = parent.transform.Find("Building tooltip").Find("철거").GetComponent<UnityEngine.UI.Button>();
+
+            cards.TickPointer(visuals, frame, Vector2.zero, ray, null, false);
+            Assert.That(demolition.gameObject.activeSelf, Is.False);
+            Assert.That(cards.ShowClickedBuilding(visuals, frame, Vector2.zero, building), Is.True);
+            Assert.That(demolition.gameObject.activeSelf, Is.EqualTo(allowed));
+            demolition.onClick.Invoke();
+            if (!allowed)
+            {
+                Assert.That(requests, Is.Empty);
+                return;
+            }
+
+            Assert.That(demolition.GetComponentInChildren<TMP_Text>().text, Does.Contain("50% 환급"));
+            Assert.That(requests, Is.EqualTo(new[] { building.Id }));
+            cards.SetResult("철거 명령 확인 중…", true);
+            Assert.That(demolition.interactable, Is.False);
+            demolition.onClick.Invoke();
+            Assert.That(requests, Has.Count.EqualTo(1));
+            cards.SetResult("지금은 철거할 수 없습니다.", false);
+            Assert.That(demolition.interactable, Is.True);
+        }
+
         [Test]
         public void BuildingCardDisplaysObservedHealthAndOnlyButtonsReceivePointer()
         {
@@ -219,8 +258,60 @@ namespace ElementalLegion.Client.Tests
             Assert.That(CardText(card), Does.Contain($"기본 사거리 {rules.TowerRange:0.##}m"));
         }
 
-        [Test]
-        public void ClickingAnElementReplacesTheBuildingCardWithoutPinning()
+        [TestCase(BuildingKind.Base)]
+        [TestCase(BuildingKind.Collector)]
+        public void UpgradeClickReportsInsufficientCoresOnlyWhenEligible(BuildingKind kind)
+        {
+            int warnings = 0, requests = 0;
+            var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
+            tooltip.ConfigureCard(ui, () => { }, upgradeBase: () => requests++,
+                upgradeFacility: (_, _, _) => requests++, reportInsufficientCores: () => warnings++);
+            var building = new BuildingView(8, 1, kind, WorldPoint.Zero, 2);
+            GameplayFrame frame = CreateFrame(building);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            var level = typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel));
+            var balance = typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance));
+            balance.SetValue(frame, 0L);
+            var action = tooltip.Window.Find("시설 업그레이드 1").GetComponent<UnityEngine.UI.Button>();
+            var click = new PointerEventData(null) { button = PointerEventData.InputButton.Left };
+
+            if (kind == BuildingKind.Collector)
+            {
+                tooltip.ShowWorld(building, frame.Tick, Vector2.zero, frame, true);
+                action.OnPointerClick(click);
+                Assert.That(warnings, Is.Zero);
+                level.SetValue(frame, GameRules.FacilityUpgradeRequiredLevel(1));
+            }
+            tooltip.ShowWorld(building, frame.Tick, Vector2.zero, frame, true);
+            Assert.That(warnings, Is.Zero);
+            action.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(requests, Is.Zero);
+
+            tooltip.SetResult("확인 중…", true);
+            action.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(requests, Is.Zero);
+
+            tooltip.SetResult(string.Empty, false);
+            balance.SetValue(frame, (long)int.MaxValue);
+            tooltip.ShowWorld(building, frame.Tick, Vector2.zero, frame, true);
+            action.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(requests, Is.EqualTo(1));
+
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 2);
+            balance.SetValue(frame, 0L);
+            tooltip.ShowWorld(building, frame.Tick, Vector2.zero, frame, true);
+            action.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(requests, Is.EqualTo(1));
+        }
+
+        [TestCase(1, "Ally")]
+        [TestCase(2, "Enemy")]
+        [TestCase(-1, "Neutral")]
+        public void ClickingAnElementReplacesTheBuildingCardWithoutPinning(int owner, string expectedCursor)
         {
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
             try
@@ -232,21 +323,24 @@ namespace ElementalLegion.Client.Tests
                 typeof(UnitSnapshotAssembler).GetProperty(nameof(UnitSnapshotAssembler.Tick)).SetValue(snapshot, 1L);
                 var elementPosition = new WorldPoint(30, 30);
                 int water = rules.ElementIndex("water");
-                snapshot.Units[0] = new NetworkUnit(7, 1, water, elementPosition, false, 10, 0, false, 0);
+                snapshot.Units[0] = new NetworkUnit(7, owner, water, elementPosition, false, 10, 0, false, 0);
                 var timeline = new SnapshotTimeline(4);
                 timeline.Push(snapshot);
                 timeline.ObservePose(new LegionPose(1, 1, 0, elementPosition, WorldPoint.Zero));
                 visuals.Render(timeline, 1, elementPosition, 1);
                 var building = new BuildingView(8, 1, BuildingKind.Collector, new WorldPoint(10, 10), 2);
                 GameplayFrame frame = CreateFrame(building);
+                typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
                 var cards = new WorldInfoCards(ui, (RectTransform)parent.transform, rules, names);
                 var facilityRay = new Ray(new Vector3(10, 15, 10), Vector3.down);
                 var elementRay = new Ray(new Vector3(30, 15, 30), Vector3.down);
                 var groundRay = new Ray(new Vector3(40, 15, 40), Vector3.down);
 
-                cards.TickPointer(visuals, frame, Vector2.zero, facilityRay, null, true);
+                Assert.That(cards.TickPointer(visuals, frame, Vector2.zero, facilityRay, null, true), Is.EqualTo(CombatCursorIcon.Ally));
                 Assert.That(cards.Kind, Is.EqualTo(HudPanelKind.BuildingInfo));
-                cards.TickPointer(visuals, frame, Vector2.zero, elementRay, null, true);
+                Assert.That(cards.TickPointer(visuals, frame, Vector2.zero, elementRay, null, false).ToString(), Is.EqualTo(expectedCursor));
+                Assert.That(cards.Kind, Is.EqualTo(HudPanelKind.BuildingInfo));
+                Assert.That(cards.TickPointer(visuals, frame, Vector2.zero, elementRay, null, true).ToString(), Is.EqualTo(expectedCursor));
                 Assert.That(cards.Kind, Is.EqualTo(HudPanelKind.ElementInfo));
                 Assert.That(parent.transform.Find("Element info/×").gameObject.activeSelf, Is.False);
                 cards.TickPointer(visuals, frame, Vector2.zero, groundRay, null, false);
@@ -348,7 +442,7 @@ namespace ElementalLegion.Client.Tests
             Assert.That(border.material.GetFloat("_Motion"), Is.Zero);
             Assert.That(surface.raycastTarget, Is.False);
 
-            Assert.That(cards.ShowClickedBuilding(visuals, frame, firstClick, firstRay), Is.True);
+            Assert.That(cards.ShowClickedBuilding(visuals, frame, firstClick, first), Is.True);
             Assert.That(launch.activeSelf, Is.True);
             Assert.That(effect.ScreenOrigin, Is.EqualTo(firstClick));
             // EditMode에서는 실제 렌더를 호출해야 Canvas가 GraphicRaycaster에 쓸 계층 깊이를 계산한다.
@@ -425,7 +519,7 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(card.Find("×").gameObject.activeSelf, Is.True);
 
                 cards.Hide();
-                cards.TickPointer(visuals, delayed, Vector2.zero, ray, null, true);
+                Assert.That(cards.TickPointer(visuals, delayed, Vector2.zero, ray, null, true), Is.EqualTo(CombatCursorIcon.Default));
                 Assert.That(cards.Kind, Is.EqualTo(HudPanelKind.BuildingInfo));
                 memory.ConfirmAbsent(new[] { building.Id }, 102, 2);
                 panel.TickPointer(visuals, true);
@@ -446,16 +540,20 @@ namespace ElementalLegion.Client.Tests
             var buttons = root.GetComponentsInChildren<UnityEngine.UI.Button>(true);
             var collector = buttons.Single(button => button.name == BuildingTooltip.Name(BuildingKind.Collector));
             var energy = buttons.Single(button => button.name == BuildingTooltip.Name(BuildingKind.EnergyTower));
-            var place = buttons.Single(button => button.name == "배치 시작");
+            var cancel = buttons.Single(button => button.name == "배치 취소");
             Assert.That(collector.interactable, Is.True);
             Assert.That(energy.interactable, Is.False);
+            Assert.That(cancel.isActiveAndEnabled, Is.False);
+            energy.onClick.Invoke();
+            Assert.That(cancel.isActiveAndEnabled, Is.False);
             collector.onClick.Invoke();
-            Assert.That(panel.CancelPlacement(), Is.False);
-            place.onClick.Invoke();
+            Assert.That(cancel.isActiveAndEnabled, Is.True);
             panel.SetOpen(false);
             Assert.That(panel.CancelPlacement(), Is.False);
             panel.SetOpen(true);
-            place.onClick.Invoke();
+            Assert.That(cancel.isActiveAndEnabled, Is.False);
+            collector.onClick.Invoke();
+            Assert.That(cancel.isActiveAndEnabled, Is.True);
             panel.TickPointer(null, false);
             Assert.That(panel.CancelPlacement(), Is.False);
             Assert.That(requested, Is.Zero);
@@ -472,10 +570,52 @@ namespace ElementalLegion.Client.Tests
             var button = parent.transform.Find("Construction").Find(BuildingTooltip.Name(BuildingKind.Collector))
                 .GetComponent<UnityEngine.UI.Button>();
             Assert.That(button.interactable, Is.True);
+            button.onClick.Invoke();
+            var cancel = parent.transform.Find("Construction/배치 취소").GetComponent<UnityEngine.UI.Button>();
+            Assert.That(cancel.isActiveAndEnabled, Is.True);
 
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 0L);
             panel.Observe(frame);
             Assert.That(button.interactable, Is.False);
+            Assert.That(cancel.isActiveAndEnabled, Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConstructionClickReportsLevelLockOrInsufficientCoresWithoutStartingPlacement(bool tactical)
+        {
+            int warnings = 0, levelHints = 0, requests = 0;
+            var panel = new ConstructionPanel(ui, parent.transform, rules, names, (_, _, _, _) => requests++, () => { },
+                tactical: tactical, reportInsufficientCores: () => warnings++, reportBaseLevelLock: () => levelHints++);
+            GameplayFrame frame = CreateFrame();
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 0L);
+            panel.Observe(frame);
+            panel.SetOpen(true);
+            var buttons = panel.Window.GetComponentsInChildren<UnityEngine.UI.Button>(true);
+            var collector = buttons.Single(button => button.name == BuildingTooltip.Name(BuildingKind.Collector));
+            var energy = buttons.Single(button => button.name == BuildingTooltip.Name(BuildingKind.EnergyTower));
+            var click = new PointerEventData(null) { button = PointerEventData.InputButton.Left };
+
+            energy.OnPointerClick(click);
+            Assert.That(levelHints, Is.EqualTo(1));
+            Assert.That(warnings, Is.Zero);
+            Assert.That(panel.CancelPlacement(), Is.False);
+            collector.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(levelHints, Is.EqualTo(1));
+            Assert.That(panel.CancelPlacement(), Is.False);
+            Assert.That(requests, Is.Zero);
+
+            frame = CreateFrame(Enumerable.Range(1, rules.CollectorSlots)
+                .Select(id => new BuildingView(id, 1, BuildingKind.Collector, WorldPoint.Zero, 2)).ToArray());
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 0L);
+            panel.Observe(frame);
+            collector.OnPointerClick(click);
+            Assert.That(warnings, Is.EqualTo(1));
+            Assert.That(levelHints, Is.EqualTo(1));
+            Assert.That(panel.CancelPlacement(), Is.False);
+            Assert.That(requests, Is.Zero);
         }
 
         [Test]
@@ -488,7 +628,6 @@ namespace ElementalLegion.Client.Tests
             panel.SetOpen(true);
             var construction = parent.transform.Find("Construction");
             construction.Find(BuildingTooltip.Name(BuildingKind.Collector)).GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
-            construction.Find("배치 시작").GetComponent<UnityEngine.UI.Button>().onClick.Invoke();
 
             var visuals = parent.AddComponent<ElementalVisuals>();
             var cameraObject = new GameObject("Construction test camera", typeof(UnityEngine.Camera));

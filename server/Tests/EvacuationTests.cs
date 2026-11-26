@@ -8,15 +8,15 @@ using Xunit;
 
 namespace ElementalLegion.Tests;
 
-/// <summary>새 전장의 공성·철수가 전투와 같은 월드 틱 및 저장 경계를 따르는지 확인한다.</summary>
+/// <summary>무작위 기지 철수의 완료·저장·실패 동작을 확인한다.</summary>
 public sealed class EvacuationTests
 {
     [Fact]
     public void SiegeWarningStartsOnHullDamageOnceAndOtherFacilitiesCanStillBeHit()
     {
-        var (rules, world, state, owner, attacker, core, _) = Create();
+        var (rules, world, state, owner, attacker, core) = Create();
         state.AddBuilding(owner, BuildingKind.Dome, owner.BasePosition);
-        var dome = owner.Dome;
+        BuildingState dome = owner.Dome!;
         float health = core.Health;
         SiegeSystem.Attack(state, attacker, core, 1);
         Assert.True(dome.Health < dome.MaxHealth);
@@ -29,10 +29,10 @@ public sealed class EvacuationTests
         long warningEnd = owner.RaidWarningEndTick;
         Assert.Equal(state.Tick + rules.SiegeWarningTicks, warningEnd);
         Assert.Equal(state.Tick + rules.DefenseAlarmRepeatTicks, owner.SiegeEndTick);
-        var alarm = Assert.Single(state.Events, item => item.Kind == SimEventKind.BaseUnderAttack && item.OwnerId == owner.Id && item.TargetId == core.Id);
+        SimEvent alarm = Assert.Single(state.Events, item => item.Kind == SimEventKind.BaseUnderAttack && item.OwnerId == owner.Id && item.TargetId == core.Id);
         Assert.Equal(1, alarm.Amount);
 
-        var forge = state.Buildings.First(building => building.OwnerId == owner.Id && building.Kind == BuildingKind.NatureForge);
+        BuildingState forge = state.Buildings.First(building => building.OwnerId == owner.Id && building.Kind == BuildingKind.NatureForge);
         SiegeSystem.Attack(state, attacker, forge, 2);
         Assert.Equal(forge.MaxHealth - 2, forge.Health);
         while (state.Tick < warningEnd) world.Step();
@@ -46,7 +46,7 @@ public sealed class EvacuationTests
     [Fact]
     public void LegacyWorldDoesNotAlarmWhenThereIsNoAppliedDamage()
     {
-        var (rules, world, state, owner, attacker, core, _) = Create(mainLayout: false);
+        var (rules, world, state, owner, attacker, core) = Create(mainLayout: false);
         float health = core.Health;
         SiegeSystem.Attack(state, attacker, core, 0);
         Assert.DoesNotContain(state.Events, item => item.Kind == SimEventKind.BaseUnderAttack);
@@ -62,246 +62,293 @@ public sealed class EvacuationTests
     }
 
     [Fact]
-    public void EvacuatingPreservesCoresAndHealthAndOnlyMovesGuardsAndEmptySquadCenters()
+    public void EvacuationMovesTheWholeBaseAndPreservesAssetState()
     {
-        var (rules, world, state, owner, attacker, core, site) = Create();
-        Scout(world, state, owner, site);
+        var (rules, world, state, owner, _, core) = Create();
+        Vector2 origin = owner.BasePosition;
         core.Health -= 31;
-        float previousHealth = core.Health;
-        int level = owner.BaseLevel;
-        Vector2 oldBase = owner.BasePosition;
-        state.AddBuilding(owner, BuildingKind.Collector, oldBase - new Vector2(0, 20));
-        var collector = state.Buildings.Last();
-        state.AddBuilding(owner, BuildingKind.NatureTower, oldBase + new Vector2(20, 0),
+        float coreHealth = core.Health;
+        int baseLevel = owner.BaseLevel;
+        state.AddBuilding(owner, BuildingKind.Collector, origin - new Vector2(0, 20));
+        BuildingState collector = state.Buildings.Last();
+        Vector2 collectorOffset = collector.Position - origin;
+        collector.Health -= 7;
+        collector.UpgradeBranch = FacilityUpgradeBranch.B;
+        collector.UpgradeRank = 1;
+        float collectorHealth = collector.Health;
+        long productionTick = collector.NextProductionTick;
+        state.AddBuilding(owner, BuildingKind.NatureTower, origin + new Vector2(20, 0),
             towerElement: rules.ElementIndex("fire"), constructionEndTick: state.Tick + rules.BuildingConstructionTicks(BuildingKind.NatureTower));
-        var pendingTower = state.Buildings.Last();
+        BuildingState unfinished = state.Buildings.Last();
+        Vector2 unfinishedOffset = unfinished.Position - origin;
+        long constructionEnd = unfinished.ConstructionEndTick;
         var guard = state.AddUnit(owner.Id, owner.MainElement, owner.RecallArrivalSlots[0], garrison: true);
-        guard.Health -= 12;
-        float guardHealth = guard.Health;
-        Vector2 oldGuardPosition = guard.Position;
-        Vector2 field = owner.Squads[0].Position;
-        owner.Squads[1].Position = owner.Squads[1].Destination = oldBase + new Vector2(0, 94);
-        var passengers = new[]
-        {
-            state.AddUnit(owner.Id, owner.MainElement, oldBase + new Vector2(-2, 22)),
-            state.AddUnit(owner.Id, owner.MainElement, oldBase + new Vector2(2, 22))
-        };
-        foreach (UnitState passenger in passengers)
-        {
-            passenger.SquadId = 0; passenger.DestinationSquadId = 2; passenger.IsReinforcing = true;
-        }
-        SiegeSystem.Attack(state, attacker, core, 5);
-        int natureCost = rules.TrainingCost(owner.MainElement, owner.MainElement);
-        int energyCost = rules.TrainingCost(rules.ElementIndex("light"), owner.MainElement);
-        long startCores = owner.Cores;
-        Accept(world, SimCommand.Train(1, "water", 2, 2));
-        Accept(world, SimCommand.Train(2, "light", 2, 2));
-        Accept(world, SimCommand.Evacuate(3, site.Id));
-        Accept(world, SimCommand.Recall(4, 1));
+        float guardHealth = guard.Health - 12;
+        guard.Health = guardHealth;
+        Vector2 guardPosition = guard.Position;
+        Vector2 fieldPosition = owner.Squads[0].Position;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Train(1, "water", 3, 4)));
         world.Step();
-        var view = world.GetView(owner.Id);
-        Assert.Equal(startCores - 2L * natureCost - 2L * energyCost, view.CoreBalance);
-        Assert.Equal(4, view.ReservedPopulation);
-        Assert.Equal(site.Id, view.Evacuation.TargetSiteId);
-        Assert.Equal((int)CommandFailure.Busy, Assert.Single(view.Events, item => item.Sequence == 4).Detail);
-        long due = view.Evacuation.EndTick;
-        while (state.Tick < due - 1) world.Step();
-        Vector2[] locations = passengers.Select(unit => unit.Position).ToArray();
-        Vector2 oldCenter = view.Squads[1].Position;
-        Assert.Equal(0, view.Squads[1].JoinedCount);
-        Assert.Equal(2, view.Squads[1].ReinforcingCount);
+        WorldView view = world.GetView(owner.Id);
+        int ownBuildingCount = view.OwnBuildingCount;
+        long trainingStart = view.TrainingStartTick, trainingEnd = view.TrainingEndTick;
+        var trainingOrders = owner.TrainingQueue.ToArray();
+        Assert.Equal(3, trainingOrders.Length);
 
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(2)));
         world.Step();
+        Assert.True(view.Evacuation.IsCasting);
+        Assert.Equal(state.Tick + rules.EvacuationCastTicks, view.Evacuation.EndTick);
+        long endTick = view.Evacuation.EndTick;
+        Assert.True(trainingEnd > endTick);
+        while (state.Tick < endTick) world.Step();
 
-        Assert.Equal(site.Position, view.BasePosition);
-        Assert.Equal(site.Position, core.Position);
-        Assert.Equal(previousHealth, core.Health);
-        Assert.Equal(level, view.BaseLevel);
+        Vector2 destination = view.BasePosition;
+        Assert.NotEqual(origin, destination);
+        Assert.True(Vector2.Distance(origin, destination) >= rules.EvacuationMinimumDistance);
+        Assert.Equal(destination, core.Position);
+        Assert.Equal(coreHealth, core.Health);
+        Assert.Equal(baseLevel, view.BaseLevel);
+        Assert.Equal(destination + collectorOffset, collector.Position);
+        Assert.Equal(collectorHealth, collector.Health);
+        Assert.Equal(FacilityUpgradeBranch.B, collector.UpgradeBranch);
+        Assert.Equal(1, collector.UpgradeRank);
+        Assert.Equal(productionTick, collector.NextProductionTick);
+        Assert.Equal(destination + unfinishedOffset, unfinished.Position);
+        Assert.Equal(constructionEnd, unfinished.ConstructionEndTick);
+        Assert.True(unfinished.IsUnderConstruction);
+        Assert.False(view.Evacuation.IsCasting);
         Assert.True(view.Evacuation.Used);
-        Assert.Equal(0, view.Evacuation.TargetSiteId);
-        Assert.Equal(startCores - natureCost, view.CoreBalance);
-        Assert.Equal(0, view.ReservedPopulation);
-        Assert.False(view.NatureForge || view.EnergyForge || view.IsTraining);
-        Assert.Equal(0, view.OwnBuildingCount);
-        Assert.Equal(oldBase - new Vector2(0, 20), collector.Position);
-        Assert.Equal(oldBase + new Vector2(20, 0), pendingTower.Position);
-        Assert.All(view.Buildings.Where(building => building.OwnerId == owner.Id && building.Kind != BuildingKind.Base),
-            building => Assert.True(building.Abandoned && building.NextProductionTick == 0 && !building.IsUnderConstruction));
+        Assert.Equal(ownBuildingCount, view.OwnBuildingCount);
         Assert.Equal(guardHealth, guard.Health);
-        Assert.NotEqual(oldGuardPosition, guard.Position);
-        Assert.InRange(Vector2.Distance(site.Position, guard.Position), rules.BaseRadius, rules.GarrisonRadius);
-        Assert.Equal(field, view.Squads[0].Position);
-        Assert.NotEqual(oldCenter, view.Squads[1].Position);
-        Assert.Equal(1U, view.Squads[1].MovementRevision);
-        for (int index = 0; index < passengers.Length; index++)
-        {
-            Assert.True(passengers[index].IsReinforcing);
-            Assert.Equal(2, passengers[index].DestinationSquadId);
-            float maxStep = (float)rules.DeltaTime * rules.LegionSpeed * rules.RallySpeedMultiplier;
-            Assert.InRange(Vector2.Distance(locations[index], passengers[index].Position), 0, maxStep + 0.001f);
-        }
-        Vector2 newCenter = view.Squads[1].Position;
-        float distance = Vector2.Distance(passengers[0].Position, newCenter);
-        world.Step();
-        Assert.True(Vector2.Distance(passengers[0].Position, newCenter) < distance);
-        for (int tick = 0; tick < 30 * rules.TickRate && view.Squads[1].ReinforcingCount != 0; tick++) world.Step();
-        Assert.Equal(2, view.Squads[1].JoinedCount);
-        Assert.Equal(0, view.Squads[1].ReinforcingCount);
-        Assert.Equal(startCores - natureCost, view.CoreBalance);
+        Assert.NotEqual(guardPosition, guard.Position);
+        Assert.Equal(fieldPosition, view.Squads[0].Position);
+        Assert.Equal(trainingStart, view.TrainingStartTick);
+        Assert.Equal(trainingEnd, view.TrainingEndTick);
+        Assert.Equal(trainingOrders, owner.TrainingQueue);
         Assert.Equal(0, world.Metrics.Drops);
 
-        var saved = RoundTrip(world.CaptureCheckpoint());
-        var restored = SimulationWorld.RestoreCheckpoint(rules, saved);
-        Assert.True(restored.TryResumeGhost(owner.Id));
-        Assert.Equal(site.Position, restored.GetView(owner.Id).BasePosition);
-        Assert.Equal(view.CoreBalance, restored.GetView(owner.Id).CoreBalance);
-        Assert.Equal(0, restored.GetView(owner.Id).OwnBuildingCount);
+        int population = view.Population;
+        while (state.Tick < trainingEnd) world.Step();
+        Assert.Equal(1, view.TrainedCount);
+        Assert.Equal(population + 1, view.Population);
     }
 
     [Fact]
-    public void ThirdPlayerOccupyingTheRearSitePreventsStartAndCancelsTheWholeCast()
+    public void NoLegalRandomDestinationRejectsOnceWithoutMovingOrSpending()
     {
-        var (_, world, state, owner, attacker, core, site) = Create(players: 3);
-        Scout(world, state, owner, site);
-        SiegeSystem.Attack(state, attacker, core, 5);
+        GameDataDocument data = GameRulesTests.Data();
+        JObject root = data.Root;
+        root["legion"]!["evacuation"]!["minimumDistance"] = 100000;
+        GameRules rules = new GameRules(new GameDataDocument(root.ToString())).ForRoom(2);
+        var (world, state, owner, core) = Create(rules);
         Vector2 origin = owner.BasePosition;
         long cores = owner.Cores;
-        var thirdParty = state.PlayerById[3];
-        Vector2 occupation = site.Position + new Vector2(0, state.Rules.BuildRadius * 0.75f);
-        var blocker = state.AddUnit(thirdParty.Id, thirdParty.MainElement, occupation);
-        PlaceField(thirdParty, blocker, occupation);
-        Accept(world, SimCommand.Evacuate(1, site.Id));
+        float health = core.Health;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(7)));
         world.Step();
-        Assert.Equal((int)CommandFailure.InvalidPlacement, Assert.Single(world.GetView(1).Events, item => item.Sequence == 1).Detail);
-        Assert.Equal(0, owner.EvacuationSite);
-        PlaceField(thirdParty, blocker, thirdParty.BasePosition + new Vector2(0, 30));
-        Accept(world, SimCommand.Evacuate(2, site.Id));
-        world.Step();
-        Assert.Equal(site.Id, owner.EvacuationSite);
-        Accept(world, SimCommand.Evacuate(3, site.Id));
-        world.Step();
-        Assert.Equal((int)CommandFailure.Busy, Assert.Single(world.GetView(1).Events, item => item.Sequence == 3).Detail);
-        PlaceField(thirdParty, blocker, occupation);
-        long finish = owner.EvacuationEndTick;
-        while (state.Tick < finish) world.Step();
+        long due = world.GetView(owner.Id).Evacuation.EndTick;
+        while (state.Tick < due) world.Step();
 
+        WorldView view = world.GetView(owner.Id);
+        SimEvent rejected = Assert.Single(view.Events, item => item.Sequence == 7);
+        Assert.Equal(SimEventKind.CommandRejected, rejected.Kind);
+        Assert.Equal((int)CommandFailure.InvalidPlacement, rejected.Detail);
         Assert.Equal(origin, owner.BasePosition);
+        Assert.Equal(origin, core.Position);
+        Assert.Equal(health, core.Health);
         Assert.Equal(cores, owner.Cores);
-        Assert.False(owner.EvacuationUsed);
-        Assert.Equal(0, owner.EvacuationSite);
-        Assert.True(owner.NatureForge && owner.EnergyForge);
-        Assert.DoesNotContain(state.Buildings, building => building.Abandoned);
-        var result = Assert.Single(world.GetView(1).Events, item => item.Sequence == 2);
-        Assert.Equal(SimEventKind.CommandRejected, result.Kind);
-        Assert.Equal((int)CommandFailure.InvalidPlacement, result.Detail);
-        Assert.Equal(0, result.SourceId);
-        Assert.Equal(0, result.TargetId);
-        Assert.Equal(0UL, world.GetView(3).Evacuation.ScoutedSites & ~EvacuationSystem.SiteMask(site.Id));
-        Assert.Equal(0, world.GetView(3).Evacuation.TargetSiteId);
+        Assert.False(view.Evacuation.Used);
+        Assert.False(view.Evacuation.IsCasting);
     }
 
     [Fact]
-    public void HostMigrationKeepsTheCastButDiskRestoreAndLogoutCancelIt()
+    public void OccupiedFirstRandomDestinationIsSkippedForAnotherLegalPoint()
     {
-        var (rules, world, state, owner, attacker, core, site) = Create();
-        Scout(world, state, owner, site);
-        SiegeSystem.Attack(state, attacker, core, 5);
-        Accept(world, SimCommand.Evacuate(1, site.Id));
-        var pending = SimulationWorld.RestoreMigrationState(rules, RoundTrip(world.CaptureMigrationState()));
-        pending.Step();
-        Assert.Equal(site.Id, pending.GetView(1).Evacuation.TargetSiteId);
+        var (rules, world, state, owner, _, _) = Create();
+        Vector2 origin = owner.BasePosition;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
         world.Step();
-        var before = world.GetView(1).Evacuation;
-        var saved = RoundTrip(world.CaptureCheckpoint());
-        var disk = SimulationWorld.RestoreCheckpoint(rules, saved);
-        Assert.True(disk.TryResumeGhost(1));
-        Assert.Equal(0, disk.GetView(1).Evacuation.TargetSiteId);
-        Assert.Equal(before.ScoutedSites, disk.GetView(1).Evacuation.ScoutedSites);
-        Assert.Equal(before.WarningEndTick, disk.GetView(1).Evacuation.WarningEndTick);
+        long due = world.GetView(owner.Id).Evacuation.EndTick;
+        while (state.Tick < due - 1) world.Step();
+
+        var prediction = SimulationWorld.RestoreMigrationState(rules, RoundTrip(world.CaptureMigrationState()));
+        prediction.Step();
+        Vector2 occupiedSample = prediction.GetView(owner.Id).BasePosition;
+        Assert.NotEqual(origin, occupiedSample);
+        Assert.True(prediction.GetView(owner.Id).Evacuation.Used);
+
+        state.AddUnit(2, state.PlayerById[2].MainElement, occupiedSample);
+        world.Step();
+
+        Vector2 destination = world.GetView(owner.Id).BasePosition;
+        Assert.NotEqual(origin, destination);
+        Assert.NotEqual(occupiedSample, destination);
+        Assert.True(Vector2.Distance(origin, destination) >= rules.EvacuationMinimumDistance);
+        Assert.True(world.GetView(owner.Id).Evacuation.Used);
+    }
+
+    [Fact]
+    public void MigrationKeepsThePendingCastWhileDiskCheckpointCancelsIt()
+    {
+        var (rules, world, state, owner, _, _) = Create();
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        world.Step();
+        var before = world.GetView(owner.Id).Evacuation;
+        Assert.True(before.IsCasting);
+
+        var disk = SimulationWorld.RestoreCheckpoint(rules, RoundTrip(world.CaptureCheckpoint()));
+        Assert.True(disk.TryResumeGhost(owner.Id));
+        Assert.False(disk.GetView(owner.Id).Evacuation.IsCasting);
+        Assert.False(disk.GetView(owner.Id).Evacuation.Used);
 
         var migrated = SimulationWorld.RestoreMigrationState(rules, RoundTrip(world.CaptureMigrationState()));
-        Assert.Equal(site.Id, migrated.GetView(1).Evacuation.TargetSiteId);
-        Assert.Equal(before.EndTick, migrated.GetView(1).Evacuation.EndTick);
-        while (migrated.GetView(1).Tick < before.EndTick) migrated.Step();
-        Assert.True(migrated.GetView(1).Evacuation.Used);
-        Assert.Equal(site.Position, migrated.GetView(1).BasePosition);
-        Assert.True(world.BeginGhost(1));
-        Assert.Equal(0, world.GetView(1).Evacuation.TargetSiteId);
-        Assert.False(world.GetView(1).Evacuation.Used);
+        Assert.True(migrated.GetView(owner.Id).Evacuation.IsCasting);
+        Assert.Equal(before.EndTick, migrated.GetView(owner.Id).Evacuation.EndTick);
+        while (migrated.GetView(owner.Id).Tick < before.EndTick) migrated.Step();
+        Assert.True(migrated.GetView(owner.Id).Evacuation.Used);
+        Assert.True(Vector2.Distance(owner.BasePosition, migrated.GetView(owner.Id).BasePosition) >= rules.EvacuationMinimumDistance);
     }
 
     [Fact]
-    public void DestructionDuringTheSecondSiegeWinsBeforeDueEvacuation()
+    public void TwoBasesCanCompleteInTheSameTickWithoutSharingOccupiedSpace()
     {
-        var (_, world, state, owner, attacker, core, site) = Create();
-        Scout(world, state, owner, site);
-        SiegeSystem.Attack(state, attacker, core, 1);
-        long warning = owner.RaidWarningEndTick;
-        while (state.Tick < warning) world.Step();
-        SiegeSystem.Attack(state, attacker, core, 1);
-        core.Health = 1;
-        Accept(world, SimCommand.Evacuate(1, site.Id));
+        var (rules, world, state, _, _, _) = Create();
+        var first = world.GetView(1);
+        var second = world.GetView(2);
+        var firstOrigin = first.BasePosition;
+        var secondOrigin = second.BasePosition;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Evacuate(1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.Evacuate(1)));
         world.Step();
-        long end = owner.EvacuationEndTick;
-        while (state.Tick < end - 1) world.Step();
-        Vector2 original = owner.BasePosition;
-        PlaceField(state.PlayerById[2], attacker, original + new Vector2(0, core.Radius + 0.5f));
+        long due = first.Evacuation.EndTick;
+        Assert.Equal(due, second.Evacuation.EndTick);
+        while (state.Tick < due) world.Step();
+
+        Assert.True(first.Evacuation.Used);
+        Assert.True(second.Evacuation.Used);
+        Assert.True(Vector2.Distance(firstOrigin, first.BasePosition) >= rules.EvacuationMinimumDistance);
+        Assert.True(Vector2.Distance(secondOrigin, second.BasePosition) >= rules.EvacuationMinimumDistance);
+        Assert.All(state.Buildings.Where(facility => facility.OwnerId == 1), facility =>
+            Assert.All(state.Buildings.Where(other => other.OwnerId == 2), other =>
+                Assert.True(Vector2.Distance(facility.Position, other.Position) >= facility.Radius + other.Radius)));
+    }
+
+    [Fact]
+    public void SameTickDuplicateCastIsBusyAndACompletedCastCannotBeReused()
+    {
+        var (rules, world, _, owner, _, _) = Create();
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(2)));
+        world.Step();
+        Assert.Equal((int)CommandFailure.Busy, Assert.Single(world.GetView(owner.Id).Events, item => item.Sequence == 2).Detail);
+        long due = world.GetView(owner.Id).Evacuation.EndTick;
+        while (world.GetView(owner.Id).Tick < due) world.Step();
+        Assert.True(world.GetView(owner.Id).Evacuation.Used);
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(3)));
+        world.Step();
+        Assert.Equal((int)CommandFailure.NotUnlocked, Assert.Single(world.GetView(owner.Id).Events, item => item.Sequence == 3).Detail);
+        Assert.True(world.GetView(owner.Id).Evacuation.Used);
+    }
+
+    [Fact]
+    public void QueuedCancellationSurvivesMigrationAndUsesOnlyItsOwnersCast()
+    {
+        var (rules, world, _, owner, _, _) = Create();
+        var origin = owner.BasePosition;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.CancelEvacuation(1)));
+        world.Step();
+        var ownerView = world.GetView(owner.Id);
+        var otherView = world.GetView(2);
+        Assert.True(ownerView.Evacuation.IsCasting);
+        Assert.False(otherView.Evacuation.IsCasting);
+        Assert.Equal((int)CommandFailure.Busy, Assert.Single(otherView.Events, item => item.Kind == SimEventKind.CommandRejected).Detail);
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.CancelEvacuation(2)));
+        Assert.Equal(CommandAdmission.StaleSequence, world.TryEnqueue(owner.Id, SimCommand.CancelEvacuation(2)));
+        var migrated = SimulationWorld.RestoreMigrationState(rules, RoundTrip(world.CaptureMigrationState()));
+        migrated.Step();
+        ownerView = migrated.GetView(owner.Id);
+        Assert.False(ownerView.Evacuation.IsCasting);
+        Assert.False(ownerView.Evacuation.Used);
+        Assert.Equal(origin, ownerView.BasePosition);
+        SimEvent applied = Assert.Single(ownerView.Events, item => item.Sequence == 2);
+        Assert.Equal(SimEventKind.CommandApplied, applied.Kind);
+        Assert.Equal((int)CommandKind.CancelEvacuation, applied.Detail);
+        Assert.DoesNotContain(migrated.GetView(2).Events, item => item.Sequence == 2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancelBeforeResolutionKeepsTheBaseAndAllowsAnotherCast(bool cancelOnCompletionTick)
+    {
+        var (rules, world, _, owner, _, _) = Create();
+        var view = world.GetView(owner.Id);
+        Vector2 origin = view.BasePosition;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        long due = view.Tick + 1 + rules.EvacuationCastTicks;
+        if (cancelOnCompletionTick)
+            while (view.Tick < due - 1) world.Step();
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.CancelEvacuation(2)));
+        world.Step();
+        Assert.Equal(SimEventKind.CommandApplied, Assert.Single(view.Events, item => item.Sequence == 2).Kind);
+        while (view.Tick < due) world.Step();
+        Assert.Equal(origin, view.BasePosition);
+        Assert.False(view.Evacuation.IsCasting);
+        Assert.False(view.Evacuation.Used);
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(3)));
+        world.Step();
+        Assert.True(view.Evacuation.IsCasting);
+        long retryDue = view.Evacuation.EndTick;
+        while (view.Tick < retryDue) world.Step();
+        Assert.True(view.Evacuation.Used);
+        Vector2 destination = view.BasePosition;
+        Assert.True(Vector2.Distance(origin, destination) >= rules.EvacuationMinimumDistance);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.CancelEvacuation(4)));
+        world.Step();
+        SimEvent late = Assert.Single(view.Events, item => item.Sequence == 4);
+        Assert.Equal(SimEventKind.CommandRejected, late.Kind);
+        Assert.Equal((int)CommandFailure.Busy, late.Detail);
+        Assert.Equal(destination, view.BasePosition);
+        Assert.False(view.Evacuation.IsCasting);
+        Assert.True(view.Evacuation.Used);
+    }
+
+    [Fact]
+    public void DestructionOnCompletionTickWinsBeforeEvacuation()
+    {
+        var (_, world, state, owner, attacker, core) = Create();
+        Vector2 origin = owner.BasePosition;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        world.Step();
+        long due = world.GetView(owner.Id).Evacuation.EndTick;
+        while (state.Tick < due - 1) world.Step();
+        core.Health = 1;
+        var strikePosition = origin + new Vector2(0, core.Radius + .5f);
+        var attackingSquad = state.PlayerById[attacker.OwnerId].Squads[0];
+        attackingSquad.Position = attackingSquad.Destination = strikePosition;
+        attacker.Position = attacker.Home = strikePosition;
+        attacker.Target = null;
+        attacker.BuildingTarget = null;
         attacker.AttackRemaining = 0;
         world.Step();
 
-        Assert.False(world.TryGetView(1, out _));
+        Assert.False(world.TryGetView(owner.Id, out _));
         Assert.True(owner.BaseDestroyed);
         Assert.False(owner.EvacuationUsed);
-        Assert.Equal(original, owner.BasePosition);
+        Assert.Equal(origin, owner.BasePosition);
         Assert.Equal(1, world.GetView(2).BattleWins);
     }
 
-    [Fact]
-    public void ASecondAttackAfterEvacuationDoesNotGrantAnotherWarningOrRetreat()
+    private static (SimulationWorld World, WorldState State, PlayerState Owner, BuildingState Core) Create(GameRules rules, bool mainLayout = true)
     {
-        var (_, world, state, owner, attacker, core, site) = Create();
-        Assert.Equal(CommandAdmission.InvalidInput, world.TryEnqueue(1, SimCommand.Evacuate(1, int.MaxValue)));
-        SiegeSystem.Attack(state, attacker, core, 5);
-        Accept(world, SimCommand.Evacuate(1, site.Id));
-        world.Step();
-        Assert.Equal((int)CommandFailure.InvalidPlacement, Assert.Single(world.GetView(1).Events, item => item.Sequence == 1).Detail);
-        Scout(world, state, owner, site);
-        Accept(world, SimCommand.Recall(2, 1));
-        Accept(world, SimCommand.Evacuate(3, site.Id));
-        world.Step();
-        Assert.Equal((int)CommandFailure.Busy, Assert.Single(world.GetView(1).Events, item => item.Sequence == 3).Detail);
-        RecallSystem.Cancel(state, owner);
-        Accept(world, SimCommand.Evacuate(4, site.Id));
-        world.Step();
-        long due = owner.EvacuationEndTick;
-        while (state.Tick < due) world.Step();
-        Assert.True(owner.EvacuationUsed);
-        Assert.Equal(site.Position, owner.BasePosition);
-        long firstWarning = owner.RaidWarningEndTick;
-        float health = core.Health;
-        SiegeSystem.Attack(state, attacker, core, 5);
-        Assert.Equal(health - 5, core.Health);
-        Assert.Equal(firstWarning, owner.RaidWarningEndTick);
-        Accept(world, SimCommand.Evacuate(5, site.Id));
-        world.Step();
-        Assert.Equal((int)CommandFailure.NotUnlocked, Assert.Single(world.GetView(1).Events, item => item.Sequence == 5).Detail);
-        Assert.Equal(0, owner.EvacuationSite);
-        core.Health = 1;
-        PlaceField(state.PlayerById[2], attacker, site.Position + new Vector2(0, core.Radius + 0.5f));
-        attacker.AttackRemaining = 0;
-        world.Step();
-
-        Assert.False(world.TryGetView(1, out _));
-        Assert.Equal(1, world.GetView(2).BattleWins);
-    }
-
-    private static (GameRules Rules, SimulationWorld World, WorldState State, PlayerState Owner, UnitState Attacker, BuildingState Core, RetreatSite Site)
-        Create(int players = 2, bool mainLayout = true)
-    {
-        GameRules rules = GameRulesTests.Rules().ForRoom(players);
         var layout = WorldMapLayout.Create(rules);
         var setup = new WorldSetup { MapLayoutVersion = mainLayout ? WorldMapLayout.CurrentVersion : (byte)0 };
-        for (int index = 0; index < players; index++)
+        for (int index = 0; index < 2; index++)
         {
             var start = layout.SettlementSites[index * 2];
             setup.Players.Add(new PlayerSpawn(index + 1, index == 0 ? "water" : "fire", start.Position, start.LegionPosition,
@@ -310,31 +357,16 @@ public sealed class EvacuationTests
         }
         var world = new SimulationWorld(rules, setup, 1);
         var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(world)!;
-        var core = state.Buildings.Single(building => building.OwnerId == 1 && building.Kind == BuildingKind.Base);
-        return (rules, world, state, state.PlayerById[1], state.Units.Single(unit => unit.OwnerId == 2), core, layout.RetreatSites[0]);
+        return (world, state, state.PlayerById[1], state.Buildings.Single(building => building.OwnerId == 1 && building.Kind == BuildingKind.Base));
     }
 
-    private static void Scout(SimulationWorld world, WorldState state, PlayerState owner, RetreatSite site)
+    private static (GameRules Rules, SimulationWorld World, WorldState State, PlayerState Owner, UnitState Attacker, BuildingState Core) Create(bool mainLayout = true)
     {
-        var unit = state.Units.Single(item => item.OwnerId == owner.Id);
-        Vector2 original = unit.Position;
-        PlaceField(owner, unit, site.Position + new Vector2(0, state.Rules.BuildRadius * 0.75f));
-        world.Step();
-        Assert.Equal(EvacuationSystem.SiteMask(site.Id), world.GetView(owner.Id).Evacuation.ScoutedSites);
-        Assert.Equal(0UL, world.GetView(2).Evacuation.ScoutedSites);
-        PlaceField(owner, unit, original);
+        GameRules rules = GameRulesTests.Rules().ForRoom(2);
+        var created = Create(rules, mainLayout);
+        return (rules, created.World, created.State, created.Owner,
+            created.State.Units.Single(unit => unit.OwnerId == 2), created.Core);
     }
-
-    private static void PlaceField(PlayerState owner, UnitState unit, Vector2 point)
-    {
-        owner.Squads[0].Position = owner.Squads[0].Destination = point;
-        unit.Position = unit.Home = point;
-        unit.Target = null;
-        unit.BuildingTarget = null;
-    }
-
-    private static void Accept(SimulationWorld world, SimCommand command) =>
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, command));
 
     private static T RoundTrip<T>(T obj) => JsonConvert.DeserializeObject<T>(JsonConvert.SerializeObject(obj))!;
 }

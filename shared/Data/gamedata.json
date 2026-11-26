@@ -99,7 +99,7 @@
     "legionSpeed": 7.0,
     "mapTraverseSeconds": 240,
     "mapSize": 1680,
-    "roomMapSizeAtTwoPlayers": 720,
+    "roomMapSizeAtTwoPlayers": 600,
     "visionRadius": 25,
     "battleCameraVision": { "halfWidth": 58, "halfDepth": 38, "padding": 4 },
     "visionRadiusFallback": 35,
@@ -118,7 +118,7 @@
     "squads": { "fieldCount": 3, "quickTransferCount": 3 },
     "garrisonRadius": 25,
     "defenseAlarm": { "repeatSeconds": 5, "firstWarningSeconds": 15 },
-    "evacuation": { "castSeconds": 3 },
+    "evacuation": { "castSeconds": 3, "minimumDistance": 200 },
     "leashDistance": 6.0,
     "formation": {
       "meleeFront": true,
@@ -154,7 +154,7 @@
 
   "economy": {
     "pvpRecovery": { "instant": true, "lifetimeSeconds": 20, "secureSeconds": 3, "radius": 5, "convertedHealthRatio": 0.5, "rescuedHealthRatio": 0.25 },
-    "opening": { "firstCoreMinDistance": 20, "firstCoreMaxDistance": 35, "bundleSize": 4, "nearbyBundlesPerMinute": 3, "sharedBundlesPerMinute": 2, "explorationBundlesPerMinute": 5, "explorationCoreLifetimeSeconds": 120 },
+    "opening": { "firstCoreMinDistance": 20, "firstCoreMaxDistance": 35, "bundleSize": 4, "nearbyBundlesPerMinute": 3, "sharedBundlesPerMinute": 2, "explorationBundlesPerMinute": 10, "explorationCoreLifetimeSeconds": 120 },
     "resource": "element_core",
     "natureUnitCost": 10,
     "energyUnitCost": 17,
@@ -171,7 +171,7 @@
     "overPopulationBecomesCore": true,
     "conversionOwner": "last_hit",
     "mapCoreSpawnPerPlayerPerMinute": 20,
-    "mapCoreWalkSpacingSeconds": 10,
+    "mapCoreWalkSpacingSeconds": 3.0,
     "targetNewUnitShare": {
       "_comment": "점검 지표. 새로 얻은 유닛 중 양성과 전향의 비율 목표",
       "trained": 0.4,
@@ -206,7 +206,8 @@
 
   "construction": {
     "buildRadius": 25,
-    "gridSize": 1
+    "gridSize": 1,
+    "demolitionRefundRatio": 0.5
   },
 
   "buildings": {
@@ -394,12 +395,12 @@
   ],
 
   "neutral": {
-    "walkSpacingSeconds": 20,
+    "walkSpacingSeconds": 10.0,
     "opening": { "firstNatureMinDistance": 35, "firstNatureMaxDistance": 70, "nextGroupMinDistance": 70, "nextGroupMaxDistance": 140 },
     "attackMultiplier": 0.6,
     "attackMultiplierAfterConversion": 1.0,
     "conversionChance": 0.8,
-    "respawnSeconds": 300,
+    "respawnSeconds": 30.0,
     "groupSizeSolo": 1,
     "groupSizeMin": 1,
     "groupSizeMax": 4,
@@ -412,8 +413,7 @@
     "roomGroupsPerSquareKm": 1400,
     "aggroRadius": 10,
     "leashRadius": 20,
-    "moveSpeedMultiplier": 0.8,
-    "energyNeutralsOnlyInCenter": true
+    "moveSpeedMultiplier": 0.8
   },
 
   "ghost": {

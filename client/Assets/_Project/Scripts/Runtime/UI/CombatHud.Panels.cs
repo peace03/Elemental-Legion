@@ -1,7 +1,6 @@
 using ElementalLegion.Client.Input;
 using TMPro;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace ElementalLegion.Client.UI
@@ -18,8 +17,8 @@ namespace ElementalLegion.Client.UI
         private const float TacticalWindowGap = 20;
         private readonly Button[] managementButtons = new Button[2];
         private readonly TMP_Text[] tacticalActionKeys = new TMP_Text[2];
-        private static readonly Key[] TacticalActionShortcuts = { Key.Q, Key.E };
-        private int availableTacticalActions = 3;
+        private static readonly int[] ManagementShortcutSlots = { ControlBindings.Training, ControlBindings.Construction };
+        private ControlBindings managementControls = new ControlBindings();
         private SolarFlareWindowEffect managementFlare;
         private TMP_Text quickTransferFeedback;
         private byte quickTransferSource, quickTransferTarget;
@@ -49,15 +48,18 @@ namespace ElementalLegion.Client.UI
                     slot.offsetMax = new Vector2(index == 0 ? -2 : 0, 0);
                     RectTransform frame = ApplyTacticalButtonFrame(managementButtons[index],
                         index == 0 ? TacticalFrameKind.TrainingAction : TacticalFrameKind.ConstructionAction);
-                    ObservatoryUi.Place(frame, new Vector2(.5f, .5f), new Vector2(-11, -2), new Vector2(36, 36));
+                    ObservatoryUi.Place(frame, new Vector2(.5f, .5f), new Vector2(-20, -2), new Vector2(36, 36));
                     TacticalUiGlyph.Add(frame, "Action icon", index == 0 ? TacticalGlyph.Grow : TacticalGlyph.Build,
                         7, 7, 22, 22, TacticalHudFrame.Accent);
                     TMP_Text key = tacticalActionKeys[index] = managementButtons[index].GetComponentInChildren<TMP_Text>();
                     key.name = "Action key";
-                    key.text = TacticalActionShortcuts[index].ToString();
-                    key.fontSize = 16;
+                    key.text = managementControls.Label(ManagementShortcutSlots[index]);
+                    key.enableAutoSizing = true;
+                    key.fontSizeMin = 8;
+                    key.fontSizeMax = 16;
+                    key.textWrappingMode = TextWrappingModes.NoWrap;
                     key.alignment = TextAlignmentOptions.Center;
-                    ObservatoryUi.Place(key.rectTransform, new Vector2(.5f, .5f), new Vector2(21, -2), new Vector2(22, 24));
+                    ObservatoryUi.Place(key.rectTransform, new Vector2(.5f, .5f), new Vector2(20, -2), new Vector2(42, 24));
                     SetButtonAccent(managementButtons[index], false, quiet: true);
                 }
             }
@@ -67,7 +69,9 @@ namespace ElementalLegion.Client.UI
             construction = new ConstructionPanel(ui, content.transform, gameRules, names,
                 (kind, x, z, element) => BuildRequested?.Invoke(kind, x, z, element), () => UpgradeRequested?.Invoke(),
                 () => ClosePanel(), (id, branch, rank) => FacilityUpgradeRequested?.Invoke(id, branch, rank),
-                FlarePrefab, tactical: useElementalHudFrame, playUiCue: cue => PlayUiCue?.Invoke(cue));
+                FlarePrefab, tactical: useElementalHudFrame, playUiCue: cue => PlayUiCue?.Invoke(cue),
+                demolishFacility: id => FacilityDemolishRequested?.Invoke(id), reportInsufficientCores: ShowInsufficientCores,
+                reportBaseLevelLock: ShowBaseLevelLock);
             if (managementFlare != null)
             {
                 ObservatoryUi.PrepareFlareSurface(trainingPanel);
@@ -76,25 +80,24 @@ namespace ElementalLegion.Client.UI
             SetPanel(HudPanelKind.None);
         }
 
-        private void ApplyMapTestActionBindings(ControlBindings controls)
+        private void ApplyManagementBindings(ControlBindings controls)
         {
             if (!useElementalHudFrame) return;
-            availableTacticalActions = 3;
-            for (int index = 0; index < TacticalActionShortcuts.Length; index++)
+            managementControls = controls;
+            for (int index = 0; index < tacticalActionKeys.Length; index++)
             {
-                for (int slot = 0; slot < ControlBindings.Count; slot++)
-                    if (controls[slot] == TacticalActionShortcuts[index]) availableTacticalActions &= ~(1 << index);
-                tacticalActionKeys[index]?.gameObject.SetActive((availableTacticalActions & (1 << index)) != 0);
+                if (tacticalActionKeys[index] != null)
+                    tacticalActionKeys[index].text = controls.Label(ManagementShortcutSlots[index]);
             }
         }
 
-        internal void HandleMapTestActionShortcuts(Keyboard keyboard)
+        internal void HandleManagementShortcuts()
         {
-            if (!useElementalHudFrame || keyboard == null) return;
+            if (!useElementalHudFrame) return;
             for (int index = 0; index < managementButtons.Length; index++)
             {
                 Button button = managementButtons[index];
-                if ((availableTacticalActions & (1 << index)) == 0 || !keyboard[TacticalActionShortcuts[index]].wasPressedThisFrame ||
+                if (!managementControls.Pressed(ManagementShortcutSlots[index]) ||
                     button == null || !button.isActiveAndEnabled || !button.IsInteractable()) continue;
                 button.onClick.Invoke();
                 break;
@@ -163,7 +166,6 @@ namespace ElementalLegion.Client.UI
                 PlayUiCue?.Invoke("hud_panel_open");
             else if (panel == HudPanelKind.None && before is HudPanelKind.Training or HudPanelKind.Construction)
                 PlayUiCue?.Invoke("hud_panel_close");
-            RefreshGuidance();
             RectTransform window = panel == HudPanelKind.Training ? trainingPanel : constructionOpen ? construction.Window : null;
             if (window == null || managementFlare == null) return;
             if (screenOrigin.HasValue && Application.isPlaying)

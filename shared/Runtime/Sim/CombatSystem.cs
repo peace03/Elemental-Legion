@@ -161,7 +161,9 @@ namespace ElementalLegion.Shared.Sim
             float attackMultiplier = AttackMultiplier(world, source);
             ulong matches = reactions.Match(world, source, target, out float multiplier, out float chainBonus);
             float primary = BaseAttack(source, definition, attackMultiplier);
-            float actual = Damage(world, target, primary * multiplier, source.OwnerId, source.Id, source.Element, impact:false);
+            float damage = primary * multiplier;
+            if (damage > 0) SquadSystem.RecordCombat(world, source);
+            float actual = Damage(world, target, damage, source.OwnerId, source.Id, source.Element, impact:false);
             world.Metrics.Attacks++;
             world.Events.Add(new SimEvent(SimEventKind.Attack, source.OwnerId, source.Id, target.Id, target.Position, actual,
                 element:source.Element,sourcePosition:source.Position,hasSourcePosition:true,entityId:target.Id));
@@ -253,9 +255,14 @@ namespace ElementalLegion.Shared.Sim
             target.Shield -= absorbed; amount -= absorbed;
             float actual = Math.Min(target.Health, amount);
             target.Health = Math.Max(0, target.Health - amount);
-            if (actual + absorbed > 0 && owner != target.OwnerId && world.Rules.RecallCancelOnHit && RecallSystem.IsCasting(world, target))
-                RecallSystem.Cancel(world, world.PlayerById[target.OwnerId]);
-            if(impact&&actual+absorbed>0)
+            bool hit = actual + absorbed > 0;
+            if (hit && owner != target.OwnerId)
+            {
+                SquadSystem.RecordCombat(world, target);
+                if (world.Rules.RecallCancelOnHit && RecallSystem.IsCasting(world, target))
+                    RecallSystem.Cancel(world, world.PlayerById[target.OwnerId]);
+            }
+            if(impact&&hit)
             {
                 bool hasOrigin=world.UnitById.TryGetValue(source,out UnitState actor);Vector2 origin=hasOrigin?actor.Position:Vector2.Zero;
                 if(target.ImpactTick==world.Tick)

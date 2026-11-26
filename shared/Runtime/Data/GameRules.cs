@@ -139,6 +139,7 @@ namespace ElementalLegion.Shared.Data
         public long DefenseAlarmRepeatTicks { get; }
         public long SiegeWarningTicks { get; }
         public long EvacuationCastTicks { get; }
+        public float EvacuationMinimumDistance { get; }
         public float BaseIncomingDamagePerSecond { get; }
         public bool PvpConversionInstant { get; }
         public long PvpRecoveryLifetimeTicks { get; }
@@ -192,6 +193,7 @@ namespace ElementalLegion.Shared.Data
         public double MapCoreWalkSpacingSeconds { get; }
         public float BuildRadius { get; }
         public float BuildGridSize { get; }
+        public decimal DemolitionRefundRatio { get; }
         public float CollectRadius { get; }
         public int CollectorSlots { get; }
         public long CollectorIntervalTicks { get; }
@@ -276,6 +278,8 @@ namespace ElementalLegion.Shared.Data
             BuildGridSize = Positive(root, "construction.gridSize");
             if (BuildGridSize <= 0 || MapSize / BuildGridSize >= int.MaxValue)
                 throw Invalid("construction.gridSize", "맵의 칸 수가 정수 범위 안이어야 합니다.");
+            const string demolitionRefund = "construction.demolitionRefundRatio";
+            if (root.SelectToken(demolitionRefund) != null) DemolitionRefundRatio = (decimal)Ratio(root, demolitionRefund);
             CollectRadius = Positive(root, "buildings.collector.collectRadius");
             CollectorIntervalTicks = PositiveTicks(root, "buildings.collector.production.intervalSeconds", TickRate);
             CollectorCoresPerCycle = Integer(root, "buildings.collector.production.coresPerCycle", 1, MaxExactCoreAmount);
@@ -310,8 +314,14 @@ namespace ElementalLegion.Shared.Data
             DefenseAlarmRepeatTicks = PositiveTicks(root, "legion.defenseAlarm.repeatSeconds", TickRate);
             const string warningSeconds = "legion.defenseAlarm.firstWarningSeconds";
             const string evacuationSeconds = "legion.evacuation.castSeconds";
+            const string evacuationDistance = "legion.evacuation.minimumDistance";
             SiegeWarningTicks = HasMainMap || root.SelectToken(warningSeconds) != null ? PositiveTicks(root, warningSeconds, TickRate) : 0;
             EvacuationCastTicks = HasMainMap || root.SelectToken(evacuationSeconds) != null ? PositiveTicks(root, evacuationSeconds, TickRate) : 0;
+            if (root.SelectToken(evacuationDistance) != null)
+            {
+                EvacuationMinimumDistance = Positive(root, evacuationDistance);
+                if (EvacuationCastTicks == 0) throw Invalid(evacuationSeconds, "양자 철수 시전 시간이 필요합니다.");
+            }
             BaseIncomingDamagePerSecond = Positive(root, "buildings.base.incomingDamagePerSecond");
             const string instantPath = "economy.pvpRecovery.instant";
             JToken instant = root.SelectToken(instantPath);

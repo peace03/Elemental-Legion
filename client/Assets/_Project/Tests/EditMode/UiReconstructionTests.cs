@@ -97,6 +97,44 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
+        [Test]
+        public void RoomBrowserTabsRequestOneButtonClickEach()
+        {
+            var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset");
+            int clickCount = 0;
+            var ui = new ObservatoryUi(font)
+            {
+                MenuCue = (cue, fromButton) =>
+                {
+                    Assert.That(cue, Is.EqualTo("menu_button_click"));
+                    Assert.That(fromButton, Is.True);
+                    clickCount++;
+                }
+            };
+            var root = new GameObject("Room tabs audio test");
+            try
+            {
+                var screen = root.AddComponent<ClientScreen>();
+                screen.UseCelestialMenu = true;
+                screen.Initialize(ui, 0, true);
+                int selectedTab = -1;
+                screen.BuildServers(new[] { "흙" }, "127.0.0.1", 0, _ => { }, (_, _) => { },
+                    _ => { }, () => { }, index => selectedTab = index, () => { });
+                string[] labels = { "인터넷", "같은 네트워크", "직접 접속" };
+                for (int index = 0; index < labels.Length; index++)
+                {
+                    var button = root.GetComponentsInChildren<Button>(true).Single(item => item.name == labels[index]);
+                    button.onClick.Invoke();
+                    Assert.That(selectedTab, Is.EqualTo(index), labels[index]);
+                    Assert.That(clickCount, Is.EqualTo(index + 1), labels[index]);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void DashboardKeepsTheBattlefieldVisibleAndPreservesItsCloseFlow(bool held)

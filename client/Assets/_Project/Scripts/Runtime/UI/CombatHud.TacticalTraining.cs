@@ -62,19 +62,21 @@ namespace ElementalLegion.Client.UI
                 hitArea.canvasRenderer.cullTransparentMesh = false;
                 int cell = groupCells[(int)gameRules.Elements[index].Group]++;
                 MoveTrainingRect((RectTransform)button.transform, tacticalTrainingContent,
-                    (cell < 4 ? 37 + cell * 123 : 68 + (cell - 4) * 150), 253 + cell / 4 * 122, 116, 112);
+                    (cell < 4 ? 37 + cell * 123 : 68 + (cell - 4) * 150), 253 + cell / 4 * 128, 116, 128);
                 Image icon = button.transform.Find("Element icon").GetComponent<Image>();
                 icon.sprite = TrainingEmblem(index);
-                MoveTrainingRect(icon.rectTransform, button.transform, 22, 3, 72, 72);
+                MoveTrainingRect(icon.rectTransform, button.transform, 26, 5, 64, 64);
                 icon.rectTransform.pivot = Vector2.one * .5f;
-                icon.rectTransform.anchoredPosition = new Vector2(58, -39);
+                icon.rectTransform.anchoredPosition = new Vector2(58, -37);
                 button.targetGraphic = icon;
                 TMP_Text label = labels[index];
-                MoveTrainingRect(label.rectTransform, button.transform, 0, 76, 116, 34);
+                MoveTrainingRect(label.rectTransform, button.transform, 0, 73, 116, 32);
                 label.font = ui.Font;
-                label.fontSize = 24;
+                label.fontSize = 22;
                 label.enableAutoSizing = false;
                 label.textWrappingMode = TextWrappingModes.NoWrap;
+                trainingPrices[index] = BuildTrainingPrice(ui, button.transform, y: 105, width: 116,
+                    height: 23, fontSize: 16, iconSize: 18, tint: TrainingGold);
             }
 
             composition.gameObject.SetActive(false);

@@ -424,7 +424,7 @@ public sealed class RecallTests
     }
 
     [Fact]
-    public void ReservedSlotsBlockConstructionForEveryOwnerWithoutSpendingCores()
+    public void AnotherOwnersReservedSlotsBlockConstructionWithoutSpendingCores()
     {
         var rules = Rules();
         var world = World(rules);
@@ -432,17 +432,129 @@ public sealed class RecallTests
         var view = world.GetView(1);
         var slot = view.RecallArrivalSlots.OrderByDescending(x => x.X).First();
         int x = (int)MathF.Round(slot.X / rules.BuildGridSize), z = (int)MathF.Round(slot.Y / rules.BuildGridSize);
-        foreach (int owner in new[] { 1, 2 })
+        var builder = world.GetView(2);
+        Vector2 position = new Vector2(x, z) * rules.BuildGridSize;
+        float radius = rules.BuildingRadius(BuildingKind.Collector);
+        Assert.True(Vector2.Distance(position, builder.BasePosition) <= rules.BuildRadius - radius);
+        Assert.All(State(world).Buildings.Where(b => b.BlocksMovement), b => Assert.True(Vector2.Distance(position, b.Position) >= b.Radius + radius));
+        var originalSlots = view.RecallArrivalSlots.ToArray();
+        long balance = builder.CoreBalance;
+        world.TryEnqueue(2, SimCommand.Build(1, BuildingKind.Collector, x, z));
+        world.Step();
+        Assert.Equal(balance, builder.CoreBalance);
+        Assert.Equal(originalSlots, view.RecallArrivalSlots);
+        Assert.Contains(builder.Events, item => item.Kind == SimEventKind.CommandRejected && item.Detail == (int)CommandFailure.InvalidPlacement);
+    }
+
+    [Fact]
+    public void BuildingAgainstTheCoreRelocatesOnlyOverlappingSlotsAndRecallStillWorks()
+    {
+        var rules = Rules();
+        var world = World(rules, count: 20);
+        var view = world.GetView(1);
+        var original = view.RecallArrivalSlots.ToArray();
+        long balance = view.CoreBalance;
+        var position = new Vector2(108, 100);
+        float radius = rules.BuildingRadius(BuildingKind.Collector);
+        float clearance = radius + rules.MinimumSeparation * .5f;
+        bool Overlaps(Vector2 slot) => Vector2.Distance(slot, position) < clearance;
+        Assert.Contains(original, Overlaps);
+
+        world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 108, 100));
+        world.Step();
+        var building = Assert.Single(view.Buildings, building => building.Kind == BuildingKind.Collector);
+        Assert.Equal(rules.BaseRadius + radius, Vector2.Distance(building.Position, view.BasePosition));
+        Assert.Equal(balance - rules.BuildingCost(BuildingKind.Collector), view.CoreBalance);
+        Assert.Equal(original.Length, view.RecallArrivalSlots.Count);
+        Assert.DoesNotContain(view.RecallArrivalSlots, Overlaps);
+        Assert.All(original.Where(slot => !Overlaps(slot)), slot => Assert.Contains(slot, view.RecallArrivalSlots));
+        var oldDistances = original.Where(Overlaps).Select(slot => Vector2.Distance(slot, view.BasePosition)).Order();
+        var newDistances = view.RecallArrivalSlots.Except(original).Select(slot => Vector2.Distance(slot, view.BasePosition)).Order();
+        Assert.All(oldDistances.Zip(newDistances), pair => Assert.True(pair.Second > pair.First));
+
+        while (view.Tick < building.ConstructionEndTick) world.Step();
+        var restored = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
+        var restoredView = restored.GetView(1);
+        Assert.Equal(view.RecallArrivalSlots.ToArray(), restoredView.RecallArrivalSlots);
+        Assert.Contains(restoredView.Buildings, facility => facility.Kind == BuildingKind.Collector && !facility.IsUnderConstruction);
+        Assert.True(restored.TryResumeGhost(1));
+        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Recall(2, 1)));
+        restored.Step();
+        for (long elapsed = 0; elapsed < rules.RecallCastTicks; elapsed++) restored.Step();
+        Assert.True(restoredView.RecallReadyTick > restoredView.Tick);
+        Assert.All(restoredView.Units, unit => Assert.Contains(unit.Position, restoredView.RecallArrivalSlots));
+    }
+
+    [Fact]
+    public void AUnitOnAnOtherwiseValidReplacementSlotForcesANewLocation()
+    {
+        var rules = Rules();
+        var empty = World(rules);
+        var original = empty.GetView(1).RecallArrivalSlots.ToArray();
+        var command = SimCommand.Build(1, BuildingKind.Collector, 108, 100);
+        empty.TryEnqueue(1, command);
+        empty.Step();
+        Vector2 blocked = empty.GetView(1).RecallArrivalSlots.Except(original).First();
+
+        var occupied = World(rules);
+        State(occupied).AddUnit(1, rules.ElementIndex("water"), blocked, garrison: true);
+        occupied.TryEnqueue(1, command);
+        occupied.Step();
+
+        var view = occupied.GetView(1);
+        Assert.Contains(view.Buildings, building => building.Kind == BuildingKind.Collector);
+        Assert.Equal(original.Length, view.RecallArrivalSlots.Count);
+        Assert.All(view.RecallArrivalSlots.Except(original), slot =>
+            Assert.True(Vector2.Distance(slot, blocked) >= rules.MinimumSeparation));
+    }
+
+    [Fact]
+    public void AdjacentBuildingDoesNotReserveAnotherPlayersArrivalSpace()
+    {
+        var rules = Rules();
+        var world = World(rules);
+        Assert.True(world.TryAddPlayer(new PlayerSpawn(2, "water", new Vector2(79.5f, 92), new Vector2(60, 100), 4, 10000)));
+        var owner = world.GetView(1);
+        var neighbour = world.GetView(2);
+        var original = owner.RecallArrivalSlots.ToArray();
+        var foreignSlots = neighbour.RecallArrivalSlots.ToArray();
+        world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 108, 100));
+        world.Step();
+
+        Assert.Contains(owner.Buildings, building => building.Kind == BuildingKind.Collector);
+        Assert.Equal(original.Length, owner.RecallArrivalSlots.Count);
+        Assert.Equal(foreignSlots, neighbour.RecallArrivalSlots);
+        Assert.All(owner.RecallArrivalSlots.Except(original), slot =>
+            Assert.All(foreignSlots, foreign => Assert.True(Vector2.Distance(slot, foreign) >= rules.MinimumSeparation)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AdjacentBuildingIsRejectedWithoutChangesDuringCastOrWhenNoReplacementFits(bool casting)
+    {
+        var json = GameRulesTests.Data().Root;
+        if (!casting) json["construction"]!["buildRadius"] = 11.4;
+        var rules = new GameRules(new GameDataDocument(json.ToString()));
+        var world = World(rules);
+        var view = world.GetView(1);
+        var original = view.RecallArrivalSlots.ToArray();
+        long balance = view.CoreBalance;
+        if (casting)
         {
-            Vector2 position = new Vector2(x, z) * rules.BuildGridSize;
-            float radius = rules.BuildingRadius(BuildingKind.Collector);
-            Assert.True(Vector2.Distance(position, world.GetView(owner).BasePosition) <= rules.BuildRadius - radius);
-            Assert.All(State(world).Buildings.Where(b => b.BlocksMovement), b => Assert.True(Vector2.Distance(position, b.Position) >= b.Radius + radius));
-            long balance = world.GetView(owner).CoreBalance;
-            world.TryEnqueue(owner, SimCommand.Build(1, BuildingKind.Collector, x, z)); world.Step();
-            Assert.Equal(balance, world.GetView(owner).CoreBalance);
-            Assert.Contains(world.GetView(owner).Events, item => item.Kind == SimEventKind.CommandRejected && item.Detail == (int)CommandFailure.InvalidPlacement);
+            world.TryEnqueue(1, SimCommand.Recall(1, 1));
+            world.Step();
+            Assert.Equal((byte)1, view.RecallSquad);
         }
+
+        world.TryEnqueue(1, SimCommand.Build(2, BuildingKind.Collector, 108, 100));
+        world.Step();
+        Assert.Equal(balance, view.CoreBalance);
+        Assert.Equal(original, view.RecallArrivalSlots);
+        Assert.DoesNotContain(view.Buildings, building => building.Kind == BuildingKind.Collector);
+        Assert.Contains(view.Events, item => item.Sequence == 2 && item.Kind == SimEventKind.CommandRejected &&
+            item.Detail == (int)CommandFailure.InvalidPlacement);
+        if (casting) Assert.Equal((byte)1, view.RecallSquad);
     }
 
     [Fact]

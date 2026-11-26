@@ -153,7 +153,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private static Scene Loaded(string name) => SceneManager.GetSceneByPath(Scenes + name + ".unity");
 
-        private IEnumerator OpenMain(string name, string detail = "", string transitionCue = null)
+        private IEnumerator OpenMain(string name, string detail = "")
         {
             busy = true;
             if (game != null) game.SetInputBlocked(true);
@@ -164,26 +164,29 @@ namespace ElementalLegion.Client.Bootstrap
             defeat = null;
             if (screen != null) screen.SetInteractive(false);
             Scene previous = primary;
-            if (game != null) game.EndSession();
+            if (game != null)
+            {
+                game.EndSession();
+                StopMenuOneShots();
+            }
             game = null;
             yield return Load(name);
             primary = Loaded(name);
             SceneManager.SetActiveScene(primary);
             if (previous.IsValid()) yield return SceneManager.UnloadSceneAsync(previous);
             SetMenuEnvironment(true);
-            SetMenuMusic("title_menu_background_music");
             screen = null;
             if (name == "Title")
             {
+                PlayMenuBackgroundMusic();
                 NewScreen();
-                screen.BuildTitle(preferences.Nickname, preferences.SaveNickname, () => PreviewAudio(UiVolumeChannel),
+                screen.BuildTitle(preferences.Nickname, preferences.SaveNickname, null,
                     () => Navigate("ServerBrowser"), OpenSettings,
                     () => screen.ShowMatchups(rules, document, elementNames), Quit);
                 screen.Focus();
             }
             else
                 ShowBrowser(detail);
-            if (transitionCue != null) PlayMenuCue(transitionCue);
             busy = false;
             if (name == "ServerBrowser" && detail.Length == 0 && roomTab != RoomTab.Saved) RefreshRooms();
         }
@@ -251,12 +254,12 @@ namespace ElementalLegion.Client.Bootstrap
             BeginLanJoin(target, port, true);
         }
 
-        private IEnumerator LoadField(ClientConnection transport, string confirmedCue)
+        private IEnumerator LoadField(ClientConnection transport)
         {
-            SetMenuEnvironment(false);
-            SceneManager.sceneLoaded += MuteGameEventSystem;
+            FadeOutMenuBackgroundMusic();
+            SceneManager.sceneLoaded += PrepareFieldScene;
             yield return Load("Legion");
-            SceneManager.sceneLoaded -= MuteGameEventSystem;
+            SceneManager.sceneLoaded -= PrepareFieldScene;
             Scene legion = Loaded("Legion");
             ClientBootstrap session = null;
             foreach (GameObject root in legion.GetRootGameObjects())
@@ -277,13 +280,10 @@ namespace ElementalLegion.Client.Bootstrap
                 game = null;
                 yield return SceneManager.UnloadSceneAsync(legion);
                 SetMenuEnvironment(true);
-                SetMenuMusic("title_menu_background_music");
-                if (!cancelled) PlayMenuCue("room_join_rejected");
                 ShowBrowser(string.IsNullOrEmpty(reason) ? "서버 접속에 실패했습니다." : reason);
             }
             else
             {
-                if (confirmedCue != null) PlayMenuCue(confirmedCue);
                 Scene previous = primary;
                 primary = legion;
                 SceneManager.SetActiveScene(primary);
@@ -294,9 +294,12 @@ namespace ElementalLegion.Client.Bootstrap
             }
         }
 
-        private static void MuteGameEventSystem(Scene scene, LoadSceneMode mode)
+        private void PrepareFieldScene(Scene scene, LoadSceneMode mode)
         {
             if (scene.name != "Legion") return;
+            // 전장 리스너가 준비될 때까지 로딩 중인 페이드 소리를 유지한다.
+            StopMenuOneShots();
+            SetMenuEnvironment(false);
             foreach (GameObject root in scene.GetRootGameObjects())
                 foreach (EventSystem events in root.GetComponentsInChildren<EventSystem>(true)) events.gameObject.SetActive(false);
         }
@@ -304,6 +307,7 @@ namespace ElementalLegion.Client.Bootstrap
         private void AttachGame(ClientBootstrap session)
         {
             game = session;
+            FadeOutMenuBackgroundMusic();
             game.AttachFlow(this, ui, !standalone);
             ApplyPreferences();
             RefreshInput();
@@ -340,7 +344,9 @@ namespace ElementalLegion.Client.Bootstrap
             int resultElement = game.LastObservedMainElement >= 0 ? game.LastObservedMainElement : rules.StartingElements[element];
             defeat.ResultElement = rules.Elements[resultElement].Id;
             defeat.BuildResult(game.Victorious, () => Navigate("ServerBrowser"), game.FinalJourney);
-            SetMenuMusic(game.Victorious ? "match_won" : "match_lost_or_eliminated", loop: false);
+            if (game.BattlefieldAudioEnabled)
+                SetMenuMusic(varcoCatalog?.Find(game.Victorious ? "match_won" : "match_lost_or_eliminated"),
+                    loop: false, gain: 1f);
             PlayMenuCue("results_screen_opened");
             defeat.Focus();
             busy = false;
@@ -398,7 +404,7 @@ namespace ElementalLegion.Client.Bootstrap
             {
                 settings = root.AddComponent<ClientSettingsScreen>();
                 settings.UseBattlefieldPresentation = game != null;
-                settings.Build(ui, preferences, controls, ApplyPreferences, CloseOverlay, PreviewAudio);
+                settings.Build(ui, preferences, controls, ApplyPreferences, CloseOverlay, CanPlaySceneAudio ? PreviewAudio : null);
                 if (game != null) settings.ShowOverBattlefield();
             }
             else
@@ -503,17 +509,10 @@ namespace ElementalLegion.Client.Bootstrap
             settings?.Scale(preferences.Display.UiPercent);
         }
 
-        private void PreviewAudio(int channel)
-        {
-            int bus = channel == 0 ? UiVolumeChannel : channel;
-            PlayMenuClip(varcoCatalog?.Find("settings_volume_preview") ?? previewClip, bus);
-        }
-
         private void RefreshInput() => game?.SetInputBlocked(busy || overlay.IsValid() || pause != null || defeat != null);
 
         private void SetMenuEnvironment(bool enabled)
         {
-            if (!enabled) SetMenuMusic(null);
             if (menuListener != null) menuListener.enabled = enabled;
             if (menuCamera != null) menuCamera.enabled = enabled;
         }
@@ -522,6 +521,7 @@ namespace ElementalLegion.Client.Bootstrap
         {
             hostMigration?.Poll();
             if (controls == null) return;
+            UpdateMenuMusicFade(Time.unscaledDeltaTime);
             bool menuPressed = controls.Pressed(ControlBindings.Menu);
             bool cancelPressed = menuPressed || Keyboard.current?.escapeKey.wasPressedThisFrame == true;
             // 씬을 읽는 동안 키를 다시 눌러도 이전 열기 요청은 취소 상태로 둔다.
@@ -537,8 +537,7 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 if (!standalone)
                 {
-                    StartCoroutine(OpenMain("ServerBrowser", game.ConnectionDetail,
-                        game.HadActiveAudioSession ? "connection_lost" : null));
+                    StartCoroutine(OpenMain("ServerBrowser", game.ConnectionDetail));
                     return;
                 }
                 if (dashboard != null || settings != null)
@@ -604,7 +603,7 @@ namespace ElementalLegion.Client.Bootstrap
             roomOperation?.Cancel();
             pendingConnection?.Dispose();
             pendingRoomTarget?.Dispose();
-            SceneManager.sceneLoaded -= MuteGameEventSystem;
+            SceneManager.sceneLoaded -= PrepareFieldScene;
             foreach (InputActionReference reference in uiActions) Destroy(reference);
             if (ui == null || ui.Font == null) return;
             foreach (Texture2D atlas in ui.Font.atlasTextures) if (atlas != null) Destroy(atlas);

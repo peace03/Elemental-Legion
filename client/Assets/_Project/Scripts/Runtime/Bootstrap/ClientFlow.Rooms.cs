@@ -69,7 +69,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ShowBrowser(string detail = "")
         {
-            SetMenuMusic("title_menu_background_music");
+            PlayMenuBackgroundMusic();
             showingRoomForm = false;
             NewScreen();
             if (roomTab == RoomTab.Saved)
@@ -87,7 +87,6 @@ namespace ElementalLegion.Client.Bootstrap
         private void SelectRoomTab(int index)
         {
             if (busy || (int)roomTab == index) return;
-            PlayMenuCue("menu_selection_changed");
             roomTab = (RoomTab)index;
             roomCards = Array.Empty<ClientScreen.RoomCard>();
             ShowBrowser();
@@ -155,7 +154,6 @@ namespace ElementalLegion.Client.Bootstrap
                 RoomTab source = lan ? RoomTab.Lan : RoomTab.Internet;
                 if (roomTab != source) roomCards = Array.Empty<ClientScreen.RoomCard>();
                 roomTab = source;
-                PlayMenuCue("room_created");
                 StartCoroutine(ConnectToRoom(target));
             }, "방을 만드는 중…"));
         }
@@ -197,7 +195,7 @@ namespace ElementalLegion.Client.Bootstrap
                 var join = await new OnlineRoomService(onlineServiceUrl).Join(
                     room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token, password);
                 return new JoinTarget { Online = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
-            }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…", "room_join_rejected"));
+            }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…"));
         }
 
         private void BeginLanJoin(string host, int port, bool remember, bool recoverWaitingRoom = false)
@@ -224,7 +222,7 @@ namespace ElementalLegion.Client.Bootstrap
         }
 
         private IEnumerator RoomRequest<T>(Func<CancellationToken, Task<T>> request, Action<T> apply, string progress,
-            string failureCue = null, bool retryDirect = false) where T : class
+            bool retryDirect = false) where T : class
         {
             busy = joining = true;
             cancelled = false;
@@ -252,7 +250,6 @@ namespace ElementalLegion.Client.Bootstrap
             }
             else
             {
-                if (failureCue != null) PlayMenuCue(failureCue);
                 screen.ShowRoomFailure(RoomRequestError(failure ?? task?.Exception?.GetBaseException()), retryDirect);
             }
         }
@@ -285,7 +282,6 @@ namespace ElementalLegion.Client.Bootstrap
             while (!cancelled && error == null && transport.State is ConnectionState.Connecting or ConnectionState.Lobby)
             {
                 transport.Poll();
-                UpdateLobbyMigrationAudio(shownMigration, transport.MigrationStatus);
                 if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
                     target.DetachHost();
                 // 새 대기방이 같은 포트를 다시 사용했을 때만 신규 입장을 한 번 시도한다.
@@ -297,9 +293,6 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 if (transport.Lobby is LobbyState lobby && (lobby.Members != members || lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                 {
-                    UpdateLobbyAudio(members, lobby);
-                    if (transport.LastLobbyError.HasValue && lobbyError != transport.LastLobbyError)
-                        PlayMenuCue("menu_action_unavailable");
                     if (members == null)
                     {
                         NewScreen();
@@ -341,19 +334,10 @@ namespace ElementalLegion.Client.Bootstrap
                 {
                     screen.SetConnecting(true, "이전 군단으로 복귀하는 중…");
                 }
-                yield return LoadField(transport, members != null ? "match_start_announced" :
-                    transport.Resumed ? "reconnection_succeeded" : null);
+                yield return LoadField(transport);
             }
             else
             {
-                if (!cancelled)
-                {
-                    bool failedRecovery = shownMigration is MigrationPhase.Recovering or MigrationPhase.Resyncing or MigrationPhase.Failed ||
-                        transport.MigrationStatus is MigrationPhase.Recovering or MigrationPhase.Resyncing or MigrationPhase.Failed;
-                    if (failedRecovery) PlayMenuCue("reconnection_failed");
-                    else if (members != null && transport.State == ConnectionState.Disconnected) PlayMenuCue("connection_lost");
-                    else PlayMenuCue(resumeAttempted || target.RequireResume ? "reconnection_failed" : "room_join_rejected");
-                }
                 if (cancelled) ShowBrowser("접속을 취소했습니다.");
                 else
                 {

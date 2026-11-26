@@ -56,7 +56,8 @@ namespace ElementalLegion.Client.Legion
                     Color baseTint = tint;
                     if (source.HasProperty(BaseColor)) baseTint.a = source.GetColor(BaseColor).a;
                     block.SetColor(BaseColor, baseTint);
-                    block.SetColor(SecondColor, tint);
+                    if (kind != OwnerBuilding && kind != OwnerGhostBuilding && kind != OwnerUnfinished)
+                        block.SetColor(SecondColor, tint);
                     block.SetFloat("_OwnershipTint", 1);
                     properties[kind] = block;
                 }
@@ -171,7 +172,7 @@ namespace ElementalLegion.Client.Legion
                 DrawBatch(constructionRangeOutline, profiles[lightIndex].Body, group + OwnerGhostRing, properties[OwnerGhostRing]);
                 DrawBatch(crystal, profiles[crystalIndex].Body, group + OwnerBuilding, properties[OwnerBuilding]);
                 DrawBatch(crystal, profiles[crystalIndex].Body, group + OwnerGhostBuilding, properties[OwnerGhostBuilding]);
-                DrawBatch(domeMesh, profiles[lightIndex].Body, group + OwnerDome, properties[OwnerDome]);
+                DrawBatch(domeMesh, profiles[lightIndex].Body, group + OwnerDome, domeProperties);
                 DrawBatch(unitOwnershipRing, ownership[0], group + OwnerUnitRing, properties[OwnerUnitRing]);
                 DrawBatch(unitOwnershipRing, profiles[lightIndex].Body, group + OwnerGhostUnitRing, properties[OwnerGhostUnitRing]);
             }

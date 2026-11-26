@@ -75,16 +75,8 @@ namespace ElementalLegion.Client.Legion
         internal byte SelectedSquads => selectedSquads;
         /// <summary>자기 분대 1~4의 선택 비트를 표시하며 예측 대상과는 별도로 유지한다.</summary>
         public void SetSelectedSquads(byte mask) => selectedSquads = (byte)(mask & 15);
-        [SerializeField, Range(.5f, 8f), Tooltip("자기 분대 중심 고리의 반경(m)입니다.")] private float squadRingRadius = 3f;
         [UnityEngine.Serialization.FormerlySerializedAs("squadMarkSize")]
         [SerializeField, Range(.05f, .8f), Tooltip("분대의 실제 몸체와 번호판 사이의 여백(m)입니다.")] private float squadBadgeGap = .4f;
-        [SerializeField, Range(2f, 20f), Tooltip("양자 이동 중인 분대와 도착 지점에 표시하는 고리의 높이(m)입니다.")] private float squadIndicatorHeight = 8f;
-        [SerializeField, Range(.1f, 3f), Tooltip("양자 이동 성공 후 본진 고리가 펼쳐지는 시간(초)입니다.")] private float recallArrivalDuration = .8f;
-        private long recallTick = -1, recallEnd, recallReady, recallStart;
-        private int recallPlayer = -1;
-        private byte recallSquad;
-        private float arrivalUntil;
-        private Vector3 arrivalPosition;
         private float nextTrail;
         private int lightIndex,crystalIndex,lightningIndex,iceIndex;
         private MaterialPropertyBlock effectProperties;
@@ -101,7 +93,7 @@ namespace ElementalLegion.Client.Legion
         public int MaxEffects=>maxEffects;
         public UnityEngine.Camera TargetCamera=>targetCamera;
         private bool renderingSubscribed;
-        private void OnValidate() { candidateSize = Mathf.Clamp(candidateSize, .1f, 2); squadRingRadius = Mathf.Clamp(squadRingRadius, .5f, 8); squadBadgeGap = Mathf.Clamp(squadBadgeGap, .05f, .8f); squadIndicatorHeight = Mathf.Clamp(squadIndicatorHeight, 2, 20); recallArrivalDuration = Mathf.Clamp(recallArrivalDuration, .1f, 3); }
+        private void OnValidate() { candidateSize = Mathf.Clamp(candidateSize, .1f, 2); squadBadgeGap = Mathf.Clamp(squadBadgeGap, .05f, .8f); }
 #if UNITY_EDITOR
         internal static Action<ElementalVisuals, List<UnityEngine.Camera>> CollectSceneViewCameras { get; set; }
         private readonly List<UnityEngine.Camera> sceneViewCameras = new List<UnityEngine.Camera>();
@@ -134,6 +126,7 @@ namespace ElementalLegion.Client.Legion
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
             audioElements = rules.Elements;
+            InitializeQuantumRecall(rules);
             InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
             waterIndex=rules.ElementIndex("water");fireIndex=rules.ElementIndex("fire");smokeIndex=rules.ElementIndex("smoke");windIndex=rules.ElementIndex("wind");earthIndex=rules.ElementIndex("earth");decayIndex=rules.ElementIndex("decay");magnetismIndex=rules.ElementIndex("magnetism");
             unitFootprint = Mathf.Max(0.1f, unitFootprintRadius);
@@ -208,28 +201,14 @@ namespace ElementalLegion.Client.Legion
             InitializeLocalLights();
             if(!renderingSubscribed){RenderPipelineManager.beginCameraRendering+=BeginCamera;renderingSubscribed=true;}
         }
-        internal static bool IsRecallSuccess(long previousTick, byte previousSquad, long end, long previousReady, long tick, byte squad, long ready) =>
-            previousSquad > 0 && squad == 0 && tick > previousTick && tick >= end && ready > tick && ready > previousReady;
-
         public void Observe(GameplayFrame frame)
         {
             observation=frame;
             ObserveFacilityEffects(frame);
             ObserveUnitActions(frame);
-            if (frame == null) { ResetRecall(); return; }
-            ownerColors.Observe(frame);
-            if (frame.PlayerId != recallPlayer || frame.Tick < recallTick) ResetRecall();
-            if (IsRecallSuccess(recallTick, recallSquad, recallEnd, recallReady, frame.Tick, frame.RecallSquad, frame.RecallReadyTick))
-            {
-                arrivalPosition = new Vector3(frame.BasePosition.X, .16f, frame.BasePosition.Y);
-                arrivalUntil = Now + recallArrivalDuration;
-            }
-            if (frame.RecallSquad != 0 && (recallSquad != frame.RecallSquad || recallEnd != frame.RecallEndTick)) recallStart = frame.Tick;
-            recallPlayer = frame.PlayerId; recallTick = frame.Tick; recallSquad = frame.RecallSquad;
-            recallEnd = frame.RecallEndTick; recallReady = frame.RecallReadyTick;
+            ObserveQuantumMotion(frame);
+            if (frame != null) ownerColors.Observe(frame);
         }
-
-        private void ResetRecall() { recallTick = -1; recallPlayer = -1; recallSquad = 0; recallEnd = recallReady = recallStart = 0; arrivalUntil = 0; }
         public void RenderGallery(int unitCount,float seconds,bool emit)
         {
             renderedUnitCount = 0;
@@ -303,6 +282,8 @@ namespace ElementalLegion.Client.Legion
             IndexActionUnits(displayCount);
             long latestUnitTick = timeline.LatestTick;
             renderedUnitCount = displayCount;
+            QuantumPull pull = PrepareQuantumMotion(owner, latestUnitTick, seconds);
+            evacuationFacilityWarp = pull.Facilities;
             bool groundBodies = PreviewGroundActive && !previewHasSurroundingPlane;
             if (groundBodies && bodySupports == null) PrepareBodySupports();
             float minimumFootprint = unitFootprint * Mathf.Clamp(crowdedFootprintMinimum, .2f, 1f);
@@ -324,34 +305,46 @@ namespace ElementalLegion.Client.Legion
                         attack, hit,
                         Pulse(seconds, motion.ConversionAt, .55f), terrainTilt);
                 if (groundBodies) position = pose.GetColumn(3);
-                renderedUnitBounds[index] = new Bounds(pose.GetColumn(3), Vector3.one * (2 * footprint));
-                AddBodyPose(unit.Element, unit.Id, pose, footprint, unit.Ghost,
+                bool pulled = pull.Affects(unit, owner);
+                QuantumTransform warp = pulled ? pull.UnitWarp(unit) : default;
+                pose = warp.TransformPose(pose);
+                float visualFootprint = warp.TransformSize(footprint);
+                renderedUnitBounds[index] = new Bounds(pose.GetColumn(3), Vector3.one * (2 * visualFootprint));
+                AddBodyPose(unit.Element, unit.Id, pose, visualFootprint, unit.Ghost,
                     unit.OwnerId == owner && !unit.IsReinforcing ? unit.SquadId : (byte)0,
                     new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0));
-                AddUnitOwnership(unit.OwnerId, unit.Ghost,
-                    Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y), groundRotation, Vector3.one * Mathf.Min(unitRingRadius, footprint)));
+                Matrix4x4 ownerRing = Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y),
+                    groundRotation, Vector3.one * Mathf.Min(unitRingRadius, footprint));
+                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing));
                 if (!unit.Ghost && groundShadow != null)
-                    matrices[UnitShadows][counts[UnitShadows]++] = Matrix4x4.TRS(new Vector3(location.X, ground + .025f, location.Y), groundRotation, Vector3.one * (footprint * .85f));
+                {
+                    Matrix4x4 shadow = Matrix4x4.TRS(new Vector3(location.X, ground + .025f, location.Y),
+                        groundRotation, Vector3.one * (footprint * .85f));
+                    matrices[UnitShadows][counts[UnitShadows]++] = warp.TransformPose(shadow);
+                }
                 if(unit.Health<maxHealth[unit.Element])
                 {
                     float ratio=Mathf.Clamp01(unit.Health/maxHealth[unit.Element]);
-                    matrices[19][counts[19]++]=Matrix4x4.TRS(position+new Vector3((ratio-1)*0.6f,1,-0.8f),Quaternion.identity,new Vector3(ratio*1.2f,0.055f,0.11f));
+                    Matrix4x4 bar = Matrix4x4.TRS(position + new Vector3((ratio - 1) * .6f, 1, -.8f),
+                        Quaternion.identity, new Vector3(ratio * 1.2f, .055f, .11f));
+                    matrices[19][counts[19]++] = warp.TransformPose(bar);
                 }
                 if (unit.Ghost) continue;
-                RecordUnitActionMotion(unit, position, footprint, seconds, ref motion);
-                if((unit.StatusMask&(1<<4))!=0)matrices[StatusIce][counts[StatusIce]++]=StatusShellPose(unit.Element,pose,footprint);
-                if(unit.Shield>0)matrices[StatusShield][counts[StatusShield]++]=StatusShellPose(unit.Element,pose,footprint);
-                if(trail&&(unit.StatusMask!=0||profile.Emission>0&&motion.Velocity.sqrMagnitude>.04f))
+                if (!pulled) RecordUnitActionMotion(unit, position, footprint, seconds, ref motion);
+                if((unit.StatusMask&(1<<4))!=0)matrices[StatusIce][counts[StatusIce]++]=StatusShellPose(unit.Element,pose,visualFootprint);
+                if(unit.Shield>0)matrices[StatusShield][counts[StatusShield]++]=StatusShellPose(unit.Element,pose,visualFootprint);
+                if(!pulled&&trail&&(unit.StatusMask!=0||profile.Emission>0&&motion.Velocity.sqrMagnitude>.04f))
                     Emit(unit.StatusMask!=0?profiles[StatusProfile(unit.StatusMask)]:profile,position,unit.StatusMask!=0?10:unitActionMaterial!=null?1:3,false,
                         new ObservedEntityId(ObservedEntityKind.Unit,unit.Id),-motion.Velocity*.15f+Vector3.up*.2f,.4f);
             }
             CullMotion();
             PlayUnitActions(seconds, latestUnitTick);
-            UpdateLocalLights(displayCount);
-            RenderCollectorBursts(seconds);
+            UpdateLocalLights(displayCount, owner, pull);
+            RenderCollectorBursts(seconds, pull.Facilities);
             if(observation!=null&&observation.SpatialReady)
             {
-                foreach(BuildingView building in observation.Buildings) RenderBuilding(building, owner, seconds);
+                foreach (BuildingView building in observation.Buildings)
+                    RenderBuilding(building, seconds);
                 foreach (CoreView core in observation.Cores)
                     matrices[17][counts[17]++] = Matrix4x4.TRS(
                         new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
@@ -381,7 +374,7 @@ namespace ElementalLegion.Client.Legion
             DrawBatch(crystal,profiles[lightIndex].Body,17);
             DrawBatch(crystal, profiles[crystalIndex].Body, Candidates, unfinishedProperties);
             DrawOwnership();
-            DrawSquads(owner);
+            UpdateSquadBadgeAnchors(owner);
             DrawBatch(healthBar,ownership[0],19);
             DrawEffects();
             DrawUnitActions(seconds);
@@ -437,11 +430,12 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
-        private void RenderBuilding(BuildingView building, int owner, float seconds)
+        private void RenderBuilding(BuildingView building, float seconds)
         {
+            QuantumTransform warp = FacilityEvacuationWarp(building);
             bool ghost = building.GhostEndTick > 0;
             Vector3 center = new Vector3(building.Position.X, GroundHeight(building.Position.X, building.Position.Y) + .08f, building.Position.Y);
-            Matrix4x4 footprint = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * building.Radius);
+            Matrix4x4 footprint = warp.TransformPose(Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * building.Radius));
             int slot = ownerColors.Slot(building.OwnerId);
             if (UseSpaceFacilities)
             {
@@ -449,48 +443,55 @@ namespace ElementalLegion.Client.Legion
                 float opacity = ghost ? ghostOpacity : building.IsUnderConstruction ? unfinishedOpacity : 1;
                 float pulse = active && building.Kind == BuildingKind.Collector ? CollectorGlow(building.Id, seconds) : 0;
                 DrawSpaceFacility(building.Kind, center, building.Radius, seconds,
-                    PlayerColors.Get(slot) * facilityTeamBrightness, opacity, active, building.TowerElement, pulse);
+                    FacilityOwnerTint(PlayerColors.Get(slot)), opacity, active, building.TowerElement, pulse, warp: warp);
                 if (building.IsUnderConstruction && !ghost)
-                    DrawOne(ring, profiles[lightIndex].Body, footprint, ownershipProperties[slot][OwnerUnfinished]);
+                    DrawOne(ring, profiles[lightIndex].Body, footprint, unfinishedProperties);
                 center.y = SpaceFacilityVisualY(center.x, center.z, seconds);
                 // 뒤로 솟은 결정이나 기울어진 프레임은 체력 막대를 화면에서 더 위에 둔다.
                 float spaceBarOffset = building.Kind is BuildingKind.NatureForge or BuildingKind.EnergyForge ? .80f : .34f;
                 float visualRadius = SpaceFacilityVisualRadius(building.Kind, building.Radius);
                 SpaceFacilityVerticalExtents(building.Kind, visualRadius, out float top, out _);
-                AddFacilityHealthBar(building, center, top, spaceBarOffset);
+                if (active && HasTowerElement(building))
+                {
+                    float crystalHeight = SpaceTowerCrystalHeight(building.Kind, visualRadius, top);
+                    top = Mathf.Max(top, DrawFacilityCore(building, center, false, seconds, crystalHeight, warp));
+                }
+                AddFacilityHealthBar(building, center, top, spaceBarOffset, warp);
                 return;
             }
             MaterialPropertyBlock translucent = ghost ? ghostProperties : building.IsUnderConstruction ? unfinishedProperties : null;
             float ornamentTop = 0;
             MaterialPropertyBlock tint = ownershipProperties[slot][ghost ? OwnerGhostBuilding : building.IsUnderConstruction ? OwnerUnfinished : OwnerBuilding];
-            if (building.IsUnderConstruction && !ghost) DrawOne(ring, profiles[lightIndex].Body, footprint, ownershipProperties[slot][OwnerUnfinished]);
-            else AddOwnership(building.OwnerId, ghost || building.Kind == BuildingKind.Dome ? OwnerGhostRing : OwnerRing, footprint);
-            Matrix4x4 model = BuildingModel(building.Kind, center, building.Radius);
+            if (building.IsUnderConstruction && !ghost) DrawOne(ring, profiles[lightIndex].Body, footprint, unfinishedProperties);
+            else AddOwnership(0, ghost || building.Kind == BuildingKind.Dome ? OwnerGhostRing : OwnerRing, footprint);
+            Matrix4x4 model = warp.TransformPose(BuildingModel(building.Kind, center, building.Radius));
             if (building.Kind == BuildingKind.Dome)
             {
-                if (building.IsUnderConstruction) DrawOne(domeMesh, profiles[lightIndex].Body, model, tint);
-                else AddOwnership(building.OwnerId, OwnerDome, model);
+                if (building.IsUnderConstruction) DrawOne(domeMesh, profiles[lightIndex].Body, model, unfinishedProperties);
+                else AddOwnership(0, OwnerDome, model);
             }
             else if (DrawFacility(building.Kind, center, building.Radius, facilityProperties[slot][ghost ? 1 : building.IsUnderConstruction ? 2 : 0],
-                !ghost && !building.IsUnderConstruction && building.Health > 0, building.Id, seconds, building.TowerElement))
-                ornamentTop = DrawFacilityCore(building, center, ghost, seconds);
+                !ghost && !building.IsUnderConstruction && building.Health > 0, building.Id, seconds, building.TowerElement, warp))
+                ornamentTop = DrawFacilityCore(building, center, ghost, seconds, warp: warp);
             else if (IsTower(building.Kind) && ValidElement(building.TowerElement))
-                RenderTower(building.TowerElement, center, building.Radius, translucent, tint);
+                RenderTower(building.Kind, building.TowerElement, center, building.Radius, translucent, tint, warp);
             else if (building.IsUnderConstruction && !ghost) DrawOne(crystal, profiles[crystalIndex].Body, model, tint);
             else AddOwnership(building.OwnerId, ghost ? OwnerGhostBuilding : OwnerBuilding, model);
             float height = Mathf.Max(FacilityHeight(building.Kind, building.Radius), ornamentTop);
             float depthOffset = facilityModels != null && facilityModels.TryGet(building.Kind, out _) ? .34f : -.55f;
-            AddFacilityHealthBar(building, center, height, depthOffset);
+            AddFacilityHealthBar(building, center, height, depthOffset, warp);
         }
 
-        private void AddFacilityHealthBar(BuildingView building, Vector3 center, float height, float depthOffset)
+        private void AddFacilityHealthBar(BuildingView building, Vector3 center, float height, float depthOffset, QuantumTransform warp)
         {
             if (building.MaxHealth <= 0) return;
             float ratio = Mathf.Clamp01(building.Health / building.MaxHealth);
             float width = Mathf.Clamp(building.Radius, 1.8f, 5);
             // 위에서 비추는 카메라에서 시설 중심의 결정과 원소를 가리지 않는다.
-            Vector3 offset = new Vector3((ratio-1)*width*0.5f, height + .35f, building.Radius * depthOffset);
-            matrices[19][counts[19]++] = Matrix4x4.TRS(center+offset, Quaternion.identity, new Vector3(ratio*width, 0.12f, 0.16f));
+            Vector3 top = center + FacilityRotation(building.Kind) * (Vector3.up * height);
+            Vector3 offset = new Vector3((ratio-1)*width*0.5f, .35f, building.Radius * depthOffset);
+            matrices[19][counts[19]++] = warp.TransformPose(
+                Matrix4x4.TRS(top + offset, Quaternion.identity, new Vector3(ratio * width, .12f, .16f)));
         }
 
         internal void RenderConstructionPreview(BuildingKind kind, int element, Vector3 center, float radius, float towerRange, bool available)
@@ -504,11 +505,11 @@ namespace ElementalLegion.Client.Legion
             DrawConstructionOutline(center, radius, tint);
             if (UseSpaceFacilities)
             {
-                DrawSpaceFacility(kind, center, radius, Now, tint, previewOpacity, false, element);
+                DrawSpaceFacility(kind, center, radius, Now, tint, previewOpacity, false, element, placementPreview: true);
                 if (IsTower(kind)) DrawConstructionOutline(center, towerRange, tint);
                 return;
             }
-            facilityPreview.SetColor(TeamColor, tint);
+            facilityPreview.SetColor(FacilityPreviewColor, tint);
             if (DrawFacility(kind, center, radius, facilityPreview, false))
             {
                 if (IsTower(kind)) DrawConstructionOutline(center, towerRange, tint);
@@ -517,7 +518,7 @@ namespace ElementalLegion.Client.Legion
             if (IsTower(kind) && ValidElement(element))
             {
                 DrawConstructionOutline(center, towerRange, tint);
-                RenderTower(element, center, radius, towerPreviewProperties, previewProperties);
+                RenderTower(kind, element, center, radius, towerPreviewProperties, previewProperties);
             }
             else DrawOne(kind == BuildingKind.Dome ? domeMesh : crystal, body,
                     BuildingModel(kind, center, radius), previewProperties);
@@ -531,15 +532,20 @@ namespace ElementalLegion.Client.Legion
         internal void RenderTowerRange(BuildingView tower, float range)
         {
             Vector3 center = new Vector3(tower.Position.X, 0.13f, tower.Position.Y);
-            DrawOne(constructionRangeOutline, ownership[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * range), ownershipProperties[ownerColors.Slot(tower.OwnerId)][OwnerRing]);
+            Matrix4x4 pose = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * range);
+            DrawOne(constructionRangeOutline, ownership[0], FacilityEvacuationWarp(tower).TransformPose(pose),
+                ownershipProperties[ownerColors.Slot(tower.OwnerId)][OwnerRing]);
         }
 
-        private void RenderTower(int element, Vector3 center, float radius, MaterialPropertyBlock translucent, MaterialPropertyBlock standProperties = null)
+        private void RenderTower(BuildingKind kind, int element, Vector3 center, float radius, MaterialPropertyBlock translucent,
+            MaterialPropertyBlock standProperties = null, QuantumTransform warp = default)
         {
             float standHeight = TowerStandHeight;
-            var stand = Matrix4x4.TRS(center + Vector3.up * (standHeight * 0.5f), Quaternion.identity,
+            Quaternion tilt = FacilityRotation(kind);
+            Vector3 up = tilt * Vector3.up;
+            var stand = Matrix4x4.TRS(center + up * (standHeight * 0.5f), tilt,
                 new Vector3(radius * 0.9f, standHeight, radius * 0.9f));
-            DrawOne(crystal, profiles[crystalIndex].Body, stand, standProperties ?? translucent);
+            DrawOne(crystal, profiles[crystalIndex].Body, warp.TransformPose(stand), standProperties ?? translucent);
 
             ElementArtProfile profile = profiles[element];
             Bounds bounds = profile.Mesh.bounds;
@@ -557,71 +563,88 @@ namespace ElementalLegion.Client.Legion
             float horizontal = radius * 0.62f * shape.x / bodyRadii[element];
             float vertical = (towerHeight - standHeight) * 0.85f * shape.y / bounds.size.y;
             var scale = new Vector3(horizontal, vertical, horizontal);
-            Quaternion rotation = Quaternion.Euler(0, (element * 137.5f) % 360, 0);
-            Vector3 focus = center + Vector3.up * TowerHeadHeight;
+            Quaternion rotation = tilt * Quaternion.Euler(0, (element * 137.5f) % 360, 0);
+            Vector3 focus = center + up * TowerHeadHeight;
             Matrix4x4 ornament = Matrix4x4.TRS(focus - rotation * Vector3.Scale(bounds.center, scale), rotation, scale);
-            DrawOne(profile.Mesh, profile.Body, ornament, translucent);
+            DrawOne(profile.Mesh, profile.Body, warp.TransformPose(ornament), translucent);
         }
 
         internal bool TryHoverBuilding(ReadOnlySpan<BuildingView> buildings, Ray ray, out BuildingView hovered)
         {
             hovered = default;
-            if (ray.direction.y >= 0 || !new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float ground)) return false;
-            var direction = new Vector2(ray.direction.x, ray.direction.z);
-            float horizontalSquared = direction.sqrMagnitude;
+            if (ray.direction.y >= 0) return false;
             float nearest = float.PositiveInfinity;
             foreach (BuildingView building in buildings)
             {
-                if (!TryPickBuilding(building, ray, ground, direction, horizontalSquared, hovered.Kind, ref nearest)) continue;
+                if (!TryPickBuilding(building, ray, hovered.Kind, ref nearest)) continue;
                 hovered = building;
             }
             return nearest < float.PositiveInfinity;
         }
 
-        private bool TryPickBuilding(BuildingView building, Ray ray, float ground, Vector2 direction,
-            float horizontalSquared, BuildingKind selectedKind, ref float nearest)
+        private bool TryPickBuilding(BuildingView building, Ray ray, BuildingKind selectedKind, ref float nearest)
         {
             // 자기권과 일반 시설이 겹칠 때는 안쪽 시설의 설명을 우선한다.
             bool dome = building.Kind == BuildingKind.Dome;
             if (dome && nearest < float.PositiveInfinity && selectedKind != BuildingKind.Dome) return false;
             float radius = building.Radius;
-            float top;
+            float upper, lower;
+            Vector3 pivot = new Vector3(building.Position.X, 0, building.Position.Y);
             if (UseSpaceFacilities)
             {
                 radius = SpaceFacilityVisualRadius(building.Kind, radius);
-                float y = SpaceFacilityVisualY(building.Position.X, building.Position.Y, Now);
-                SpaceFacilityVerticalExtents(building.Kind, radius, out float upper, out float lower);
-                top = Mathf.Max(0, ground + (y + upper) / ray.direction.y);
-                ground += (y - lower) / ray.direction.y;
+                pivot.y = SpaceFacilityVisualY(pivot.x, pivot.z, Now);
+                SpaceFacilityVerticalExtents(building.Kind, radius, out upper, out lower);
             }
             else
             {
-                ground += GroundHeight(building.Position.X, building.Position.Y) / ray.direction.y;
-                top = Mathf.Max(0, ground + VisualBuildingHeight(building) / ray.direction.y);
+                pivot.y = GroundHeight(pivot.x, pivot.z) + .08f;
+                upper = GroundFacilityTop(building);
+                lower = 0;
             }
-            if (ground < 0) return false;
-            var offset = new Vector2(building.Position.X - ray.origin.x, building.Position.Y - ray.origin.z);
-            float closest = horizontalSquared > 0 ? Mathf.Clamp(Vector2.Dot(offset, direction) / horizontalSquared, top, ground) : top;
-            if ((offset - direction * closest).sqrMagnitude > radius * radius ||
+            // 광선을 모델 좌표로 옮기면 기울어진 시설도 원래 반경과 높이의 원기둥으로 검사할 수 있다.
+            QuantumTransform warp = FacilityEvacuationWarp(building);
+            if (warp.Active)
+            {
+                pivot = warp.TransformPoint(pivot);
+                radius *= warp.Scale;
+                upper *= warp.Scale;
+                lower *= warp.Scale;
+            }
+            Quaternion inverse = Quaternion.Inverse(warp.TransformRotation(FacilityRotation(building.Kind)));
+            Vector3 origin = inverse * (ray.origin - pivot);
+            Vector3 direction = inverse * ray.direction;
+            float enter = 0, exit = float.PositiveInfinity;
+            if (Mathf.Abs(direction.y) > .000001f)
+            {
+                float first = (-lower - origin.y) / direction.y, second = (upper - origin.y) / direction.y;
+                enter = Mathf.Max(0, Mathf.Min(first, second));
+                exit = Mathf.Max(first, second);
+            }
+            else if (origin.y < -lower || origin.y > upper) return false;
+            if (exit < enter) return false;
+            var horizontal = new Vector2(direction.x, direction.z);
+            var offset = new Vector2(origin.x, origin.z);
+            float horizontalSquared = horizontal.sqrMagnitude;
+            float closest = horizontalSquared > 0 ? Mathf.Clamp(-Vector2.Dot(offset, horizontal) / horizontalSquared, enter, exit) : enter;
+            if ((offset + horizontal * closest).sqrMagnitude > radius * radius ||
                 closest >= nearest && (dome || selectedKind != BuildingKind.Dome)) return false;
             nearest = closest;
             return true;
         }
 
         /// <summary>이번 프레임에 그린 원소만 시각 범위로 찾는다.</summary>
-        internal bool TryHoverElement(Ray ray, out int id, out int element)
+        internal bool TryHoverElement(Ray ray, out NetworkUnit hovered)
         {
-            id = 0;
-            element = -1;
+            hovered = default;
             float nearest = float.PositiveInfinity;
             for (int index = 0; index < renderedUnitCount; index++)
             {
                 if (!renderedUnitBounds[index].IntersectRay(ray, out float distance) || distance >= nearest) continue;
                 nearest = distance;
-                id = displayUnits[index].Unit.Id;
-                element = displayUnits[index].Unit.Element;
+                hovered = displayUnits[index].Unit;
             }
-            return id != 0;
+            return hovered.Id != 0;
         }
 
         internal bool TryGetRenderedElement(int id, out int element)
@@ -637,15 +660,34 @@ namespace ElementalLegion.Client.Legion
             return false;
         }
 
-        internal float VisualBuildingHeight(BuildingView building) => building.Kind == BuildingKind.Dome
-            ? building.Radius * 0.425f : FacilityHeight(building.Kind, building.Radius);
+        internal Vector3 VisualBuildingTop(BuildingView building)
+        {
+            Vector3 pivot = new Vector3(building.Position.X, 0, building.Position.Y);
+            float top;
+            if (UseSpaceFacilities)
+            {
+                float seconds = Now;
+                pivot.y = SpaceFacilityVisualY(pivot.x, pivot.z, seconds);
+                float visualRadius = SpaceFacilityVisualRadius(building.Kind, building.Radius);
+                SpaceFacilityVerticalExtents(building.Kind, visualRadius, out top, out _);
+                if (building.GhostEndTick == 0 && HasTowerElement(building))
+                    top = Mathf.Max(top, SpaceTowerCrystalHeight(building.Kind, visualRadius, top) + TowerElementHeight(building, seconds));
+            }
+            else
+            {
+                pivot.y = GroundHeight(pivot.x, pivot.z) + .08f;
+                top = GroundFacilityTop(building);
+            }
+            return FacilityEvacuationWarp(building).TransformPoint(pivot + FacilityRotation(building.Kind) * (Vector3.up * top));
+        }
 
-        private static Matrix4x4 BuildingModel(BuildingKind kind, Vector3 center, float radius)
+        private Matrix4x4 BuildingModel(BuildingKind kind, Vector3 center, float radius)
         {
             if (kind == BuildingKind.Dome)
                 return Matrix4x4.TRS(center, Quaternion.identity, new Vector3(radius*2, radius*0.85f, radius*2));
             float height = BuildingHeight(kind);
-            return Matrix4x4.TRS(center+Vector3.up*(height*0.5f), Quaternion.Euler(0,(int)kind*45,0),
+            Quaternion tilt = FacilityRotation(kind);
+            return Matrix4x4.TRS(center + tilt * (Vector3.up * (height * .5f)), tilt * Quaternion.Euler(0,(int)kind*45,0),
                 new Vector3(radius*0.7f,height,radius*0.7f));
         }
 
@@ -695,8 +737,8 @@ namespace ElementalLegion.Client.Legion
             bool waitForVisibleUnits = queuedAction && data.SourceKind == ObservedEntityKind.Unit && observation != null;
             if(data.Kind==SimEventKind.Attack&&data.HasSourcePosition&&!waitForVisibleUnits)
             {
-                float sourceHeight = data.SourceKind == ObservedEntityKind.Building ? BuildingAttackHeight(data.SourceId) : bodyHeight;
-                Vector3 start = new Vector3(data.SourcePosition.X, sourceHeight, data.SourcePosition.Y);
+                Vector3 start = new Vector3(data.SourcePosition.X, bodyHeight, data.SourcePosition.Y);
+                if (data.SourceKind == ObservedEntityKind.Building) start = BuildingAttackOrigin(data.SourceId, start);
                 EmitAttackParticles(profile, start, point, entity, source);
             }
             else if (!queuedAction) Emit(profile,point,amount,critical,entity,velocity,profile.Lifetime,
@@ -892,10 +934,9 @@ namespace ElementalLegion.Client.Legion
 #endif
         }
 
-        private void DrawSquads(int owner)
+        private void UpdateSquadBadgeAnchors(int owner)
         {
             if (observation == null || observation.PlayerId != owner) return;
-            int count = 0;
             foreach (SquadView squad in observation.Squads)
             {
                 if (squad.Id < 1 || squad.Id > 4 || squad.JoinedCount <= 0) continue;
@@ -907,19 +948,7 @@ namespace ElementalLegion.Client.Legion
                     squadBadgeAnchors[index] = targetCamera.ScreenToWorldPoint(top) + targetCamera.transform.up * squadBadgeGap;
                     squadBadgeMask |= (byte)(1 << index);
                 }
-                if (recallSquad != squad.Id) continue;
-                float radius = squadRingRadius;
-                if (recallEnd > recallStart)
-                    radius *= Mathf.Lerp(1, .2f, Mathf.Clamp01((float)(recallTick - recallStart) / (recallEnd - recallStart)));
-                Vector3 center = new Vector3(squad.Position.X, squadIndicatorHeight, squad.Position.Y);
-                draw[count++] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius);
             }
-            if (arrivalUntil > Now)
-            {
-                float progress = 1 - (arrivalUntil - Now) / recallArrivalDuration;
-                draw[count++] = Matrix4x4.TRS(new Vector3(arrivalPosition.x, squadIndicatorHeight, arrivalPosition.z), Quaternion.identity, Vector3.one * squadRingRadius * Mathf.Lerp(.2f, 2, progress));
-            }
-            DrawSquadBatch(ring, ownership[0], count);
         }
 
         internal bool TryGetSquadBadgeAnchor(int index, out Vector3 anchor)
@@ -951,16 +980,6 @@ namespace ElementalLegion.Client.Legion
             return result;
         }
 
-        private void DrawSquadBatch(Mesh mesh, Material material, int count)
-        {
-            if (count == 0) return;
-            Graphics.DrawMeshInstanced(mesh, 0, material, draw, count, null, ShadowCastingMode.Off, false, gameObject.layer, targetCamera);
-#if UNITY_EDITOR
-            foreach (var camera in sceneViewCameras)
-                Graphics.DrawMeshInstanced(mesh, 0, material, draw, count, null, ShadowCastingMode.Off, false, gameObject.layer, camera);
-#endif
-        }
-
         private void BeginCamera(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
             if (pool == null) return;
@@ -987,7 +1006,7 @@ namespace ElementalLegion.Client.Legion
             renderedUnitCount = 0;
             squadBadgeMask = 0;
             ClearUnitActions();
-            observation=null;ResetRecall();ownerColors.Clear();motions.Clear();unseenMotion.Clear();if(bodyLayers!=null)foreach(var layer in bodyLayers)if(layer!=null)layer.Clear();if(pool!=null)foreach(Effect effect in pool)ClearEffect(effect);
+            observation=null;ResetQuantumMotion();ownerColors.Clear();motions.Clear();unseenMotion.Clear();if(bodyLayers!=null)foreach(var layer in bodyLayers)if(layer!=null)layer.Clear();if(pool!=null)foreach(Effect effect in pool)ClearEffect(effect);
             if (facilityBodyLayers != null) foreach (var layer in facilityBodyLayers) if (layer != null) layer.Clear();
             ClearMoveDestination();
             ClearLocalLights();

@@ -65,9 +65,9 @@ public sealed class GameRulesTests
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.A, 5, out _));
         Assert.Equal(120, rules.CollectorIntervalTicks);
         Assert.Equal(1, rules.CollectorCoresPerCycle);
-        Assert.Equal(140d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
-        Assert.Equal(70d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
-        Assert.Equal(5, rules.ExplorationBundlesPerMinute);
+        Assert.Equal(70d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.Equal(21d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
+        Assert.Equal(10, rules.ExplorationBundlesPerMinute);
         Assert.Equal(120d, rules.ExplorationCoreLifetime);
     }
 
@@ -88,7 +88,7 @@ public sealed class GameRulesTests
         GameRules rules = Rules();
         GameRules currentRoom = rules.ForRoom(2);
         GameRules oldRoom = currentRoom.ForRoom(2, 240);
-        Assert.Equal(720, currentRoom.MapSize);
+        Assert.Equal(600, currentRoom.MapSize);
         Assert.Equal(240, oldRoom.MapSize);
         Assert.Equal(2, oldRoom.RoomPlayers);
         Assert.Equal(rules.DataHash, oldRoom.DataHash);

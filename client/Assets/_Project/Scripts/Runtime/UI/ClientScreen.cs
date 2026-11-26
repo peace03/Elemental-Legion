@@ -665,7 +665,7 @@ namespace ElementalLegion.Client.UI
             if (celestialMenu) MenuUiArt.ApplyBackdrop(backdropArt);
             overview.gameObject.SetActive(false);
             matchups.gameObject.SetActive(true);
-            ui.MenuCue?.Invoke("hud_panel_open");
+            ui.MenuCue?.Invoke("hud_panel_open", false);
             first = matchupBack;
             Focus();
         }
@@ -683,7 +683,7 @@ namespace ElementalLegion.Client.UI
             matchups.gameObject.SetActive(false);
             if (celestialMenu) MenuUiArt.ApplyBackdrop(backdropArt, "Title");
             overview.gameObject.SetActive(true);
-            ui.MenuCue?.Invoke("hud_panel_close");
+            ui.MenuCue?.Invoke("hud_panel_close", false);
             first = matchupEntry;
             Focus();
             return true;

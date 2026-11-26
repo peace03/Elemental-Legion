@@ -1,10 +1,10 @@
-# 네트워크 프로토콜 버전 30
+# 네트워크 프로토콜 버전 34
 
 로컬은 LiteNetLib **1.3.5**, 인터넷은 HTTPS와 WSS를 사용한다. 게임 메시지는 두 전송 방식 모두 little endian 바이너리이며 **1024B 이하**다. `u8/u16/u32/u64`, `i16/i32/i64`, `f32`를 사용한다. 좌표는 XZ 평면의 미터다. 게임 수치 원본은 JSON이다.
 
 ## 연결과 명령
 
-- UDP Hello에서 version **30**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
+- UDP Hello에서 version **34**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
 - 닉네임은 UTF-8로 1~48B, 최대 16자다. 한글을 포함한 기본 다국어 평면의 글자와 십진 숫자, ASCII 공백·`-`·`_`를 허용한다. 글자나 숫자가 하나 이상 있어야 하며 맨 앞과 뒤의 공백, 보이지 않는 한글 채움 문자는 허용하지 않는다. UTF-8 오류나 잘린 이름은 거절한다. 닉네임은 표시용이며 중복될 수 있다. 서로 다른 세션은 서버가 발급한 플레이어 ID로 구분한다.
 - 클라이언트는 접속 중 Welcome 또는 LobbyState를 기다린다. LobbyState를 받으면 대기실을 열고, Welcome을 받으면 전장을 표시한다. v30부터 서버가 새 참가자의 안전한 시작 위치를 자동으로 정한다.
 - 서버가 연결에 양수 playerId를 배정한다. 유령 복귀에는 기존 ID를 쓰고 새 입장에는 새 ID를 쓴다. 복귀 시 명령 순번과 복제 상태를 초기화한 뒤 현재 시야와 탐색을 다시 보낸다. Build는 격자 칸을 의도로 보내고 서버가 실제 위치를 계산한다. 전투 명령은 하나의 증가하는 sequence와 공용 큐를 쓴다. v27부터 방향·지점 이동과 그 외 명령에 `server.commandRateLimitPerSecond`를 각각 적용하며, 호스트 승계는 두 카운터를 모두 복원한다.
@@ -13,7 +13,8 @@
 - `QuickTransfer`는 0보다 큰 순번과 서로 다른 분대 ID 1~4를 받는다. 길이·순번·ID 형식이 잘못되면 `InvalidInput`과 순번 0으로 거절한다. 형식이 맞아도 중복·역행 순번은 `StaleSequence`로 거절한다.
 - 서버는 인증된 소유자의 출발 분대로 향하는 생존 원소부터 ID 오름차순으로 고르고, 부족하면 이미 합류한 원소로 채운다. 수량은 해당 인원과 `legion.squads.quickTransferCount`(현재 3기) 중 작은 값이다. 보낼 병력이 없으면 `Busy`로 거절한다. 수비대가 목적이면 이미 합류한 인원, 복귀 중인 증원, 양성·전향 후보 예약을 모두 세어 빈자리를 계산한다. 빈자리가 부족하면 `PopulationCap`으로 요청 전체를 거절한다.
 - 빠른 전송 병력은 현재 위치에서 새 목적 분대로 걸어간다. 도착 전에는 `SquadId=0`, `DestinationSquadId=목적 분대`, `IsReinforcing=true`다. 도착 전에도 목적 분대의 총원에 포함한다. 합류 병력이 빠질 때만 출발 분대의 양자 이동 시전을 취소한다. 목적 분대의 시전은 이어지고, 합류 전 증원은 귀환 대상에서 제외된다. 접수 후 아직 실행하지 않은 빠른 전송은 호스트 승계에서 보존한다.
-- `Accepted`는 접수를 뜻한다. 실행 실패는 Gameplay의 `CommandRejected`로 본인에게 전달한다. 건설 착공, 원시핵·시설 업그레이드, 양성 취소, 양자 이동·철수 시전 시작, 여정 확인과 빠른 전송 출발은 `CommandApplied`로 본인에게 전달한다. 시전 취소·완료 실패에는 시전을 시작한 원래 순번을 쓴다. 철수 완료는 자기 상태의 `used`와 새 본진 좌표로 반영한다.
+- `Accepted`는 접수를 뜻한다. 실행 실패는 Gameplay의 `CommandRejected`로 본인에게 전달한다. 건설 착공, 시설 철거, 원시핵·시설 업그레이드, 양성 취소, 양자 이동·철수 시전 시작, 수동 철수 취소, 여정 확인과 빠른 전송 출발은 `CommandApplied`로 본인에게 전달한다. 수동 취소 결과에는 취소 명령의 순번을 쓰며, 서버가 시전을 중단하거나 완료에 실패하면 시작 명령의 순번을 쓴다. 철수 완료는 자기 상태의 `used`와 새 본진 좌표로 반영한다.
+- 건설이 시전 중이 아닌 자기 귀환 예약과 겹치면 서버는 겹친 자리만 바깥쪽으로 재배정할 수 있다. 전부 확보했을 때만 착공하고, 바뀐 좌표는 기존 Gameplay 귀환 슬롯 필드로 소유자에게 전송한다. 재배정할 수 없으면 기존 `InvalidPlacement`를 반환한다.
 - `UpgradeFacility`는 소유자가 요청한 시설 ID, 선택 A(1) 또는 B(2), 목표 단계 1~4를 담는다. 서버는 시설 소유·완공·현재 단계·선택·원시핵 레벨·잔고를 검사한다. 목표 단계가 현재 단계 바로 다음일 때만 적용하므로 같은 목표에 새 순번을 붙여 보내도 중복 차감되지 않는다. 목표 단계 `n`의 최소 원시핵 레벨은 `n+1`이다.
 - 양성 주문 ID는 플레이어별 `NextTrainingOrderId`에서 발급하며 입력 명령의 sequence와 독립적이다. 취소 요청은 0이 아닌 주문 ID를 보내고, 서버가 실행 시점에 본인 대기열의 대기 주문인지 확인한다. 접수 후 먼저 완료되거나 취소된 주문은 실행 결과로 거절하며, 정상 접수된 미적용 취소 명령은 승계할 수 있다.
 - Pose.appliedSequence까지의 **이동 입력만** 예측에서 제거·재적용한다. Train, Rally, QuickTransfer는 이동 이력에 넣지 않는다. 이미 관측한 건물은 공유 선분–원 헬퍼로 중심을 예측하고 숨겨진 장애물은 서버 보정으로 처리한다.
@@ -21,7 +22,7 @@
 
 ## 메시지와 채널
 
-디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=5`를 사용한다. 맵 크기와 배치 버전, 지역 수급 일정, 정찰한 후방지, 공성 시점과 철수권 사용 여부, 남겨 둔 시설의 정지 상태를 저장한다. 시설의 선택·단계, 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령도 복원한다. 일반 로더는 스키마 5와 현재 데이터 해시를 확인하며, 지원되는 예전 저장은 별도 이관 명령을 사용한다.
+디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=5`를 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 선택·단계, 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 5와 현재 데이터 해시를 확인한다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
 
 분대 간 전송 중인 병력은 기존 증원 필드와 선택 필드 `IsSquadTransfer`로 저장한다. 이 필드가 없는 저장도 기존 목적 분대와 이동 상태를 복원한다. 전향 후보의 무료 출처 역시 선택 필드로 보존한다. 탐색 핵의 생성 시점은 저장된 월드 틱으로 계산한다. 이관은 저장 해시와 옛 JSON이 일치해야 하며, 변환기는 별도 출력 폴더에서 일반 로더로 결과를 검증한다. [구형 월드 저장 변환](../README.md#구형-월드-저장-변환)
 
@@ -68,7 +69,9 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |39|AcknowledgeJourney C→S|kind:u8, sequence:u64|9B 채널0 신뢰, 소유자와 카운터 입력 없음|
 |40|QuickTransfer C→S|kind:u8, sequence:u64, fromSquad:u8(1~4), targetSquad:u8(1~4)|11B 채널0 신뢰|
 |41|UpgradeFacility C→S|kind:u8, sequence:u64, buildingId:i32, branch:u8(1~2), targetRank:u8(1~4)|15B 채널0 신뢰|
-|44|Evacuate C→S|kind:u8, sequence:u64, siteId:u8|10B 채널0 신뢰|
+|44|Evacuate C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
+|45|Demolish C→S|kind:u8, sequence:u64, buildingId:i32(양수)|13B 채널0 신뢰|
+|46|CancelEvacuation C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
 
 Build의 towerElement는 선택한 원소 인덱스다. 자연·에너지 타워는 해당 그룹의 인덱스가 필수이며 다른 시설은 255를 보낸다. 자기권은 cellX와 cellZ를 0으로 보내면 서버가 본진 중심을 사용한다.
 
@@ -85,6 +88,12 @@ Hello flags의 bit0은 기존 계정 키, bit1은 로컬 서버 프로세스에 
 배치 1은 v29부터 중앙 암반 충돌을 제거해 모든 지면에서 이동·건설 지형 판정을 통과한다. 건물 충돌·건설 범위와 월드 경계는 기존 규칙을 사용한다. 기존 배치 1 저장도 원래 시작·철수 좌표를 유지한 평지로 복원한다. 삭제된 지형을 우회하던 유닛의 저장 참조 -1·-2는 복원 때 해당 우회 목표와 방향만 해제하며, 다른 음수 참조는 거절한다.
 
 v30은 정착지 메시지 42·43을 폐기했다. 서버는 점유된 권역과 안전거리 조건을 확인한 뒤 시작 위치를 배정한다. 고정 방은 모든 사람과 AI의 배정에 성공한 뒤 같은 틱에 시작한다. 저장된 참가자는 기존 기지로 복귀한다.
+
+v31부터 양자 철수 명령에는 목적지가 없다. 시전 완료 때 서버가 목적지를 고르며 앞선 버전의 철수 명령과 상태 형식은 v31 연결에서 거절한다.
+
+v32는 시설 철거 명령을 추가한다. 서버가 시설 소유권과 상태를 검사하고, 시설을 제거한 틱에 실제 지불 기록으로 계산한 환급액을 소유자 잔고에 반영한다. 지불 기록은 서버 저장과 호스트 승계에만 포함한다.
+
+v34는 진행 중인 양자 철수를 취소하는 명령을 추가한다. 서버는 송신자의 시전만 명령 적용 단계에서 취소한다. 완료가 예정된 틱에도 명령 적용은 철수 완료보다 앞선다. 취소에 성공하면 기지 좌표와 철수 사용 여부를 보존한다. 취소할 시전이 없으면 `Busy`로 거절한다.
 
 ## 온라인 방 접속
 
@@ -129,7 +138,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 ## 시야와 종류별 표시 해제
 
 - 지형 격자의 한 변은 `ceil(mapSize/visionCellSize)`다. 원형 시야 또는 군단 카메라 시야와 겹치는 칸을 현재 시야로 표시하고, 지금까지 본 칸을 누적 탐색으로 보관한다. 유닛·건물·사건은 서버에서 원 거리와 카메라 직사각형으로 정확히 검사한다.
-- 칸 번호는 x+z×width, 비트는 LSB부터다. Baseline body는 현재 packed bitmap 뒤에 누적 탐색 bitmap이다. 기본 1,680m 맵에서는 7,056B이며, 새 2인 방(720m)에서는 1,296B다. 240m의 옛 방을 복원하면 144B를 사용한다. 총 초기 비용에는 별도의 Gameplay도 포함되므로 실제 플레이어별 보고를 사용한다.
+- 칸 번호는 x+z×width, 비트는 LSB부터다. Baseline body는 현재 packed bitmap 뒤에 누적 탐색 bitmap이다. 기본 1,680m 맵에서는 7,056B이며, 새 2인 방(600m)에서는 900B다. 720m 또는 240m의 옛 방을 복원하면 각각 1,296B와 144B를 사용한다. 총 초기 비용에는 별도의 Gameplay도 포함되므로 실제 플레이어별 보고를 사용한다.
 - v24 Delta의 body는 `count:i32, (cellIndex:i32,flags:u8)×count, clearCount:u16, buildingId:i32×clearCount`다. 셀 번호와 건물 ID는 각각 오름차순이며 중복을 허용하지 않는다. 건물 ID는 양수다. flags는0=미탐색,2=탐색,3=현재 시야,1은 금지다. 탐색은 연결 안에서 감소하지 않는다.
 - 최초 revision1/base0이며 시야 변경, Forget 또는 적 시설 기록 제거가 있을 때 revision이 1 증가한다. offset은995의 배수다. 동일 revision/tick/owner/kind/total, 마지막 길이, 모든 셀과 제거 ID를 검증한 뒤 함께 적용한다. 미완성·base 불일치로 현재 표시를 바꾸지 않는다.
 - 서버는 해당 수신자에게 전송한 적 시설의 ID·좌표·최근 관측 틱을 연결당 1024개까지 보관한다. 시설이 현재 관측 목록에 없고 그 좌표가 정확한 시야에 들어오면 해당 ID의 마지막 관측 표시를 제거한다. 한 격자에서 다른 부분만 보이는 동안에는 기록을 유지한다. 상한을 넘으면 현재 시야 밖 기록을 관측 틱과 ID가 작은 순서로 정리한다. 이때 정리한 ID도 같은 제거 목록에 넣는다. 제거는 패킷 틱 이하의 시설 표시 기록에 적용한다. 새 접속이나 호스트 승계 때 관측 기록을 새로 시작한다.
@@ -144,10 +153,10 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 | 부분 | 필드/기술 상한 |
 | --- | --- |
-|자기 상태355B + 귀환 슬롯|기존100B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, 분대 레코드58B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8(없으면0), waitingTrainingCount:u16|
+|자기 상태387B + 귀환 슬롯|기존100B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8(없으면0), waitingTrainingCount:u16|
 |양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×waitingTrainingCount, 접수 순서. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
 |자기 여정120B|journeyId:i64, total:i64×7, sinceLast:i64×7. 순서: Converted/Rescued/Lost/CoresIn/CoresSpent/BuildingsDestroyed/SiegeWins|
-|자기 철수34B|scouted:u64, warningEndTick:i64, siegeEndTick:i64, siteId:u8, endTick:i64, used:u8|
+|자기 철수25B|warningEndTick:i64, siegeEndTick:i64, endTick:i64, used:u8|
 |구성|공유 원소 순서별 count:i32×14; 합은 population|
 |접속 순위|count:i32, (playerId:i32,score:i64,colorId:u8,nickname)×count; 레코드 16~63B, 최대 server.maxPlayers|
 |소유 색|count:i32, (playerId:i32,colorId:u8)×count; 레코드 5B, 최대 server.maxPlayers|
@@ -157,11 +166,13 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 |전향 후보|count:i32, (id:i32,element:u8,position:f32×2,endTick:i64,role:u8,progressTicks:i32)×count; 레코드26B, 최대7,168|
 |사건|count:i32, event71B×count; 최대14,336. 전체 본문은 1MiB 이하|
 
-분대 레코드58B는 `id:u8, center:f32×2, direction:f32×2, heading:f32×2, destination:f32×2, order:u8, appliedSequence:u64, joined:i32, reinforcing:i32, reserved:i32, movementRevision:u32`다. ID 1~4 순서로 자기 분대만 보낸다. joined와 reinforcing의 전체 합은 population, reserved의 합은 예약 인구와 같아야 한다. order는 Hold0/MoveDir1/MoveTo2다. 적의 목적지·명령·예약 수량은 전송하지 않는다.
+분대 레코드66B는 `id:u8, center:f32×2, direction:f32×2, heading:f32×2, destination:f32×2, order:u8, appliedSequence:u64, joined:i32, reinforcing:i32, reserved:i32, movementRevision:u32, lastCombatTick:i64`다. ID 1~4 순서로 자기 분대만 보낸다. joined와 reinforcing의 전체 합은 population, reserved의 합은 예약 인구와 같아야 한다. order는 Hold0/MoveDir1/MoveTo2다. 적의 목적지·명령·예약 수량은 전송하지 않는다.
+
+`lastCombatTick`은 자기 분대의 공격 또는 피격을 서버가 마지막으로 처리한 틱이다. 중립과의 교전 및 합류 중인 원소도 포함하며, 증원은 목적 분대에 기록한다. 교전 기록이 없으면 0이고, 관측 틱보다 클 수 없다. Unity는 이 값으로 전장 경고를 표시한다. 전송에는 상대 ID나 위치를 추가하지 않는다.
 
 양자 이동의 시전 분대·완료 틱·공유 대기와 귀환 슬롯도 자기 상태다. 미리 확보한 귀환 슬롯 수는 `RecallReservedSlotCount`이며, 이보다 큰 분대에 필요한 추가 슬롯은 서버가 귀환 완료 때 배치한다. 슬롯 사이에는 최소 원소 간격을 유지한다. 건물과 슬롯의 여유는 건물 반경에 `MinimumSeparation/2`를 더해 검사한다. 상대의 시전·대기·귀환 구역은 전송하지 않는다. 시전이 이어지면 60틱 뒤 생존한 합류 원소 전체를 한 번에 옮기고, 성공 틱부터 1,200틱을 기다린다. 0 방향의 키 해제와 진형 정리·충돌 회피에 따른 위치 변화는 시전을 유지한다. 시전 분대의 새 방향 입력·지점 이동 명령과 유효한 적 피해는 시전을 취소한다. 결과는 실제 서버 틱과 JSON의 시전·대기 값을 따른다.
 
-양자 철수의 `scouted`는 후보 ID 1부터 비트 0 순서로 대응하며, `siteId`와 `endTick`이 0이면 시전 중인 철수가 없다. 접수·시전·완료는 소유자의 승인·실행 사건과 상태로 전달한다. 후보의 미관측 점거 주체나 좌표는 전송하지 않는다. `abandoned`는 관측한 시설이 옛자리에 정지해 있다는 표시이며, 해당 시설의 생산 틱은 0이다.
+양자 철수의 `endTick`이 양수면 시전 중이다. 접수와 시전은 소유자의 승인·실행 사건과 상태로 전달한다. 성공하면 `used`가 켜지고 원시핵과 시설의 새 좌표가 기존 상태 필드에 반영된다. 미선정 후보나 미관측 점거 주체는 보내지 않는다. `abandoned`는 이전 규칙으로 옛자리에 정지한 시설을 복원하기 위해 유지한다.
 
 양성 요청 하나는 1~4기를 한꺼번에 접수하거나 거절한다. 진행 항목과 각 대기 주문의 목적 분대를 따로 보낸다. 분대별 양성 예약은 그 분대의 전체 예약 이하여야 하며 나머지는 후보 예약이다. 수비대 목적은 대기 병력과 수비대 예약 하위 상한을 사용한다. 야전 목적은 본진에서 태어난 뒤 `squadId=0, IsReinforcing=true`로 이동하며 도착 때 해당 분대로 합류한다. 이동 중에도 실제 생존 인구에 한 번만 포함하고 각 대기 주문은 고유 ID로 취소한다. 주문 ID는 입력 sequence와 독립적이다.
 
@@ -173,7 +184,7 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 
 여정 ID는 현재 월드에서 재사용하지 않는 자기 playerId와 같아야 한다. 모든 카운터는0 이상, sinceLast는 항목별 total 이하다. 공개 순위에는 종합점수와 기존 공개 식별자만 유지하며 세부 여정은 없다. 확인 명령은 서버 실행 시점의 total을 기준으로 삼고 기존 인증·순번·제한·승계 큐를 통과한다. 결과 화면은 서버의 최종값만 사용한다. 사망 손실은 제거 시점에 기록하고 구출은 별도 획득으로 기록한다. 기존 trained/converted 통계는 합계가 i64 상한에 닿으면 증가를 멈추며 실제 생성·전향·여정 결과는 계속 처리한다.
 
-- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13이다.
+- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13, Demolish14, CancelEvacuation15다. Demolish와 CancelEvacuation의 `amount`는 0이다.
 - QuickTransfer 성공은 `CommandApplied`에 원래 `commandSequence`와 실제 출발 수량 `amount`를 담는다. `amount`는 f32 필드에 담은 1 이상 `QuickTransferCount` 이하의 정수다. 실패는 원래 순번의 `CommandRejected`에 `detail`로 사유를 담는다. 이 결과는 요청 소유자에게만 전송하며, 클라이언트는 자기 ID·양의 순번·허용 수량을 검증한다. 결과에는 출발·목적 분대 ID나 원소 ID를 담지 않는다.
 - BaseUnderAttack은 피격 시설의 소유자에게만 전달한다. position은 자기 피격 시설, amount는 실제 피해다. 첫 원시핵 타격이 공성 예고로 피해를 보류하면 amount는 0이다. sourceId·targetId·entityId·detail·sequence는0, element는-1, hasSourcePosition은0, sourcePosition은(0,0)이다. 같은 본진 구역의 경보는 JSON의 100틱 동안 모으며 소유자별 경보 시점을 저장·승계한다. 소리와 화면 안내는 이 사건만 사용하며 공격자의 좌표·방향을 추정해 표시하지 않는다.
 - 건물 kind는 Base0/NatureForge1/EnergyForge2/Collector3/NatureTower4/EnergyTower5/Dome6이다. 타워 이외의 원소 필드는 255다. ghostEndTick은 유령이 아닌 경우 0이다. reaction은 JSON의 6반응 순서다.

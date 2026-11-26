@@ -68,6 +68,86 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void BootstrapReferencesStreamingMenuMusic()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Bootstrap.unity");
+            try
+            {
+                var flow = scene.GetRootGameObjects().Select(root => root.GetComponent<ClientFlow>())
+                    .Single(component => component != null);
+                var serialized = new SerializedObject(flow);
+                var clip = serialized.FindProperty("menuBackgroundMusic").objectReferenceValue as AudioClip;
+                Assert.That(clip, Is.Not.Null);
+                Assert.That(AssetDatabase.GetAssetPath(clip), Is.EqualTo("Assets/_Project/Audio/Music/space_menu_bgm.mp3"));
+                Assert.That(clip.loadType, Is.EqualTo(AudioClipLoadType.Streaming));
+                Assert.That(clip.length, Is.GreaterThan(0f));
+                Assert.That(serialized.FindProperty("menuMusicFadeSeconds").floatValue, Is.GreaterThanOrEqualTo(0f));
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        [Test]
+        public void MainLegionBindsBothStreamingBattlefieldMusicClips()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
+            try
+            {
+                var client = scene.GetRootGameObjects().Single(root => root.GetComponent<ClientBootstrap>() != null);
+                var serialized = new SerializedObject(client.GetComponent<ClientBootstrap>());
+                foreach ((string field, string file) in new[]
+                {
+                    ("battlefieldExplorationMusic", "ingame_exploration_bgm.mp3"),
+                    ("battlefieldCombatMusic", "ingame_combat_bgm.wav")
+                })
+                {
+                    var property = serialized.FindProperty(field);
+                    Assert.That(property, Is.Not.Null, field);
+                    var clip = property.objectReferenceValue as AudioClip;
+                    Assert.That(clip, Is.Not.Null, field);
+                    Assert.That(AssetDatabase.GetAssetPath(clip), Is.EqualTo("Assets/_Project/Audio/Music/" + file));
+                    Assert.That(clip.loadType, Is.EqualTo(AudioClipLoadType.Streaming));
+                    Assert.That(clip.length, Is.GreaterThan(0));
+                }
+                var combatClip = (AudioClip)serialized.FindProperty("battlefieldCombatMusic").objectReferenceValue;
+                Assert.That(combatClip.samples, Is.EqualTo(76 * combatClip.frequency));
+                Assert.That(serialized.FindProperty("combatMusicHoldSeconds").floatValue, Is.EqualTo(5f));
+                Assert.That(serialized.FindProperty("battlefieldMusicFadeSeconds").floatValue, Is.EqualTo(1f));
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        [Test]
+        public void MainLegionDoesNotCreateBattlefieldAudioSources()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
+            try
+            {
+                var client = scene.GetRootGameObjects().Single(root => root.GetComponent<ClientBootstrap>() != null);
+                var audio = client.GetComponent<CombatAudio>();
+                Assert.That(client.GetComponent<ClientBootstrap>().BattlefieldAudioEnabled, Is.False);
+
+                audio.Initialize();
+                audio.Click();
+                audio.DefenseAlert();
+                audio.SetMusic("battlefield_exploration_music");
+                audio.SetAmbience("nebula_battlefield_background_loop");
+
+                Assert.That(audio.PlayUi("battlefield_entered"), Is.False);
+                Assert.That(client.GetComponentsInChildren<AudioSource>(true), Is.Empty);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        [Test]
         public void MainLegionRendersSpaceWithItsOwnCameraAndKeepsTheClientPrefabReusable()
         {
             var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);

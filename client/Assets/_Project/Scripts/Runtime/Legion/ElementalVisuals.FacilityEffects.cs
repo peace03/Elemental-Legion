@@ -50,7 +50,7 @@ namespace ElementalLegion.Client.Legion
         private struct CollectorBurst
         {
             internal int BuildingId;
-            internal Vector3 Center;
+            internal float WellHeight;
             internal float Started;
             internal float Duration;
         }
@@ -114,23 +114,29 @@ namespace ElementalLegion.Client.Legion
                 !observedCollectors.TryGetValue(entry.EntityId, out var building) || building.OwnerId != entry.OwnerId ||
                 !facilityModels.TryGet(BuildingKind.Collector, out var model)) return false;
 
-            float scale = building.Radius / model.HorizontalRadius;
-            center = new Vector3(building.Position.X, .08f + collectorWellHeight * scale, building.Position.Y);
-            if (UseSpaceFacilities)
-                center.y = SpaceFacilityVisualY(center.x, center.z, seconds)
-                    + SpaceFacilityVisualRadius(building.Kind, building.Radius) * .16f;
+            bool space = UseSpaceFacilities;
+            float height = space ? SpaceFacilityVisualRadius(building.Kind, building.Radius) * .16f
+                : collectorWellHeight * building.Radius / model.HorizontalRadius;
+            Vector3 pivot = CollectorPivot(building, space, seconds);
+            center = pivot + FacilityRotation(building.Kind) * (Vector3.up * height);
             if (collectorBurstCount == collectorBursts.Length) RemoveCollectorBurst(0);
             collectorBursts[collectorBurstCount++] = new CollectorBurst
             {
                 BuildingId = building.Id,
-                Center = center,
+                WellHeight = height,
                 Started = seconds,
                 Duration = Mathf.Max(.3f, collectorIntakeSeconds)
             };
             return true;
         }
 
-        private void RenderCollectorBursts(float seconds)
+        private Vector3 CollectorPivot(BuildingView building, bool space, float seconds)
+        {
+            float x = building.Position.X, z = building.Position.Y;
+            return new Vector3(x, space ? SpaceFacilityVisualY(x, z, seconds) : GroundHeight(x, z) + .08f, z);
+        }
+
+        private void RenderCollectorBursts(float seconds, QuantumTransform warp = default)
         {
             if (collectorParticles == null) return;
             bool useSpace = UseSpaceFacilities;
@@ -138,6 +144,9 @@ namespace ElementalLegion.Client.Legion
             int amount = Mathf.Clamp(collectorIntakeSparks, 8, MaxIntakeSparks);
             int limit = Mathf.Clamp(maxParticles - auxiliaryParticles, 0, collectorParticleBuffer.Length);
             int written = 0;
+            Quaternion rotation = FacilityRotation(BuildingKind.Collector);
+            Quaternion particleRotation = warp.TransformRotation(rotation);
+            float particleScale = warp.TransformSize(1f);
             for (int index = collectorBurstCount - 1; index >= 0; index--)
             {
                 ref CollectorBurst burst = ref collectorBursts[index];
@@ -149,10 +158,10 @@ namespace ElementalLegion.Client.Legion
                 }
                 // 절차적 포집기는 셰이더 안에서 알갱이를 그린다. 메시 포집기의 입자는 부유 높이를 따라간다.
                 if (useSpace && !spaceModel) continue;
-                Vector3 center = burst.Center;
-                if (spaceModel)
-                    center.y += SpaceFacilityVisualY(center.x, center.z, seconds)
-                        - SpaceFacilityVisualY(center.x, center.z, burst.Started);
+                if (!observedCollectors.TryGetValue(burst.BuildingId, out var building)) continue;
+                // 철수 직전에 발생한 입자도 도착한 포집기를 따라가도록 매번 최신 관측 위치를 쓴다.
+                Vector3 pivot = CollectorPivot(building, spaceModel, seconds);
+                Vector3 center = warp.TransformPoint(pivot + rotation * (Vector3.up * burst.WellHeight));
                 float fade = 1 - Mathf.SmoothStep(0, 1, progress);
                 for (int spark = 0; spark < amount && written < limit; spark++)
                 {
@@ -162,8 +171,8 @@ namespace ElementalLegion.Client.Legion
                     var offset = new Vector3(Mathf.Cos(angle) * spread, progress * (.3f + fraction), Mathf.Sin(angle) * spread);
                     collectorParticleBuffer[written++] = new ParticleSystem.Particle
                     {
-                        position = center + offset,
-                        startSize = collectorSparkSize * (.68f + (spark % 7) * .13f),
+                        position = center + particleRotation * (offset * particleScale),
+                        startSize = collectorSparkSize * (.68f + (spark % 7) * .13f) * particleScale,
                         startColor = new Color(1, .78f + fraction * .20f, .42f + fraction * .48f, fade),
                         startLifetime = 1,
                         remainingLifetime = 1,

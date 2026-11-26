@@ -60,10 +60,11 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(choices.Length, Is.EqualTo(PlayerPalette.Count));
                 Assert.That(choices[2].interactable, Is.False, "다른 사람의 색은 선택할 수 없어야 합니다.");
                 Assert.That(choices[0].interactable, Is.True, "AI의 색은 사람이 선택하면 서버가 AI에 남은 색을 배정합니다.");
-                Assert.That(choices[14].GetComponentInChildren<TMP_Text>().text, Does.Contain("✓"));
+                Color Border(Button choice) => new SerializedObject(choice.targetGraphic).FindProperty("borderColor").colorValue;
+                Assert.That(Border(choices[14]), Is.EqualTo(Color.white));
                 choices[0].onClick.Invoke();
                 Assert.That(requested, Is.Zero);
-                Assert.That(choices[14].GetComponentInChildren<TMP_Text>().text, Does.Contain("✓"), "서버 확인 전에 선택 표시를 확정하지 않습니다.");
+                Assert.That(Border(choices[14]), Is.EqualTo(Color.white), "서버 확인 전에는 이전 선택을 유지합니다.");
                 State(true, false);
                 Assert.That(choices.All(button => !button.interactable), Is.True);
                 choices[0].onClick.Invoke();
@@ -72,7 +73,8 @@ namespace ElementalLegion.Client.Tests
                 choices[1].onClick.Invoke();
                 Assert.That(requests, Is.EqualTo(1), "준비 중이거나 복구 중에는 색 명령을 보내지 않습니다.");
                 State(false, false, 1);
-                Assert.That(choices[1].GetComponentInChildren<TMP_Text>().text, Does.Contain("✓"));
+                Assert.That(Border(choices[1]), Is.EqualTo(Color.white));
+                Assert.That(Border(choices[14]), Is.Not.EqualTo(Color.white));
                 var readyRect = (RectTransform)root.GetComponentsInChildren<Button>(true).Single(button => button.name == "준비").transform;
                 foreach (Button choice in choices)
                 {
@@ -80,7 +82,7 @@ namespace ElementalLegion.Client.Tests
                     Assert.That(rect.anchoredPosition.x + rect.rect.width, Is.LessThanOrEqualTo(((RectTransform)rect.parent).rect.width));
                     Assert.That(-rect.anchoredPosition.y + rect.rect.height, Is.LessThanOrEqualTo(-readyRect.anchoredPosition.y));
                     TMP_Text caption = choice.GetComponentInChildren<TMP_Text>();
-                    Assert.That(caption.GetPreferredValues(caption.text).y, Is.LessThanOrEqualTo(rect.rect.height));
+                    Assert.That(caption.text, Is.Empty, "색상 칸에는 숫자나 선택 기호를 표시하지 않습니다.");
                 }
                 foreach (TMP_Text label in root.GetComponentsInChildren<TMP_Text>(true).Where(label =>
                     label.name == "Selected element name" || label.name == "Owner color label" || label.name == "Lobby status"))

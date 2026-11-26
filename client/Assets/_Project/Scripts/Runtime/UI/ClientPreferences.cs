@@ -11,10 +11,9 @@ namespace ElementalLegion.Client.UI
         private const string Prefix = "ElementalLegion.";
         private const string NicknameKey = Prefix + "Nickname";
         internal static readonly int[] FrameLimits = { 60, 120, 144, -1 };
-        internal readonly float[] Volume = { 0.7f, 0.7f, 0.5f };
-        internal readonly bool[] Muted = new bool[3];
+        internal readonly float[] Volume = { 0.7f, 0.7f, 0.5f, 0.7f, 0.7f };
+        internal readonly bool[] Muted = new bool[5];
         internal DisplayOptions Display;
-        internal bool Guidance;
         internal string Nickname { get; private set; } = LoadNickname();
 
         internal static string LoadNickname()
@@ -40,12 +39,12 @@ namespace ElementalLegion.Client.UI
 
         internal ClientPreferences()
         {
-            Guidance = PlayerPrefs.GetInt(Prefix + "Guidance", 1) != 0;
             for (int index = 0; index < Volume.Length; index++)
             {
-                float value = PlayerPrefs.GetFloat(Prefix + "Volume" + index, Volume[index]);
+                int fallback = index >= 3 ? 1 : index;
+                float value = PlayerPrefs.GetFloat(Prefix + "Volume" + index, Volume[fallback]);
                 if (!float.IsNaN(value) && !float.IsInfinity(value)) Volume[index] = Mathf.Clamp01(value);
-                Muted[index] = PlayerPrefs.GetInt(Prefix + "Muted" + index) == 1;
+                Muted[index] = PlayerPrefs.GetInt(Prefix + "Muted" + index, Muted[fallback] ? 1 : 0) == 1;
             }
             Vector2Int resolution = new Vector2Int(PlayerPrefs.GetInt(Prefix + "Width"), PlayerPrefs.GetInt(Prefix + "Height"));
             if (!Resolutions().Contains(resolution)) resolution = new Vector2Int(Screen.width, Screen.height);
@@ -83,7 +82,7 @@ namespace ElementalLegion.Client.UI
 
         internal void ApplyAudio(CombatAudio audio)
         {
-            if (audio != null) audio.Volumes(Volume[0], Volume[1], Volume[2], Muted[0], Muted[1], Muted[2]);
+            if (audio != null) audio.ApplyAudioPreferences(this);
         }
 
         internal void Save()
@@ -100,7 +99,6 @@ namespace ElementalLegion.Client.UI
             PlayerPrefs.SetInt(Prefix + "FrameLimit", System.Array.IndexOf(FrameLimits, Display.FrameLimit));
             PlayerPrefs.SetInt(Prefix + "UiPercent", Display.UiPercent);
             PlayerPrefs.SetInt(Prefix + "ReduceMotion", Display.ReduceMotion ? 1 : 0);
-            PlayerPrefs.SetInt(Prefix + "Guidance", Guidance ? 1 : 0);
             PlayerPrefs.Save();
         }
     }
