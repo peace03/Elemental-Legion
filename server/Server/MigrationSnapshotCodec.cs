@@ -59,7 +59,8 @@ internal static class MigrationSnapshotCodec
             OnlineRooms.ValidateRoom(rules, snapshot.Title, snapshot.MinimumPlayers, snapshot.Capacity) != snapshot.Title ||
             snapshot.Members == null || snapshot.Members.Length > snapshot.Capacity || snapshot.Ai == null ||
             snapshot.AiCount < 0 || snapshot.AiCount > snapshot.Capacity || snapshot.Players == null ||
-            snapshot.Players.Count > snapshot.Capacity || snapshot.NextPlayerId < 1 || snapshot.Chat == null)
+            snapshot.Players.Count > snapshot.Capacity || snapshot.NextPlayerId < 1 || snapshot.Chat == null ||
+            snapshot.OpeningId != 0 && (snapshot.World == null || !snapshot.OpeningEnabled))
             throw new InvalidDataException("승계 백업의 방 정보가 잘못됐습니다.");
         if (snapshot.AiDifficulties != null && (snapshot.AiDifficulties.Length != snapshot.AiCount ||
             snapshot.AiDifficulties.Any(difficulty => difficulty > AiDifficulty.Hard)))

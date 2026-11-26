@@ -346,6 +346,12 @@ public sealed class HostMigrationRuntimeTests
             await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token);
             M5Protocol.WriteLobbyAiCount(writer, 1); firstPeer.Input.Writer.TryWrite(writer.CopyData());
             M5Protocol.WriteLobbyAiDifficulty(writer, 0, AiDifficulty.Hard); firstPeer.Input.Writer.TryWrite(writer.CopyData());
+            M5Protocol.WriteLobbyOpening(writer, false); firstPeer.Input.Writer.TryWrite(writer.CopyData());
+            M5Protocol.WriteLobbyStart(writer); firstPeer.Input.Writer.TryWrite(writer.CopyData());
+            var lobbyBackup = await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token);
+            Assert.Null(lobbyBackup.World);
+            Assert.False(lobbyBackup.OpeningEnabled);
+            original.ConfirmHostedBackup(lobbyBackup);
             M5Protocol.WriteLobbyStart(writer); firstPeer.Input.Writer.TryWrite(writer.CopyData());
             var started = await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token);
             Assert.NotNull(started.World);
@@ -354,7 +360,7 @@ public sealed class HostMigrationRuntimeTests
             Assert.Equal(0, started.Tick);
             await Task.Delay(100, timeout.Token);
             Assert.Equal(0, (await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token)).Tick);
-            original.ConfirmHostedBackup(room.Id, hasWorld: true);
+            original.ConfirmHostedBackup(started);
             await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token);
             Protocol.WriteMove(writer, 7, Vector2.UnitX); firstPeer.Input.Writer.TryWrite(writer.CopyData());
             var snapshot = await original.CaptureHostedMigration(room.Id, 1, freeze: true).WaitAsync(timeout.Token);

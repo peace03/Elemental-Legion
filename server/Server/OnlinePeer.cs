@@ -29,6 +29,7 @@ internal sealed class OnlinePeer(AccountIdentity account, int element)
     public bool Disconnected => abort.IsCancellationRequested;
     public int Element { get; set; } = element;
     public bool Ready { get; set; }
+    public bool OpeningParticipant { get; set; }
     public int ColorId { get; set; }
     public bool JoinFresh { get; init; }
     public bool UseOnlineFrames { get; set; }

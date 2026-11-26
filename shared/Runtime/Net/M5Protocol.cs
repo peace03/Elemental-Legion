@@ -31,8 +31,13 @@ namespace ElementalLegion.Shared.Net
         public AiDifficulty[] AiDifficulties { get; }
         public int[] AiColorIds { get; }
         public LobbyMember[] Members { get; }
-        internal LobbyState(string title, int self, int minimum, int capacity, LobbyMember[] members, AiDifficulty[] aiDifficulties, int[] aiColorIds)
-        { Title = title; SelfIndex = self; MinimumPlayers = minimum; Capacity = capacity; Members = members; AiDifficulties = aiDifficulties; AiColorIds = aiColorIds; }
+        public bool OpeningEnabled { get; }
+        internal LobbyState(string title, int self, int minimum, int capacity, LobbyMember[] members, AiDifficulty[] aiDifficulties,
+            int[] aiColorIds, bool openingEnabled)
+        {
+            Title = title; SelfIndex = self; MinimumPlayers = minimum; Capacity = capacity; Members = members;
+            AiDifficulties = aiDifficulties; AiColorIds = aiColorIds; OpeningEnabled = openingEnabled;
+        }
     }
 
     public readonly struct LanRoomListing
@@ -140,7 +145,8 @@ namespace ElementalLegion.Shared.Net
         }
 
         public static void WriteLobbyState(NetDataWriter writer, string title, int selfIndex, int minimum, int capacity,
-            IReadOnlyList<LobbyMember> members, int aiCount = 0, IReadOnlyList<AiDifficulty> aiDifficulties = null, IReadOnlyList<int> aiColorIds = null)
+            IReadOnlyList<LobbyMember> members, int aiCount = 0, IReadOnlyList<AiDifficulty> aiDifficulties = null,
+            IReadOnlyList<int> aiColorIds = null, bool openingEnabled = true)
         {
             if (aiCount < 0 || aiCount > byte.MaxValue || aiDifficulties != null && aiDifficulties.Count != aiCount)
                 throw new ArgumentOutOfRangeException(nameof(aiCount));
@@ -167,6 +173,7 @@ namespace ElementalLegion.Shared.Net
                 }
             writer.Reset(); writer.Put((byte)PacketKind.LobbyState); writer.Put((byte)selfIndex); writer.Put((byte)members.Count);
             writer.Put((byte)minimum); writer.Put((byte)capacity); writer.Put(checked((byte)aiCount));
+            writer.Put((byte)(openingEnabled ? 1 : 0));
             for (int index = 0; index < aiCount; index++) writer.Put((byte)(aiDifficulties?[index] ?? AiDifficulty.Normal));
             for (int index = 0; index < aiCount; index++) writer.Put((byte)colors[members.Count + index]);
             for (int index = 0; index < members.Count; index++)
@@ -180,10 +187,12 @@ namespace ElementalLegion.Shared.Net
         public static bool TryReadLobbyState(NetDataReader reader, GameRules rules, out LobbyState state)
         {
             state = default;
-            if (!HasKind(reader, PacketKind.LobbyState) || reader.AvailableBytes < 5) return false;
+            if (!HasKind(reader, PacketKind.LobbyState) || reader.AvailableBytes < 6) return false;
             int self = reader.GetByte(), count = reader.GetByte(), minimum = reader.GetByte(), capacity = reader.GetByte();
             int aiCount = reader.GetByte();
-            if (count < 1 || self >= count || count + aiCount > capacity || minimum < 2 || minimum > capacity || capacity > rules.MaxPlayers || capacity > PlayerPalette.Count) return false;
+            byte openingEnabled = reader.GetByte();
+            if (openingEnabled > 1 || count < 1 || self >= count || count + aiCount > capacity || minimum < 2 ||
+                minimum > capacity || capacity > rules.MaxPlayers || capacity > PlayerPalette.Count) return false;
             if (reader.AvailableBytes < aiCount) return false;
             var difficulties = new AiDifficulty[aiCount];
             for (int index = 0; index < aiCount; index++)
@@ -211,7 +220,7 @@ namespace ElementalLegion.Shared.Net
                 members[index] = new LobbyMember(nickname, element, ready == 1, color);
             }
             if (!ReadText(reader, TitleLimit, out string title) || reader.AvailableBytes != 0) return false;
-            state = new LobbyState(title, self, minimum, capacity, members, difficulties, aiColors);
+            state = new LobbyState(title, self, minimum, capacity, members, difficulties, aiColors, openingEnabled == 1);
             return true;
         }
 
@@ -237,6 +246,22 @@ namespace ElementalLegion.Shared.Net
             colorId = -1;
             if (!HasKind(reader, PacketKind.LobbyColor) || reader.AvailableBytes != 1) return false;
             colorId = reader.GetByte(); return PlayerPalette.IsValid(colorId);
+        }
+
+        public static void WriteLobbyOpening(NetDataWriter writer, bool enabled)
+        {
+            writer.Reset();
+            writer.Put((byte)PacketKind.LobbyOpening);
+            writer.Put((byte)(enabled ? 1 : 0));
+        }
+
+        public static bool TryReadLobbyOpening(NetDataReader reader, out bool enabled)
+        {
+            enabled = false;
+            if (!HasKind(reader, PacketKind.LobbyOpening) || reader.AvailableBytes != 1) return false;
+            byte flag = reader.GetByte();
+            enabled = flag == 1;
+            return flag <= 1;
         }
 
         public static void WriteLobbyStart(NetDataWriter writer)

@@ -145,10 +145,12 @@ public static class PlayerHostedServer
         internal Task Publish(CancellationToken stop)
         {
             OnlineRoomInfo? room = Rooms.Status(request.RoomId);
+            var progress = Rooms.HostedProgress(request.RoomId);
             return WriteControl(new
             {
                 kind = active ? "state" : "standbyReady", generation = request.Generation,
-                count = room?.Count ?? 0, running = room?.Running ?? false, tick = Rooms.HostedTick(request.RoomId)
+                count = room?.Count ?? 0, running = room?.Running ?? false, tick = progress.Tick,
+                openingPhase = progress.Phase, openingRemaining = progress.Remaining
             }, stop);
         }
 
@@ -210,7 +212,7 @@ public static class PlayerHostedServer
                 }
                 await MigrationSnapshotTransfer.Write(upload, bytes, transfer.Token);
                 await MigrationSnapshotTransfer.ReadAcknowledgment(upload, transfer.Token);
-                Rooms.ConfirmHostedBackup(request.RoomId, snapshot.World != null);
+                Rooms.ConfirmHostedBackup(snapshot);
                 await WriteControl(new { kind = "checkpoint", generation = request.Generation, tick = snapshot.Tick, backupNumber = snapshot.BackupNumber, final = freeze }, stop);
                 double transferMs = Stopwatch.GetElapsedTime(transferStarted).TotalMilliseconds;
                 if (trace != null) await trace.RecordBackup(snapshot.Generation, snapshot.BackupNumber, snapshot.Tick,

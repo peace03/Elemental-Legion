@@ -111,6 +111,8 @@ internal static class MigrationLoadRunner
                 joined[index] = true;
             }
             await Wait(() => peers.All(peer => peer.Connection.Lobby.HasValue) && peers[0].Connection.Lobby!.Value.Members.Length == peers.Length, 30);
+            peers[0].Connection.SetLobbyOpening(false);
+            await Wait(() => peers[0].Connection.Lobby?.OpeningEnabled == false, 20);
             foreach (LoadPeer peer in peers) peer.Connection.SetLobbyReady(peer.Element, true);
             await Wait(() => peers[0].Connection.Lobby?.Members.All(member => member.Ready) == true, 20);
             peers[0].Connection.StartRoom();

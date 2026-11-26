@@ -17,6 +17,59 @@ namespace ElementalLegion.Tests;
 public sealed class M5LanTests(ITestOutputHelper output)
 {
     [Fact]
+    public void LanRoomRejectsOpeningChangesFromGuestAndMalformedValues()
+    {
+        var rules = GameRulesTests.Rules();
+        var data = GameRulesTests.Data();
+        using (var socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            data.Root["server"]!["discoveryPort"] = ((IPEndPoint)socket.Client.LocalEndPoint!).Port;
+        var settings = new NetworkSettings(data);
+        byte[] proof = RandomNumberGenerator.GetBytes(Protocol.AccountKeyBytes);
+        using var server = new UdpGameServer(rules, settings, room: new LanRoomOptions("설정 검사", 2, 2, rules.MaxPlayers, proof));
+        using var host = new ClientConnection(rules, settings);
+        var listener = new EventBasedNetListener();
+        var guest = new NetManager(listener) { AutoRecycle = true, ChannelsCount = 4 };
+        LobbyError? error = null;
+        bool? enabled = null;
+        listener.NetworkReceiveEvent += (_, reader, _, _) =>
+        {
+            if (reader.PeekByte() == (byte)PacketKind.LobbyState && M5Protocol.TryReadLobbyState(reader, rules, out var lobby))
+                enabled = lobby.OpeningEnabled;
+            else if (M5Protocol.TryReadLobbyError(reader, out var refusal)) error = refusal;
+        };
+        int element = rules.StartingElements[0];
+        server.Start(0);
+        Assert.True(guest.Start());
+        try
+        {
+            host.Connect("127.0.0.1", server.Port, element, "방장", hostProof: proof, requestAccount: true);
+            Pump(() => host.Lobby.HasValue);
+            var writer = new NetDataWriter();
+            Protocol.WriteHello(writer, rules.DataHash, element, "참가자", requestAccount: true);
+            var peer = guest.Connect("127.0.0.1", server.Port, writer);
+            Pump(() => enabled == true);
+            M5Protocol.WriteLobbyOpening(writer, false);
+            peer.Send(writer, DeliveryMethod.ReliableOrdered);
+            Pump(() => error == LobbyError.NotHost);
+            Assert.True(host.Lobby!.Value.OpeningEnabled);
+            Thread.Sleep(60);
+            peer.Send(new byte[] { (byte)PacketKind.LobbyOpening, 2 }, DeliveryMethod.ReliableOrdered);
+            Pump(() => error == LobbyError.InvalidPacket);
+            host.SetLobbyOpening(false);
+            Pump(() => enabled == false && host.Lobby?.OpeningEnabled == false);
+        }
+        finally { guest.Stop(); }
+
+        void Pump(Func<bool> done)
+        {
+            var timer = Stopwatch.StartNew();
+            while (!done() && timer.ElapsedMilliseconds < 5_000)
+            { server.Poll(); host.Poll(); guest.PollEvents(); Thread.Sleep(1); }
+            Assert.True(done(), "LAN 대기실 설정 응답을 받지 못했습니다.");
+        }
+    }
+
+    [Fact]
     public void FifteenLanAccountsStartTogetherMoveAndRejoinAtTheirAssignedBase()
     {
         var rules = GameRulesTests.Rules();
@@ -47,6 +100,10 @@ public sealed class M5LanTests(ITestOutputHelper output)
             for (int index = 1; index < seats; index++)
                 members[index].Connect("127.0.0.1", server.Port, element, $"참가자 {index}", requestAccount: true);
             Pump(() => members.All(client => client.Lobby?.Members.Length == seats));
+            members[0].SetLobbyOpening(false);
+            Pump(() => members.All(client => client.Lobby?.OpeningEnabled == false));
+            double optionAt = timer.Elapsed.TotalSeconds;
+            Pump(() => timer.Elapsed.TotalSeconds >= optionAt + 2.0 / rules.CommandRateLimit);
             foreach (ClientConnection client in members) client.SetLobbyReady(element, true);
             Pump(() => members[0].Lobby!.Value.Members.All(member => member.Ready));
             double readyAt = timer.Elapsed.TotalSeconds;
@@ -151,12 +208,21 @@ public sealed class M5LanTests(ITestOutputHelper output)
         string accountsPath = Path.Combine(directory, "accounts");
         var roomOptions = new LanRoomOptions("LAN 검증", 2, 3, rules.MaxPlayers, proof);
         var accounts = new FileAccountStore(accountsPath);
-        using var server = new UdpGameServer(rules, settings, accounts: accounts, room: roomOptions, mainMap: true);
+        long openingTime = MatchOpeningProtocol.NowMilliseconds;
+        using var server = new UdpGameServer(rules, settings, accounts: accounts, room: roomOptions, mainMap: true)
+        { OpeningClock = () => openingTime };
         UdpGameServer pollingServer = server;
         server.Start(0);
         using var host = new ClientConnection(rules, settings);
         using var guest = new ClientConnection(rules, settings);
         using var third = new ClientConnection(rules, settings);
+        NetworkUnit[]? guestDeployment = null;
+        bool thirdHasPose = false;
+        guest.UnitsReceived += snapshot =>
+        {
+            if (snapshot.Tick == 0) guestDeployment = snapshot.Units.Take(snapshot.Count).Where(unit => unit.OwnerId == guest.PlayerId).ToArray();
+        };
+        third.PoseReceived += pose => thirdHasPose |= pose.Tick == 0 && pose.PlayerId == third.PlayerId;
         int element = rules.StartingElements[0];
         var clients = new[] { host, guest, third };
         var discovery = new EventBasedNetListener();
@@ -190,6 +256,7 @@ public sealed class M5LanTests(ITestOutputHelper output)
             Pump(() => third.Lobby?.SelfIndex == 2);
             host.Disconnect();
             Pump(() => guest.Lobby?.SelfIndex == 0 && third.Lobby?.SelfIndex == 1);
+            Assert.True(guest.Lobby!.Value.OpeningEnabled);
             PumpFor(60);
             guest.SetLobbyColor(12);
             Pump(() => guest.Lobby?.Members[0].ColorId == 12);
@@ -219,6 +286,26 @@ public sealed class M5LanTests(ITestOutputHelper output)
             Assert.Equal(600, server.Simulation.Rules.MapSize);
             Assert.Equal(server.Simulation.Rules.MapSize, guest.WorldRules.MapSize);
             Assert.Equal((int)Math.Ceiling(server.Simulation.Rules.MapSize / rules.CellSize), third.Fog.Width);
+            Pump(() => guestDeployment != null && thirdHasPose);
+            var deployed = Assert.IsType<NetworkUnit[]>(guestDeployment);
+            Assert.Equal(rules.StartGarrisonUnitCount, deployed.Count(unit => unit.Garrison));
+            Assert.Equal(rules.StartFieldUnitCount, deployed.Count(unit => !unit.Garrison));
+            Assert.All(deployed, unit => Assert.Equal(fire, unit.Element));
+            Assert.Equal(0, server.Simulation.World.Metrics.Tick);
+            Assert.Equal(MatchOpeningPhase.Preparing, guest.Opening.Phase);
+            Assert.Equal(guest.Opening.Id, third.Opening.Id);
+            guest.ConfirmOpeningReady();
+            PumpFor(100);
+            Assert.Equal(MatchOpeningPhase.Preparing, guest.Opening.Phase);
+            third.ConfirmOpeningReady();
+            Pump(() => guest.Opening.Phase == MatchOpeningPhase.Scheduled && third.Opening.Phase == MatchOpeningPhase.Scheduled);
+            Assert.Equal(guest.Opening.StartMilliseconds, third.Opening.StartMilliseconds);
+            openingTime = guest.Opening.StartMilliseconds + MatchOpeningProtocol.DurationMilliseconds - 1;
+            Poll();
+            Assert.Equal(0, server.Simulation.World.Metrics.Tick);
+            openingTime++;
+            Pump(() => guest.Opening.Phase == MatchOpeningPhase.Finished && third.Opening.Phase == MatchOpeningPhase.Finished);
+            Assert.True(server.Simulation.World.Metrics.Tick > 0);
             int owner = guest.PlayerId;
             byte[] key = Assert.IsType<byte[]>(guest.IssuedAccountKey).ToArray();
             var originalBase = server.Simulation.World.GetView(owner).BasePosition;

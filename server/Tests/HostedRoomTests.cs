@@ -129,6 +129,10 @@ public sealed class HostedRoomTests
             await ReadUntil(friend, PacketKind.LobbyState);
             await Send(host, [(byte)PacketKind.LobbyReady, (byte)element, 1]);
             await Send(host, [(byte)PacketKind.LobbyStart]);
+            var hostPreparing = await ReadOpening(host);
+            var friendPreparing = await ReadOpening(friend);
+            Assert.Equal(MatchOpeningPhase.Preparing, friendPreparing.Phase);
+            Assert.Equal(hostPreparing.Id, friendPreparing.Id);
             byte[] hostWelcome = await ReadUntil(host, PacketKind.Welcome);
             byte[] friendWelcome = await ReadUntil(friend, PacketKind.Welcome);
             Assert.True(Protocol.TryReadWelcome(new NetDataReader(hostWelcome), out int hostOwner, out _, out _, out int players, out float hostMapSize));
@@ -147,6 +151,25 @@ public sealed class HostedRoomTests
             Assert.Equal((int)Math.Ceiling(friendMapSize / rules.CellSize), fog.Width);
             var writer = new NetDataWriter();
             Protocol.WriteMove(writer, 1, Vector2.UnitX);
+            await Send(friend, writer.CopyData());
+            Assert.Equal(1UL, BitConverter.ToUInt64(await ReadUntil(friend, PacketKind.Rejected), 1));
+            MatchOpeningProtocol.WriteReady(writer, hostPreparing.Id, 101);
+            await Send(host, writer.CopyData());
+            Assert.Equal(101L, (await ReadOpening(host)).EchoMilliseconds);
+            MatchOpeningProtocol.WriteReady(writer, friendPreparing.Id, 202);
+            await Send(friend, writer.CopyData());
+            var scheduled = await ReadOpening(friend);
+            Assert.Equal(MatchOpeningPhase.Scheduled, scheduled.Phase);
+            Assert.Equal(202L, scheduled.EchoMilliseconds);
+            var otherSchedule = await ReadOpening(host);
+            Assert.Equal(0, otherSchedule.EchoMilliseconds);
+            Assert.Equal(scheduled.StartMilliseconds, otherSchedule.StartMilliseconds);
+            Protocol.WriteMove(writer, 1, Vector2.UnitX);
+            await Send(friend, writer.CopyData());
+            Assert.Equal(1UL, BitConverter.ToUInt64(await ReadUntil(friend, PacketKind.Rejected), 1));
+            var finished = await ReadOpening(friend);
+            Assert.Equal(MatchOpeningPhase.Finished, finished.Phase);
+            Assert.True(finished.ServerMilliseconds >= scheduled.StartMilliseconds + MatchOpeningProtocol.DurationMilliseconds);
             await Send(friend, writer.CopyData());
             Assert.Equal(1UL, BitConverter.ToUInt64(await ReadUntil(friend, PacketKind.Accepted), 1));
 
@@ -192,6 +215,12 @@ public sealed class HostedRoomTests
             }
 
             async Task Send(WebSocket socket, byte[] bytes) => await socket.SendAsync(OnlineFrame.Wrap(1, bytes).AsMemory(), WebSocketMessageType.Binary, true, stop);
+
+            async Task<MatchOpeningState> ReadOpening(WebSocket socket)
+            {
+                Assert.True(MatchOpeningProtocol.TryReadState(new NetDataReader(await ReadUntil(socket, PacketKind.OpeningState)), out var state));
+                return state;
+            }
 
             async Task<byte[]> ReadUntil(WebSocket socket, PacketKind kind)
             {

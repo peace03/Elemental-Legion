@@ -27,6 +27,7 @@ public sealed partial class UdpGameServer : IDisposable
         public readonly ReliableSendWindow Window = new();
         public bool SentGameplay;
         public bool Resumed;
+        public long NextOpeningEcho;
         public byte[]? AccountKey;
         public bool TrafficReported, GameplayReported;
         public readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -122,8 +123,28 @@ public sealed partial class UdpGameServer : IDisposable
             CommandAdmission admission = CommandAdmission.InvalidInput;
             try
             {
+                if (channel == 0 && method == DeliveryMethod.ReliableOrdered && reader.AvailableBytes > 0)
+                {
+                    PacketKind kind = (PacketKind)reader.PeekByte();
+                    if (kind == PacketKind.LobbyOpening)
+                    { LobbyFailure(peer, LobbyError.InvalidState); return; }
+                    if (kind == PacketKind.OpeningReady)
+                    {
+                        if (!session.Resumed && opening.BlocksPlay &&
+                            MatchOpeningProtocol.TryReadReady(reader, out ulong id, out long echo) && id == opening.Id)
+                        {
+                            long now = OpeningClock();
+                            if (now < session.NextOpeningEcho) return;
+                            session.NextOpeningEcho = now + 100;
+                            bool scheduled = opening.Ready(session.Owner, id, now);
+                            SendOpening(session, now, echo);
+                            if (scheduled) BroadcastOpening(now);
+                        }
+                        return;
+                    }
+                }
                 if (channel == 0 && method == DeliveryMethod.ReliableOrdered && Protocol.TryReadCommand(reader, Simulation.Rules, out SimCommand command))
-                { sequence = command.Sequence; admission = Simulation.Command(session.Owner, command); }
+                { sequence = command.Sequence; if (!opening.BlocksPlay) admission = Simulation.Command(session.Owner, command); }
                 writer.Reset();
                 if (admission == CommandAdmission.Accepted) { writer.Put((byte)PacketKind.Accepted); writer.Put(sequence); }
                 else { writer.Put((byte)PacketKind.Rejected); writer.Put(sequence); writer.Put((byte)admission); }
@@ -141,6 +162,7 @@ public sealed partial class UdpGameServer : IDisposable
 
     public void Poll()
     {
+        AdvanceOpening();
         manager.PollEvents(Math.Max(1, rules.MaxPlayers * rules.CommandRateLimit));
         discovery?.PollEvents(16);
         ProcessAdmissions();
@@ -149,6 +171,8 @@ public sealed partial class UdpGameServer : IDisposable
     public void Step()
     {
         if (lanRoom != null && !roomStarted) return;
+        AdvanceOpening();
+        if (opening.BlocksPlay) return;
         Simulation.Step();
         long tick = Simulation.World.Metrics.Tick;
         for (int peerIndex = manager.ConnectedPeerList.Count - 1; peerIndex >= 0; peerIndex--)

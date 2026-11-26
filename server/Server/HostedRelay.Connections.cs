@@ -20,6 +20,8 @@ internal sealed partial class HostedRelay
         public bool Listed, Retiring;
         public long LastTick;
         public DateTimeOffset TickChangedAt;
+        public MatchOpeningPhase OpeningPhase;
+        public DateTimeOffset OpeningDeadline;
         public long MessageWindow = Stopwatch.GetTimestamp();
         public int Messages;
     }
@@ -44,7 +46,8 @@ internal sealed partial class HostedRelay
         public SemaphoreSlim SendGate { get; } = new(1, 1);
     }
 
-    private sealed record HostState(string? Kind, int? Count, bool? Running, long? Tick, ulong? Generation, bool? Final, ulong? BackupNumber);
+    private sealed record HostState(string? Kind, int? Count, bool? Running, long? Tick, ulong? Generation, bool? Final,
+        ulong? BackupNumber, MatchOpeningPhase? OpeningPhase, long? OpeningRemaining);
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public async Task Play(OnlineTicket ticket, WebSocket player, int commandLimit, CancellationToken cancellation)
@@ -245,6 +248,8 @@ internal sealed partial class HostedRelay
                             session.TickChangedAt = room.LastState;
                         room.Info = room.Info with { Count = count, Running = running };
                         session.LastTick = state.Tick ?? session.LastTick;
+                        if (running && state.Tick == 0)
+                            ObserveOpening(session, state.OpeningPhase ?? MatchOpeningPhase.None, state.OpeningRemaining ?? 0, room.LastState);
                     }
                 }
                 if (active && !session.Listed)
@@ -279,6 +284,22 @@ internal sealed partial class HostedRelay
         }
     }
 
+    // 같은 단계의 반복 하트비트로 틱 정지 허용 시간을 연장하지 않는다.
+    private static void ObserveOpening(HostSession session, MatchOpeningPhase phase, long remaining, DateTimeOffset now)
+    {
+        long maximum = phase switch
+        {
+            MatchOpeningPhase.Preparing => MatchOpening.PreparationMilliseconds,
+            MatchOpeningPhase.Scheduled => MatchOpening.ScheduleLeadMilliseconds + MatchOpeningProtocol.DurationMilliseconds,
+            _ => 0
+        };
+        if (remaining < 0 || remaining > maximum || phase > MatchOpeningPhase.Finished)
+            throw new InvalidDataException("invalidPacket");
+        if (phase <= session.OpeningPhase) return;
+        session.OpeningPhase = phase;
+        session.OpeningDeadline = now.AddMilliseconds(remaining);
+    }
+
     private async Task WatchRoom(Room room, HostSession session)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.MigrationHeartbeatSeconds));
@@ -293,7 +314,8 @@ internal sealed partial class HostedRelay
                     players = room.Players.Values.ToArray();
                     expired = !IsReserved(room, clock.GetUtcNow()) || room.Active == session &&
                         (!accounts.IsActive(room.Creator.Id) || !room.Migrating && !room.AwaitingBridges && room.Info.Running &&
-                         clock.GetUtcNow() - session.TickChangedAt > TimeSpan.FromSeconds(settings.MigrationLossSeconds));
+                         clock.GetUtcNow() - session.TickChangedAt > TimeSpan.FromSeconds(settings.MigrationLossSeconds) &&
+                         (session.LastTick != 0 || clock.GetUtcNow() - session.OpeningDeadline > TimeSpan.FromSeconds(settings.MigrationLossSeconds)));
                 }
                 foreach (Slot slot in players)
                     if (!accounts.IsActive(slot.Account.Id)) slot.Revoked.Cancel();
