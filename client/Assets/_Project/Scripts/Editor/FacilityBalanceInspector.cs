@@ -183,6 +183,7 @@ namespace ElementalLegion.Client.Editor
         private MessageType statusType;
         private bool showPlacement = true;
         private bool showMapCores = true;
+        private bool showBaseCoreSettings;
         private bool showBase;
         private bool showConstruction;
         private readonly bool[] showFacility = new bool[Facilities.Length];
@@ -253,12 +254,14 @@ namespace ElementalLegion.Client.Editor
 
         private void DrawPlacement(JObject draft)
         {
-            showPlacement = EditorGUILayout.Foldout(showPlacement, "중립 무리 배치", true);
+            showPlacement = EditorGUILayout.Foldout(showPlacement, "중립 무리 출현과 간격", true);
             if (!showPlacement) return;
             using (new EditorGUI.IndentLevelScope())
             {
-                double seconds = Double(draft, "neutral.walkSpacingSeconds", "무리 간 최소 도보 시간 (초)");
-                Double(draft, "neutral.respawnSeconds", "전멸 후 재배치 대기 (초)");
+                Double(draft, "neutral.respawnSeconds", "전멸 후 재생성 대기 (초)");
+                double seconds = Double(draft, "neutral.walkSpacingSeconds", "무리 간 최소 보행 시간 (초)");
+                DrawWalkSpacing(draft, seconds);
+                EditorGUILayout.HelpBox("일반 전장에서는 자연과 에너지 중립 무리가 전장 전체의 유효한 위치에 무작위로 나타납니다. 무리가 전멸하면 대기 시간이 지난 뒤 직전 위치 주변을 피해 재생성을 시도합니다.", MessageType.None);
                 Double(draft, "world.roomMapSizeAtTwoPlayers", "2인 방 한 변 (m)");
                 Double(draft, "world.mapSize", "최대 맵 한 변 (m)");
                 if (draft["mainWorldLayout"] != null)
@@ -269,8 +272,6 @@ namespace ElementalLegion.Client.Editor
                     Double(draft, layout + "obstacleOffsetRatio", "장애물 중심 거리 (맵 한 변 대비 비율)");
                     Double(draft, layout + "obstacleRadius", "장애물 최대 반경 (m)");
                 }
-                double distance = seconds * (double)draft.SelectToken("world.legionSpeed");
-                EditorGUILayout.LabelField("환산 거리 (m)", distance.ToString("0.##", CultureInfo.CurrentCulture));
             }
         }
 
@@ -281,22 +282,37 @@ namespace ElementalLegion.Client.Editor
             using (new EditorGUI.IndentLevelScope())
             {
                 const string opening = "economy.opening.";
+                int extraRate = Integer(draft, opening + "explorationBundlesPerMinute", "추가 빈도 (묶음/분/인)");
                 int amount = Integer(draft, opening + "bundleSize", "묶음당 핵 수");
-                double seconds = Double(draft, "economy.mapCoreWalkSpacingSeconds", "맵 핵 간 최소 도보 시간 (초)");
-                double distance = seconds * (double)draft.SelectToken("world.legionSpeed");
-                EditorGUILayout.LabelField("환산 거리 (m)", distance.ToString("0.##", CultureInfo.CurrentCulture));
-                Integer(draft, opening + "nearbyBundlesPerMinute", "기본 공급 · 구형 전장 근거리 (묶음/분/인)");
-                Integer(draft, opening + "sharedBundlesPerMinute", "기본 공급 · 구형 전장 공용 (묶음/분/인)");
-                int exploration = Integer(draft, opening + "explorationBundlesPerMinute", "탐색 핵 (묶음/분/인)");
-                Double(draft, opening + "explorationCoreLifetimeSeconds", "탐색 핵 유지 시간 (초)");
-                long localSupply = FacilityBalanceInspector.LocalCoreSupply(draft);
-                long explorationSupply = (long)exploration * amount;
-                if (localSupply >= 0 && exploration >= 0)
+                double seconds = Double(draft, "economy.mapCoreWalkSpacingSeconds", "맵 핵 간 최소 보행 시간 (초)");
+                DrawWalkSpacing(draft, seconds);
+                Double(draft, opening + "explorationCoreLifetimeSeconds", "추가 맵 핵 유지 시간 (초)");
+
+                showBaseCoreSettings = EditorGUILayout.Foldout(showBaseCoreSettings, "기본 빈도 세부 설정", true);
+                if (showBaseCoreSettings)
                 {
-                    EditorGUILayout.LabelField("분당 공급 (1인)", $"기본 {localSupply:N0}핵 + 탐색 {explorationSupply:N0}핵");
-                    EditorGUILayout.HelpBox("각 구역의 빈도를 0으로 설정하면 해당 구역의 주기 생성이 중단됩니다.", MessageType.None);
+                    using (new EditorGUI.IndentLevelScope())
+                    {
+                        Integer(draft, opening + "nearbyBundlesPerMinute", "근거리 (묶음/분/인)");
+                        Integer(draft, opening + "sharedBundlesPerMinute", "공용 (묶음/분/인)");
+                        EditorGUILayout.HelpBox("일반 전장에서는 두 빈도를 더해 기본 빈도로 사용합니다. 구형 전장은 근거리와 공용 위치를 따로 사용합니다.", MessageType.None);
+                    }
                 }
+
+                long localSupply = FacilityBalanceInspector.LocalCoreSupply(draft);
+                if (localSupply >= 0 && extraRate >= 0)
+                {
+                    long baseRate = localSupply / amount;
+                    EditorGUILayout.HelpBox($"분당 공급 기준 (활동 중인 참가자 1명)\n기본 {baseRate:N0} + 추가 {extraRate:N0} = 총 {baseRate + extraRate:N0}묶음", MessageType.Info);
+                }
+                EditorGUILayout.HelpBox("일반 전장에서는 맵 전체에서 위치를 찾습니다. 간격을 지킬 자리가 없으면 기본 공급은 다시 시도하고, 추가 공급은 해당 회차를 건너뜁니다.", MessageType.None);
             }
+        }
+
+        private static void DrawWalkSpacing(JObject draft, double seconds)
+        {
+            double distance = seconds * (double)draft.SelectToken("world.legionSpeed");
+            EditorGUILayout.LabelField("최소 간격 (m)", distance.ToString("0.##", CultureInfo.CurrentCulture));
         }
 
         private void DrawConstruction(JObject draft)

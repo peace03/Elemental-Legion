@@ -51,9 +51,11 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void SpawnEditsKeepTheTwoSupplyBudgetsSeparate()
+        public void SpawnEditsSaveRespawnSpacingAndBothSupplyRates()
         {
             Edit("neutral.respawnSeconds", 180);
+            Edit("neutral.walkSpacingSeconds", 18);
+            Edit("economy.mapCoreWalkSpacingSeconds", 9);
             Edit("economy.opening.bundleSize", 3);
             Edit("economy.opening.nearbyBundlesPerMinute", 2);
             Edit("economy.opening.sharedBundlesPerMinute", 1);
@@ -65,12 +67,14 @@ namespace ElementalLegion.Client.Tests
             var document = new GameDataDocument(File.ReadAllText(path));
             var rules = new GameRules(document);
             Assert.That(rules.NeutralRespawnSeconds, Is.EqualTo(180));
+            Assert.That(rules.NeutralWalkSpacingSeconds, Is.EqualTo(18));
+            Assert.That(rules.MapCoreWalkSpacingSeconds, Is.EqualTo(9));
             Assert.That(rules.OpeningCoreBundleSize, Is.EqualTo(3));
             Assert.That(rules.OpeningNearbyBundlesPerMinute, Is.EqualTo(2));
             Assert.That(rules.OpeningSharedBundlesPerMinute, Is.EqualTo(1));
             Assert.That(rules.MapCoreSpawnPerPlayerPerMinute, Is.EqualTo(9));
-            Assert.That((int)document.Root.SelectToken("economy.opening.explorationBundlesPerMinute"), Is.EqualTo(7));
-            Assert.That((int)document.Root.SelectToken("economy.opening.explorationCoreLifetimeSeconds"), Is.EqualTo(100));
+            Assert.That(rules.ExplorationBundlesPerMinute, Is.EqualTo(7));
+            Assert.That(rules.ExplorationCoreLifetime, Is.EqualTo(100));
             Assert.That(editorModel.SourceHash, Is.EqualTo(rules.DataHash));
         }
 
@@ -80,6 +84,7 @@ namespace ElementalLegion.Client.Tests
         [TestCase("world.mapSize", 1400)]
         [TestCase("economy.opening.bundleSize", int.MaxValue)]
         [TestCase("economy.opening.nearbyBundlesPerMinute", -1)]
+        [TestCase("economy.opening.explorationBundlesPerMinute", -1)]
         public void InvalidEditLeavesSourceIntact(string field, int value)
         {
             Edit(field, value);
