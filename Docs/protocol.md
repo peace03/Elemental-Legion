@@ -1,10 +1,10 @@
-# 네트워크 프로토콜 버전 34
+# 네트워크 프로토콜 버전 35
 
 로컬은 LiteNetLib **1.3.5**, 인터넷은 HTTPS와 WSS를 사용한다. 게임 메시지는 두 전송 방식 모두 little endian 바이너리이며 **1024B 이하**다. `u8/u16/u32/u64`, `i16/i32/i64`, `f32`를 사용한다. 좌표는 XZ 평면의 미터다. 게임 수치 원본은 JSON이다.
 
 ## 연결과 명령
 
-- UDP Hello에서 version **34**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
+- UDP Hello에서 version **35**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
 - 닉네임은 UTF-8로 1~48B, 최대 16자다. 한글을 포함한 기본 다국어 평면의 글자와 십진 숫자, ASCII 공백·`-`·`_`를 허용한다. 글자나 숫자가 하나 이상 있어야 하며 맨 앞과 뒤의 공백, 보이지 않는 한글 채움 문자는 허용하지 않는다. UTF-8 오류나 잘린 이름은 거절한다. 닉네임은 표시용이며 중복될 수 있다. 서로 다른 세션은 서버가 발급한 플레이어 ID로 구분한다.
 - 클라이언트는 접속 중 Welcome 또는 LobbyState를 기다린다. LobbyState를 받으면 대기실을 열고, Welcome을 받으면 전장을 표시한다. v30부터 서버가 새 참가자의 안전한 시작 위치를 자동으로 정한다.
 - 서버가 연결에 양수 playerId를 배정한다. 유령 복귀에는 기존 ID를 쓰고 새 입장에는 새 ID를 쓴다. 복귀 시 명령 순번과 복제 상태를 초기화한 뒤 현재 시야와 탐색을 다시 보낸다. Build는 격자 칸을 의도로 보내고 서버가 실제 위치를 계산한다. 전투 명령은 하나의 증가하는 sequence와 공용 큐를 쓴다. v27부터 방향·지점 이동과 그 외 명령에 `server.commandRateLimitPerSecond`를 각각 적용하며, 호스트 승계는 두 카운터를 모두 복원한다.
@@ -53,7 +53,7 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |19|ChatReport C→S|kind:u8, id:u64, reason|WSS 전용|
 |20|LobbyReady C→S|kind:u8, startElement:u8, ready:u8|채널0 신뢰|
 |21|LobbyStart C→S|kind:u8|채널0 신뢰|
-|22|LobbyState S→C|kind:u8, selfIndex:u8, count:u8, minimum:u8, capacity:u8, aiCount:u8, aiDifficulty:u8×aiCount, aiColorId:u8×aiCount, (element:u8, ready:u8, colorId:u8, nickname)×count, title|채널0 신뢰|
+|22|LobbyState S→C|kind:u8, selfIndex:u8, count:u8, minimum:u8, capacity:u8, aiCount:u8, openingEnabled:u8(0/1), aiDifficulty:u8×aiCount, aiColorId:u8×aiCount, (element:u8, ready:u8, colorId:u8, nickname)×count, title|채널0 신뢰|
 |23|RoomDiscovery C→S|kind:u8, version:u16, nonce:u32|LAN 비연결 검색|
 |24|RoomListing S→C|kind:u8, version:u16, nonce:u32, port:u16, count:u8, minimum:u8, capacity:u8, running:u8, title|LAN 비연결 응답|
 |25|SessionEnded S→C|kind:u8, reason:u8, journey120B|WSS 종료122B, 패배 1 / 승리 2|
@@ -72,6 +72,9 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |44|Evacuate C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
 |45|Demolish C→S|kind:u8, sequence:u64, buildingId:i32(양수)|13B 채널0 신뢰|
 |46|CancelEvacuation C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
+|47|LobbyOpening C→S|kind:u8, enabled:u8(0/1)|2B 채널0 신뢰|
+|48|OpeningReady C→S|kind:u8, openingId:u64, clientMilliseconds:i64|17B 채널0 신뢰|
+|49|OpeningState S→C|kind:u8, openingId:u64, phase:u8, serverMilliseconds:i64, startMilliseconds:i64, echoMilliseconds:i64|34B 채널0 신뢰|
 
 Build의 towerElement는 선택한 원소 인덱스다. 자연·에너지 타워는 해당 그룹의 인덱스가 필수이며 다른 시설은 255를 보낸다. 자기권은 cellX와 cellZ를 0으로 보내면 서버가 본진 중심을 사용한다.
 
@@ -94,6 +97,12 @@ v31부터 양자 철수 명령에는 목적지가 없다. 시전 완료 때 서�
 v32는 시설 철거 명령을 추가한다. 서버가 시설 소유권과 상태를 검사하고, 시설을 제거한 틱에 실제 지불 기록으로 계산한 환급액을 소유자 잔고에 반영한다. 지불 기록은 서버 저장과 호스트 승계에만 포함한다.
 
 v34는 진행 중인 양자 철수를 취소하는 명령을 추가한다. 서버는 송신자의 시전만 명령 적용 단계에서 취소한다. 완료가 예정된 틱에도 명령 적용은 철수 완료보다 앞선다. 취소에 성공하면 기지 좌표와 철수 사용 여부를 보존한다. 취소할 시전이 없으면 `Busy`로 거절한다.
+
+v35부터 고정 인원 방의 방장이 `LobbyOpening`으로 게임 시작 연출을 설정한다. 기본값은 켜짐이다. 상태는 `LobbyState`에 담기며, 승계한 대기실도 같은 값을 사용한다. 플레이어 호스트 방은 중계가 해당 설정의 백업을 승인한 뒤 상태를 공지하고, 확인 전 시작 요청에는 `NotReady`로 응답한다. 서버는 시작 요청을 확정한 뒤 그 경기의 설정을 고정한다.
+
+연출을 켠 방은 `OpeningState`의 준비(1)를 알린 뒤 Welcome과 시야에 맞춘 첫 관측을 보낸다. 이때 초기 Pose·Units는 UDP에서 채널0 신뢰로 보낸다. 사람 참가자는 씬과 자기 시작 관측을 준비한 뒤 같은 `openingId`로 `OpeningReady`를 보낸다. 서버는 해당 세션에만 요청의 단조 시계 값을 에코해 시각 차이 추정을 돕는다. 전원이 준비하면 예약(2)과 시작 시각을 방 전체에 알린다. `startMilliseconds`는 예약 단계에서만 양수다. `echoMilliseconds`는 준비에 응답할 때만 양수이며 공지에서는 0이다.
+
+서버는 시작 예약 기준 10초가 끝나면 완료(3)를 전송하고 명령과 월드 진행을 연다. 준비가 30초 안에 끝나지 않으면 완료를 전송하고 기존 경로로 진행한다. 준비와 재생 동안 틱 시계와 별개로 단조 시계를 사용한다. 연출을 끈 경기와 진행 중인 일반 서버 입장은 전장 상태를 바로 받는다. 준비·재생 중 복귀한 사용자는 현재 전장을 보면서 같은 완료 신호에 맞춰 조작을 시작한다.
 
 ## 온라인 방 접속
 

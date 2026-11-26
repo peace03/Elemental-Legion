@@ -21,6 +21,9 @@ public sealed partial class UdpGameServer
     private long nextDiscoveryAt, accountWindowEnd;
     private int accountsInWindow;
     private bool hostClaimed, hostJoined, roomStarted, roomFinished;
+    private bool openingEnabled = true;
+    private readonly MatchOpening opening = new();
+    internal Func<long> OpeningClock { get; init; } = () => MatchOpeningProtocol.NowMilliseconds;
     private readonly List<AiDifficulty> lobbyAiDifficulties = new();
     private readonly List<int> lobbyAiColors = new();
     private int lobbyAiCount => lobbyAiDifficulties.Count;
@@ -200,6 +203,13 @@ public sealed partial class UdpGameServer
         if (now < member.NextCommandAt) return;
         member.NextCommandAt = now + 1000 / rules.CommandRateLimit;
         PacketKind kind = (PacketKind)reader.PeekByte();
+        if (kind == PacketKind.LobbyOpening && M5Protocol.TryReadLobbyOpening(reader, out bool enabled))
+        {
+            if (index != 0) { LobbyFailure(peer, LobbyError.NotHost); return; }
+            openingEnabled = enabled;
+            PublishLobby();
+            return;
+        }
         if (kind == PacketKind.LobbyReady && M5Protocol.TryReadLobbyReady(reader, rules, out int element, out bool ready))
         {
             member.ChosenElement = element; member.Ready = ready;
@@ -266,6 +276,7 @@ public sealed partial class UdpGameServer
         if (candidate.AddAiOpponents(lobbyAiCount, hostElement, lobbyAiDifficulties, lobbyAiColors) != JoinFailure.None) return false;
         Simulation = candidate;
         roomStarted = true;
+        if (openingEnabled) opening.Begin(owners, OpeningClock());
         for (int memberIndex = 0; memberIndex < lobby.Count; memberIndex++)
         {
             LobbyPeer joined = lobby[memberIndex];
@@ -282,7 +293,7 @@ public sealed partial class UdpGameServer
         var members = lobby.Select(member => new LobbyMember(member.Account.Account.Nickname, member.ChosenElement, member.Ready, member.ColorId)).ToArray();
         for (int index = 0; index < lobby.Count; index++)
         {
-            M5Protocol.WriteLobbyState(writer, lanRoom.Title, index, lanRoom.Minimum, lanRoom.Capacity, members, lobbyAiCount, lobbyAiDifficulties, lobbyAiColors);
+            M5Protocol.WriteLobbyState(writer, lanRoom.Title, index, lanRoom.Minimum, lanRoom.Capacity, members, lobbyAiCount, lobbyAiDifficulties, lobbyAiColors, openingEnabled);
             lobby[index].Peer.Send(writer, DeliveryMethod.ReliableOrdered);
         }
     }
@@ -307,11 +318,22 @@ public sealed partial class UdpGameServer
         if (!Simulation.World.TryGetView(session.Owner, out var view)) { EndSession(session, SessionEndReason.BaseDestroyed); return; }
         try
         {
+            if (opening.BlocksPlay) SendOpening(session, OpeningClock());
             Protocol.WriteWelcome(writer, session.Owner, Simulation.Rules.MapSize, session.Resumed, session.AccountKey,
                 Simulation.Rules.RoomPlayers, Simulation.World.MapLayout == null ? (byte)0 : WorldMapLayout.CurrentVersion);
             Send(session, DeliveryMethod.ReliableOrdered);
             SendFog(session, view);
             SendGameplay(session, view);
+            if (opening.BlocksPlay)
+            {
+                Protocol.WritePose(writer, view);
+                Send(session, DeliveryMethod.ReliableOrdered);
+                for (int part = 0; part < Protocol.ChunkCount(view.Units.Count); part++)
+                {
+                    Protocol.WriteUnits(writer, view, Simulation.Rules.MapSize, part, session.Fog.Revision);
+                    Send(session, DeliveryMethod.ReliableOrdered);
+                }
+            }
         }
         catch (ReplicationOverflowException) { manager.DisconnectPeerForce(session.Peer); }
         finally
@@ -319,6 +341,28 @@ public sealed partial class UdpGameServer
             if (session.AccountKey != null) CryptographicOperations.ZeroMemory(session.AccountKey);
             session.AccountKey = null;
         }
+    }
+
+    private void SendOpening(Session session, long now, long echo = 0)
+    {
+        MatchOpeningProtocol.WriteState(writer, opening.State(now, echo));
+        Send(session, DeliveryMethod.ReliableOrdered);
+    }
+
+    private void BroadcastOpening(long now)
+    {
+        foreach (Session session in sessions.Values)
+        {
+            try { SendOpening(session, now); }
+            catch (ReplicationOverflowException) { manager.DisconnectPeerForce(session.Peer); }
+        }
+    }
+
+    private void AdvanceOpening()
+    {
+        if (!opening.BlocksPlay) return;
+        long now = OpeningClock();
+        if (opening.Advance(now)) BroadcastOpening(now);
     }
 
     private void DeliverChat(int owner, ChatMessage message)

@@ -70,6 +70,8 @@ internal static class Program
                 for (int index = 1; index < peers.Length; index++) await room.Connect(peers[index], accounts[index], join.Token);
                 await Wait(() => peers.All(peer => peer.Connection.Lobby.HasValue) &&
                     peers[0].Connection.Lobby!.Value.Members.Length == peers.Length, join.Token, () => CheckPeers(peers));
+                peers[0].Connection.SetLobbyOpening(false);
+                await Wait(() => peers[0].Connection.Lobby?.OpeningEnabled == false, join.Token, () => CheckLobby(peers));
                 foreach (LoadPeer peer in peers) peer.Connection.SetLobbyReady(peer.Element, true);
                 await Wait(() => peers[0].Connection.Lobby?.Members.All(member => member.Ready) == true, join.Token, () => CheckLobby(peers));
                 peers[0].Connection.StartRoom();

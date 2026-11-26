@@ -74,6 +74,9 @@ public sealed class AiMatchTests
         Pump(() => human.Lobby?.AiCount == opponents);
         Assert.Equal(new[] { AiDifficulty.Easy, AiDifficulty.Normal }, human.Lobby!.Value.AiDifficulties);
         Thread.Sleep(60);
+        human.SetLobbyOpening(false);
+        Pump(() => human.Lobby?.OpeningEnabled == false);
+        Thread.Sleep(60);
         human.SetLobbyReady(element, true);
         Pump(() => human.Lobby?.Members[0].Ready == true);
         AiDifficulty[] selectedDifficulties = human.Lobby!.Value.AiDifficulties;

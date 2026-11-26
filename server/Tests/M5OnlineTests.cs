@@ -109,6 +109,11 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             Assert.Equal((byte)LobbyError.InvalidPacket, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
             await Send(guestSocket, [(byte)PacketKind.LobbyStart]);
             Assert.Equal(1, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
+            await Send(guestSocket, [(byte)PacketKind.LobbyOpening, 0]);
+            Assert.Equal((byte)LobbyError.NotHost, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
+            await Send(hostSocket, [(byte)PacketKind.LobbyOpening, 2]);
+            Assert.Equal((byte)LobbyError.InvalidPacket, (await ReadUntil(hostSocket, PacketKind.LobbyError))[1]);
+            await Send(hostSocket, [(byte)PacketKind.LobbyOpening, 0]);
             await Send(guestSocket, [(byte)PacketKind.LobbyReady, (byte)rules.StartingElements[0], 1]);
             await ReadUntil(guestSocket, PacketKind.LobbyState);
             await Send(hostSocket, [(byte)PacketKind.LobbyReady, (byte)rules.StartingElements[0], 1]);
@@ -116,6 +121,8 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             int hostPlayer = BitConverter.ToInt32(await ReadUntil(hostSocket, PacketKind.Welcome), 1);
             int guestPlayer = BitConverter.ToInt32(await ReadUntil(guestSocket, PacketKind.Welcome), 1);
             Assert.NotEqual(hostPlayer, guestPlayer);
+            await Send(hostSocket, [(byte)PacketKind.LobbyOpening, 1]);
+            Assert.Equal((byte)LobbyError.InvalidState, (await ReadUntil(hostSocket, PacketKind.LobbyError))[1]);
             await Send(hostSocket, [(byte)PacketKind.LobbyStart]);
             Assert.Equal(4, (await ReadUntil(hostSocket, PacketKind.LobbyError))[1]);
             var denied = await Post(ticketPath, version, other, HttpStatusCode.Conflict);

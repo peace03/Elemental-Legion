@@ -19,6 +19,7 @@ internal sealed record OnlineTicket(string RoomId, AccountIdentity Account, bool
 internal sealed class OnlineRooms : BackgroundService
 {
     internal NetworkLoadTrace? LoadTrace { get; init; }
+    internal Func<long> OpeningClock { get; init; } = () => MatchOpeningProtocol.NowMilliseconds;
     internal const int MaxRooms = 4;
     private const int MaxTickets = 512;
     private const string PersistentWorldId = "00000000000000000000000000000001";
@@ -52,6 +53,9 @@ internal sealed class OnlineRooms : BackgroundService
         public List<OnlinePeer> Peers { get; } = [];
         public Dictionary<string, int> Players { get; set; } = new(StringComparer.Ordinal);
         public NetworkWorld? World { get; set; }
+        public bool OpeningEnabled { get; set; } = true;
+        public bool? PendingOpeningEnabled { get; set; }
+        public MatchOpening Opening { get; } = new();
         public ChatRouter Chat { get; } = new(settings);
         public Task<bool> SaveTask { get; set; } = Task.FromResult(true);
         public long NextCheckpointTick { get; set; }
@@ -100,9 +104,14 @@ internal sealed class OnlineRooms : BackgroundService
             if (rooms.TryGetValue(roomId, out Room? room)) room.Frozen = false;
     }
 
-    internal long HostedTick(string roomId)
+    internal (long Tick, MatchOpeningPhase Phase, long Remaining) HostedProgress(string roomId)
     {
-        lock (gate) return rooms.TryGetValue(roomId, out Room? room) ? room.World?.World.Metrics.Tick ?? 0 : 0;
+        lock (gate)
+        {
+            if (!rooms.TryGetValue(roomId, out Room? room)) return default;
+            return (room.World?.World.Metrics.Tick ?? 0, room.Opening.Phase,
+                room.Opening.BlocksPlay ? Math.Max(0, room.Opening.Deadline - OpeningClock()) : 0);
+        }
     }
 
     internal bool HostedFrozen(string roomId)
@@ -123,10 +132,19 @@ internal sealed class OnlineRooms : BackgroundService
 
     internal void RequestHostedBackup() => hostedBackups.Writer.TryWrite(0);
 
-    internal void ConfirmHostedBackup(string roomId, bool hasWorld)
+    internal void ConfirmHostedBackup(HostMigrationSnapshot snapshot)
     {
         lock (gate)
-            if (hasWorld && rooms.TryGetValue(roomId, out Room? room)) room.InitialBackupConfirmed = true;
+        {
+            if (!rooms.TryGetValue(snapshot.RoomId, out Room? room)) return;
+            if (snapshot.World != null) room.InitialBackupConfirmed = true;
+            else if (room.World == null && room.PendingOpeningEnabled == snapshot.OpeningEnabled)
+            {
+                room.OpeningEnabled = snapshot.OpeningEnabled;
+                room.PendingOpeningEnabled = null;
+                BroadcastLobby(room);
+            }
+        }
     }
 
     /// <summary>새 호스트의 틱을 시작하기 전에 인증된 현재 참가자와 월드를 연결한다.</summary>
@@ -146,7 +164,7 @@ internal sealed class OnlineRooms : BackgroundService
                 creator.Id, clock.GetUtcNow() + TimeSpan.FromSeconds(settings.MigrationCandidateSeconds), settings)
             {
                 Players = new(snapshot.Players, StringComparer.Ordinal),
-                BackupNumber = snapshot.BackupNumber, RequireBackup = true
+                BackupNumber = snapshot.BackupNumber, RequireBackup = true, OpeningEnabled = snapshot.OpeningEnabled
             };
             room.AiDifficulties.AddRange(snapshot.AiDifficulties ?? Enumerable.Repeat(AiDifficulty.Normal, snapshot.AiCount).ToArray());
             if (snapshot.World == null && room.AiCount + connectedAccounts.Count > room.Capacity)
@@ -161,6 +179,7 @@ internal sealed class OnlineRooms : BackgroundService
             room.RestoredPeers.UnionWith(connectedAccounts);
             if (snapshot.World != null)
             {
+                if (snapshot.OpeningId != 0) room.Opening.Finish(snapshot.OpeningId);
                 int[] active = connectedAccounts.Where(snapshot.Players.ContainsKey).Select(account => snapshot.Players[account]).ToArray();
                 room.World = new NetworkWorld(rules, settings, snapshot.World, snapshot.NextPlayerId, snapshot.Ai,
                     active, snapshot.Players.Values.ToArray(), aiMatch: snapshot.AiCount > 0);
@@ -372,7 +391,7 @@ internal sealed class OnlineRooms : BackgroundService
             string? error = CanEnter(roomId, account.Id, out Room? room);
             if (error != null) return error;
             peer = AttachPeer(room!, account, startElement ?? rules.StartingElements[0], joinFresh: false);
-            if (peer.Owner > 0) BeginGame(room!.World!, peer, peer.Owner, resumed: true);
+            if (peer.Owner > 0) BeginGame(room!, peer, peer.Owner, resumed: true);
             return null;
         }
     }
@@ -508,8 +527,14 @@ internal sealed class OnlineRooms : BackgroundService
                 if (room.Peers.Count == 0 && (changed || room.Deadline <= now)) { rooms.Remove(room.Id); continue; }
                 if (changed) BroadcastLobby(room);
             }
+            if (room.Opening.BlocksPlay && !room.Frozen)
+            {
+                long openingNow = OpeningClock();
+                if (room.Opening.Advance(openingNow)) BroadcastOpening(room, openingNow);
+            }
             foreach (OnlinePeer peer in room.Peers)
             {
+                if (room.InitialBackupPending && peer.Owner == 0) continue;
                 if (room.World != null && peer.Owner == 0 && !EnterGame(room, peer)) continue;
                 while (!peer.Disconnected && peer.Input.Reader.TryRead(out byte[]? packet))
                     if (!room.Frozen && !room.InitialBackupPending) Handle(room, peer, packet);
@@ -517,9 +542,11 @@ internal sealed class OnlineRooms : BackgroundService
             if (room.InitialBackupPending && room.InitialBackupConfirmed)
             {
                 room.InitialBackupPending = false;
-                foreach (OnlinePeer peer in room.Peers) BeginGame(room.World!, peer, peer.Owner);
+                foreach (OnlinePeer peer in room.Peers)
+                    if (peer.Owner != 0 && peer.LastView == null) BeginGame(room, peer, peer.Owner);
             }
-            if (room.World != null && !room.Frozen && !room.InitialBackupPending && (room.Peers.Count > 0 || room.RestoredPeers.Count == 0))
+            if (room.World != null && !room.Frozen && !room.InitialBackupPending && !room.Opening.BlocksPlay &&
+                (room.Peers.Count > 0 || room.RestoredPeers.Count == 0))
             {
                 long? allocatedBefore = LoadTrace == null ? null : GC.GetAllocatedBytesForCurrentThread();
                 long start = Stopwatch.GetTimestamp();
@@ -549,6 +576,7 @@ internal sealed class OnlineRooms : BackgroundService
                     AiCount = room.AiCount, AiDifficulties = room.AiDifficulties.ToArray(), AiColorIds = room.AiColorIds.ToArray(), DataHash = rules.DataHash, Generation = request.Generation,
                     BackupNumber = checked(++room.BackupNumber), Tick = room.World?.World.Metrics.Tick ?? 0,
                     NextPlayerId = room.World?.NextPlayerId ?? 1,
+                    OpeningEnabled = room.PendingOpeningEnabled ?? room.OpeningEnabled, OpeningId = room.Opening.Id,
                     Members = room.Peers.Where(peer => !peer.Disconnected).Select(peer => new MigrationMember(peer.Account.Id,
                         peer.Account.Nickname, peer.Element, peer.Ready, peer.Owner, peer.ColorId))
                         .Concat(room.RestoredPeers.Where(room.MigratedMembers.ContainsKey).Select(account => room.MigratedMembers[account]))
@@ -572,7 +600,7 @@ internal sealed class OnlineRooms : BackgroundService
             {
                 room.Players[peer.Account.Id] = owner;
                 room.NextCheckpointTick = 0;
-                BeginGame(world, peer, owner);
+                BeginGame(room, peer, owner);
                 return true;
             }
             writer.Reset();
@@ -584,7 +612,7 @@ internal sealed class OnlineRooms : BackgroundService
         {
             if (room.Players.TryGetValue(peer.Account.Id, out int owner) && world.TryResume(owner))
             {
-                BeginGame(world, peer, owner, resumed: true);
+                BeginGame(room, peer, owner, resumed: true);
                 return true;
             }
             SendLobbyError(peer, LobbyError.InvalidState);
@@ -597,9 +625,27 @@ internal sealed class OnlineRooms : BackgroundService
     {
         var reader = new NetDataReader(packet);
         PacketKind kind = (PacketKind)packet[0];
-        if (room.World == null || kind is PacketKind.LobbyStart or PacketKind.LobbyReady or PacketKind.LobbyAiCount or PacketKind.LobbyAiDifficulty or PacketKind.LobbyColor)
+        if (room.World == null || kind is PacketKind.LobbyStart or PacketKind.LobbyReady or PacketKind.LobbyAiCount or PacketKind.LobbyAiDifficulty or PacketKind.LobbyColor or PacketKind.LobbyOpening)
         {
             if (room.World != null) { SendLobbyError(peer, LobbyError.InvalidState); return; }
+            if (kind == PacketKind.LobbyOpening && M5Protocol.TryReadLobbyOpening(reader, out bool enabled))
+            {
+                if (!ReferenceEquals(room.Peers[0], peer)) { SendLobbyError(peer, LobbyError.NotHost); return; }
+                if (room.RequireBackup)
+                {
+                    if ((room.PendingOpeningEnabled ?? room.OpeningEnabled) != enabled)
+                    {
+                        room.PendingOpeningEnabled = enabled;
+                        RequestHostedBackup();
+                    }
+                }
+                else
+                {
+                    room.OpeningEnabled = enabled;
+                    BroadcastLobby(room);
+                }
+                return;
+            }
             if (kind == PacketKind.LobbyReady && M5Protocol.TryReadLobbyReady(reader, rules, out int element, out bool ready))
             {
                 if (element != peer.Element || ready != peer.Ready)
@@ -655,6 +701,19 @@ internal sealed class OnlineRooms : BackgroundService
             return;
         }
 
+        if (kind == PacketKind.OpeningReady)
+        {
+            if (peer.OpeningParticipant && room.Opening.BlocksPlay &&
+                MatchOpeningProtocol.TryReadReady(reader, out ulong openingId, out long echo) && openingId == room.Opening.Id)
+            {
+                long now = OpeningClock();
+                bool scheduled = room.Opening.Ready(peer.Owner, openingId, now);
+                MatchOpeningProtocol.WriteState(writer, room.Opening.State(now, echo));
+                peer.Send(writer);
+                if (scheduled) BroadcastOpening(room, now);
+            }
+            return;
+        }
         if (kind == PacketKind.ChatSend)
         {
             if (M5Protocol.TryReadChat(reader, settings, out ChatRequest chat))
@@ -673,7 +732,7 @@ internal sealed class OnlineRooms : BackgroundService
             return;
         }
         bool parsed = Protocol.TryReadCommand(reader, room.World.Rules, out SimCommand command);
-        CommandAdmission admission = parsed ? room.World.Command(peer.Owner, command) : CommandAdmission.InvalidInput;
+        CommandAdmission admission = parsed && !room.Opening.BlocksPlay ? room.World.Command(peer.Owner, command) : CommandAdmission.InvalidInput;
         writer.Reset();
         writer.Put((byte)(admission == CommandAdmission.Accepted ? PacketKind.Accepted : PacketKind.Rejected));
         writer.Put(parsed ? command.Sequence : 0UL);
@@ -684,7 +743,7 @@ internal sealed class OnlineRooms : BackgroundService
     private void TryStart(Room room, OnlinePeer peer)
     {
         if (!ReferenceEquals(room.Peers[0], peer)) { SendLobbyError(peer, LobbyError.NotHost); return; }
-        if (room.Peers.Count + room.AiCount < room.MinimumPlayers || room.RestoredPeers.Count != 0 ||
+        if (room.PendingOpeningEnabled.HasValue || room.Peers.Count + room.AiCount < room.MinimumPlayers || room.RestoredPeers.Count != 0 ||
             room.Peers.Any(member => !member.Ready || member.Disconnected))
         { SendLobbyError(peer, LobbyError.NotReady); return; }
         NetworkWorld world;
@@ -706,6 +765,11 @@ internal sealed class OnlineRooms : BackgroundService
         if (world.AddAiOpponents(room.AiCount, hostElement, room.AiDifficulties, room.AiColorIds) != JoinFailure.None) return false;
         room.Players = players;
         room.World = world;
+        if (room.OpeningEnabled)
+        {
+            room.Opening.Begin(players.Values, OpeningClock());
+            foreach (OnlinePeer member in room.Peers) member.OpeningParticipant = true;
+        }
         if (room.RequireBackup)
         {
             room.InitialBackupPending = true;
@@ -713,17 +777,23 @@ internal sealed class OnlineRooms : BackgroundService
             hostedBackups.Writer.TryWrite(0);
             return true;
         }
-        foreach (OnlinePeer member in room.Peers) BeginGame(world, member, players[member.Account.Id]);
+        foreach (OnlinePeer member in room.Peers) BeginGame(room, member, players[member.Account.Id]);
         return true;
     }
 
-    private void BeginGame(NetworkWorld world, OnlinePeer peer, int owner, bool resumed = false)
+    private void BeginGame(Room room, OnlinePeer peer, int owner, bool resumed = false)
     {
+        NetworkWorld world = room.World!;
         peer.Owner = owner;
         peer.LastView = world.World.GetView(owner);
         peer.ColorId = world.World.GetView(owner).OwnerColors.Single(color => color.PlayerId == owner).ColorId;
         peer.Fog = new FogReplicationState(world.Rules);
         peer.Gameplay = new GameplayReplicationState(world.Rules);
+        if (room.Opening.Id != 0 && (peer.OpeningParticipant || resumed))
+        {
+            MatchOpeningProtocol.WriteState(writer, room.Opening.State(OpeningClock()));
+            peer.Send(writer);
+        }
         Protocol.WriteWelcome(writer, owner, world.Rules.MapSize, resumed, roomPlayers: world.Rules.RoomPlayers,
             mapLayoutVersion: world.World.MapLayout == null ? (byte)0 : WorldMapLayout.CurrentVersion);
         peer.Send(writer);
@@ -731,9 +801,26 @@ internal sealed class OnlineRooms : BackgroundService
         {
             WorldView view = world.World.GetView(owner);
             SendReliableView(peer, view);
-            if (resumed) SendSnapshot(peer, view, world.Rules.MapSize, includeUnits: true, includePose: true);
+            if (room.Opening.BlocksPlay)
+            {
+                Protocol.WritePose(writer, view);
+                peer.Send(writer);
+                for (int part = 0; part < Protocol.ChunkCount(view.Units.Count); part++)
+                {
+                    Protocol.WriteUnits(writer, view, world.Rules.MapSize, part, peer.Fog.Revision);
+                    peer.Send(writer);
+                }
+            }
+            else if (resumed) SendSnapshot(peer, view, world.Rules.MapSize, includeUnits: true, includePose: true);
         }
         catch (ReplicationOverflowException) { peer.Abort(); }
+    }
+
+    private void BroadcastOpening(Room room, long now)
+    {
+        MatchOpeningProtocol.WriteState(writer, room.Opening.State(now));
+        foreach (OnlinePeer member in room.Peers)
+            if (member.LastView != null) member.Send(writer);
     }
 
     private void Step(Room room)
@@ -832,7 +919,7 @@ internal sealed class OnlineRooms : BackgroundService
         }
         for (int index = 0; index < roster.Length; index++)
         {
-            M5Protocol.WriteLobbyState(writer, room.Title, index, room.MinimumPlayers, room.Capacity, roster, room.AiCount, room.AiDifficulties, room.AiColorIds);
+            M5Protocol.WriteLobbyState(writer, room.Title, index, room.MinimumPlayers, room.Capacity, roster, room.AiCount, room.AiDifficulties, room.AiColorIds, room.OpeningEnabled);
             room.Peers[index].Send(writer);
         }
     }

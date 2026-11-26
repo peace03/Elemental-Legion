@@ -88,6 +88,8 @@ public sealed class HostMigrationIntegrationTests
         await guest.Lobby(lobby => lobby.Members.Length == 2);
         await host.Send([(byte)PacketKind.LobbyAiCount, 1]);
         await guest.Lobby(lobby => lobby.AiCount == 1);
+        await host.Send([(byte)PacketKind.LobbyOpening, 0]);
+        await guest.Lobby(lobby => !lobby.OpeningEnabled);
         await guest.Send([(byte)PacketKind.LobbyReady, (byte)fixture.Element, 1]);
         await guest.Lobby(lobby => lobby.Members.Any(member => member.Nickname == "친구" && member.Ready));
         var writer = new NetDataWriter();
@@ -151,6 +153,7 @@ public sealed class HostMigrationIntegrationTests
                     lobby = await guest.Lobby(state => state.Members.Length == 2 && state.AiCount == 1 && state.Members[0].Ready, 2);
             }
             Assert.Equal(1, lobby.AiCount);
+            Assert.False(lobby.OpeningEnabled);
             Assert.Equal("친구", lobby.Members[0].Nickname);
             Assert.True(lobby.Members[0].Ready);
             Assert.Equal(fixture.Element, lobby.Members[0].Element);
@@ -296,6 +299,8 @@ public sealed class HostMigrationIntegrationTests
         await third.Send([(byte)PacketKind.LobbyReady, (byte)fixture.Element, 1]);
         await host.Lobby(state => state.Members.All(member => member.Ready));
         await host.Send([(byte)PacketKind.LobbyStart]);
+        Assert.True(MatchOpeningProtocol.TryReadState(new NetDataReader(await third.Read(PacketKind.OpeningState, 1)), out var preparing));
+        Assert.Equal(MatchOpeningPhase.Preparing, preparing.Phase);
         int hostId = Owner(await host.Read(PacketKind.Welcome, 1));
         int guestId = Owner(await guest.Read(PacketKind.Welcome, 1));
         int thirdId = Owner(await third.Read(PacketKind.Welcome, 1));
@@ -303,6 +308,9 @@ public sealed class HostMigrationIntegrationTests
         failed.Stop.Cancel();
         fixture.Original.Stop.Cancel();
 
+        Assert.True(MatchOpeningProtocol.TryReadState(new NetDataReader(await third.Read(PacketKind.OpeningState, 2)), out var recovered));
+        Assert.Equal(preparing.Id, recovered.Id);
+        Assert.Equal(MatchOpeningPhase.Finished, recovered.Phase);
         Assert.Equal(thirdId, Owner(await third.Read(PacketKind.Welcome, 2)));
         Assert.Equal(hostId, Owner(await host.Read(PacketKind.Welcome, 2)));
         Assert.Equal(guestId, Owner(await guest.Read(PacketKind.Welcome, 2)));

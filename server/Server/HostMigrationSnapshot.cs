@@ -18,6 +18,8 @@ internal sealed class HostMigrationSnapshot
     [JsonProperty(Required = Required.Always)] public string Title { get; init; } = "";
     [JsonProperty(Required = Required.Always)] public int MinimumPlayers { get; init; }
     [JsonProperty(Required = Required.Always)] public int Capacity { get; init; }
+    [JsonProperty] public bool OpeningEnabled { get; init; } = true;
+    [JsonProperty] public ulong OpeningId { get; init; }
     [JsonProperty(Required = Required.Always)] public int AiCount { get; init; }
     [JsonProperty] public AiDifficulty[]? AiDifficulties { get; init; }
     [JsonProperty] public int[]? AiColorIds { get; init; }

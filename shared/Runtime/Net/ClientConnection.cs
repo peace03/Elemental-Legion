@@ -48,6 +48,9 @@ namespace ElementalLegion.Shared.Net
         private ulong advertisedGeneration;
         private double lastPoseAt, terminalLeaveUntil;
         private int migrationBackupAgeMs = -1;
+        private long openingReadySentAt;
+        private double openingClockOffset;
+        private bool openingClockSampled;
         public GameplayReplica Gameplay => displayedGameplay ?? gameplay;
         public FogStateReplica Fog => displayedFog ?? fog;
         public ulong HostGeneration { get; private set; }
@@ -71,6 +74,13 @@ namespace ElementalLegion.Shared.Net
         public bool Victorious { get; private set; }
         public JourneyResultView FinalJourney { get; private set; }
         public LobbyState? Lobby { get; private set; }
+        public MatchOpeningState Opening { get; private set; }
+        public double OpeningElapsedSeconds => Opening.Phase == MatchOpeningPhase.Scheduled
+            ? Math.Clamp(MatchOpeningProtocol.NowMilliseconds + openingClockOffset - Opening.StartMilliseconds,
+                0, MatchOpeningProtocol.DurationMilliseconds) / 1000d
+            : 0;
+        public bool OpeningBlocksPlay => Opening.IsHolding &&
+            (Opening.Phase != MatchOpeningPhase.Scheduled || OpeningElapsedSeconds < MatchOpeningProtocol.DurationMilliseconds / 1000d);
         public byte MapLayoutVersion { get; private set; }
         public LobbyError? LastLobbyError { get; private set; }
         public byte[] IssuedAccountKey { get; private set; }
@@ -169,7 +179,7 @@ namespace ElementalLegion.Shared.Net
 
         public void Poll()
         {
-            if (deferred.Count > 0 && clock.Elapsed.TotalSeconds - deferredSince > 2)
+            if (deferred.Count > 0 && !Opening.IsHolding && clock.Elapsed.TotalSeconds - deferredSince > 2)
             {
                 Disconnect(); Error = "전투 씬 전환 중 동기화 대기 시간이 초과됐습니다.";
                 return;
@@ -353,6 +363,23 @@ namespace ElementalLegion.Shared.Net
             Send();
         }
 
+        public void SetLobbyOpening(bool enabled)
+        {
+            if (State != ConnectionState.Lobby || IsMigrating || Lobby?.SelfIndex != 0 || Opening.IsHolding) return;
+            M5Protocol.WriteLobbyOpening(writer, enabled);
+            LastLobbyError = null;
+            Send();
+        }
+
+        public void ConfirmOpeningReady()
+        {
+            if (State != ConnectionState.Connected || Resumed || IsMigrating || Opening.Phase != MatchOpeningPhase.Preparing ||
+                openingReadySentAt != 0) return;
+            openingReadySentAt = MatchOpeningProtocol.NowMilliseconds;
+            MatchOpeningProtocol.WriteReady(writer, Opening.Id, openingReadySentAt);
+            Send();
+        }
+
         public void StartRoom()
         {
             if (State != ConnectionState.Lobby || IsMigrating) return;
@@ -428,6 +455,10 @@ namespace ElementalLegion.Shared.Net
             peer = null;
             Error = error;
             Lobby = null;
+            Opening = default;
+            openingReadySentAt = 0;
+            openingClockOffset = 0;
+            openingClockSampled = false;
             MapLayoutVersion = 0;
             LastLobbyError = null;
             latestPose = -1;
@@ -510,6 +541,8 @@ namespace ElementalLegion.Shared.Net
             if (!stagingMigration || !stagedPose.HasValue || !stagedUnits || !stagedGameplay || !fog.Ready ||
                 !gameplay.State.SpatialReady || migrationUnits.Revision != fog.Revision) return;
             stagingMigration = false; MigrationStatus = MigrationPhase.None;
+            if (Opening.IsHolding)
+                Opening = new MatchOpeningState(Opening.Id, MatchOpeningPhase.Finished, MatchOpeningProtocol.NowMilliseconds, 0);
             displayedGameplay?.Dispose(); displayedGameplay = null; displayedFog = null;
             MigrationChanged?.Invoke(new HostMigrationNotice(MigrationPhase.None, HostGeneration, stagedPose.Value.Tick, IsHostServer, "ready", migrationBackupAgeMs));
             // 이전 표시를 초기화한 뒤 제거 기록을 적용해야 롤백된 새 유닛 프레임에서 되살아나지 않는다.
@@ -543,6 +576,29 @@ namespace ElementalLegion.Shared.Net
             if (source != peer) return;
             ReceivedPayloadBytes += reader.AvailableBytes;
             ReceivePacket(reader, channel, method);
+        }
+
+        private void AcceptOpeningState(MatchOpeningState state)
+        {
+            if (Opening.Id == 0 && State == ConnectionState.Connected ||
+                Opening.Id != 0 && Opening.Id != state.Id || state.Phase < Opening.Phase) return;
+            if (Opening.Phase == MatchOpeningPhase.Scheduled && state.Phase == MatchOpeningPhase.Scheduled &&
+                Opening.StartMilliseconds != state.StartMilliseconds) return;
+
+            long now = MatchOpeningProtocol.NowMilliseconds;
+            if (openingReadySentAt != 0 && state.EchoMilliseconds == openingReadySentAt && now >= openingReadySentAt)
+            {
+                // 왕복 구간의 중간 시각으로 서버 시계와의 차이를 추정한다.
+                openingClockOffset = state.ServerMilliseconds - (openingReadySentAt + (now - openingReadySentAt) * 0.5d);
+                openingClockSampled = true;
+            }
+            else if (!openingClockSampled) openingClockOffset = (double)state.ServerMilliseconds - now;
+            if (Opening.IsHolding && !state.IsHolding)
+            {
+                lastPoseAt = clock.Elapsed.TotalSeconds;
+                if (deferred.Count > 0) deferredSince = lastPoseAt;
+            }
+            Opening = state;
         }
 
         internal void ReceivePacket(NetDataReader reader, byte channel, DeliveryMethod method, bool draining = false)
@@ -611,6 +667,12 @@ namespace ElementalLegion.Shared.Net
                 return;
             }
             if (channel != 0) return;
+            if (kind == PacketKind.OpeningState)
+            {
+                if (State != ConnectionState.Disconnected && method == DeliveryMethod.ReliableOrdered &&
+                    MatchOpeningProtocol.TryReadState(reader, out var opening)) AcceptOpeningState(opening);
+                return;
+            }
             if (kind == PacketKind.HostStandbyOffer && HostMigrationProtocol.TryReadStandby(reader, out HostStandbyOffer offer))
             { if (hostingCapable && offer.Generation > HostGeneration) HostStandbyRequested?.Invoke(offer); return; }
             if (kind == PacketKind.HostMigration && HostMigrationProtocol.TryReadMigration(reader, out HostMigrationNotice notice))
@@ -670,7 +732,8 @@ namespace ElementalLegion.Shared.Net
                 }
                 else if (Defeated || Victorious) Disconnect();
             }
-            else if (State == ConnectionState.Connected && kind == PacketKind.Pose && method == DeliveryMethod.Unreliable && Protocol.TryReadPoses(reader, WorldRules, poseBuffer, out int poseCount))
+            else if (State == ConnectionState.Connected && kind == PacketKind.Pose && IsPoseOrUnitDelivery(method) &&
+                Protocol.TryReadPoses(reader, WorldRules, poseBuffer, out int poseCount))
             {
                 if (poseBuffer[0].PlayerId != PlayerId || poseBuffer[0].Tick <= latestPose) return;
                 latestPose = poseBuffer[0].Tick; lastPoseAt = clock.Elapsed.TotalSeconds;
@@ -681,7 +744,7 @@ namespace ElementalLegion.Shared.Net
                 }
                 else for(int index=0;index<poseCount;index++)PoseReceived?.Invoke(poseBuffer[index]);
             }
-            else if (State == ConnectionState.Connected && kind == PacketKind.Units && method == DeliveryMethod.Unreliable)
+            else if (State == ConnectionState.Connected && kind == PacketKind.Units && IsPoseOrUnitDelivery(method))
             {
                 if (units.TryAccept(reader) && units.PlayerId == PlayerId && visibilityFrames.Accept(units, fog, out var visible)) PublishUnits(visible);
             }
@@ -693,6 +756,9 @@ namespace ElementalLegion.Shared.Net
             else if (kind == PacketKind.Accepted && method == DeliveryMethod.ReliableOrdered && reader.AvailableBytes == 9)
             { reader.GetByte(); ulong sequence = reader.GetULong(); LastCommandFailure = CommandAdmission.Accepted; CommandResponse?.Invoke(sequence, LastCommandFailure); }
         }
+
+        private bool IsPoseOrUnitDelivery(DeliveryMethod method)
+            => method == DeliveryMethod.Unreliable || (Opening.Id != 0 || Resumed) && method == DeliveryMethod.ReliableOrdered;
 
         private void DrainGameplay()
         {
