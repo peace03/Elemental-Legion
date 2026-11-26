@@ -9,6 +9,8 @@ namespace ElementalLegion.Client.Legion
         public byte SelectedMask { get; private set; } = 1;
         public byte Representative => SelectedMask == 7 ? (byte)1 : SelectedMask == 8 ? (byte)4 : SelectedMask == 4 ? (byte)3 : SelectedMask == 2 ? (byte)2 : (byte)1;
         internal bool PointHeld => pointActive;
+        internal bool HasPendingPoint => pointPending;
+        internal uint PointRevision { get; private set; }
         private byte directMask;
         private bool pointActive, pointBlocked, pointPending, pointPressed;
         private Vector2 pointDestination;
@@ -27,9 +29,13 @@ namespace ElementalLegion.Client.Legion
             if (pressed) pointActive = true;
             if (!pointActive) return;
             if (!destination.HasValue) { CancelPoint(); return; }
-            pointDestination = destination.Value;
-            pointPending = true;
-            pointPressed |= pressed;
+            if (pressed || pointDestination != destination.Value)
+            {
+                pointDestination = destination.Value;
+                pointPending = true;
+                pointPressed |= pressed;
+                PointRevision++;
+            }
             if (!held) pointActive = false;
         }
 
@@ -40,9 +46,18 @@ namespace ElementalLegion.Client.Legion
             destination = pointDestination;
             pressed = pointPressed;
             if (!pointPending) return false;
-            DiscardPendingPoint();
+            pointPending = pointPressed = false;
             ClearDirect();
             return true;
+        }
+
+        /// <summary>서버가 잠시 거절한 목적지가 아직 최신 의도일 때만 다시 예약한다.</summary>
+        internal void RetryPoint(byte mask, Vector2 destination, bool pressed, uint revision)
+        {
+            if (mask != SelectedMask || revision != PointRevision || pointPending) return;
+            pointDestination = destination;
+            pointPending = true;
+            pointPressed = pressed;
         }
 
         public void CancelPoint()
@@ -52,7 +67,11 @@ namespace ElementalLegion.Client.Legion
             pointBlocked = true;
         }
 
-        internal void DiscardPendingPoint() => pointPending = pointPressed = false;
+        internal void DiscardPendingPoint()
+        {
+            pointPending = pointPressed = false;
+            PointRevision++;
+        }
 
         public byte Select(byte mask)
         {

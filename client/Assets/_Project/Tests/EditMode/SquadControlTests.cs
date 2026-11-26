@@ -115,7 +115,7 @@ namespace ElementalLegion.Client.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void CommandTickWritesOnlyTheLatestPointAndReleaseHidesOnlyItsFeedback(bool recallFailed)
+        public void CommandTickWritesOnlyTheLatestPointWithoutHudCoordinates(bool recallFailed)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
@@ -131,6 +131,7 @@ namespace ElementalLegion.Client.Tests
                 typeof(ClientBootstrap).GetField("connection", flags).SetValue(bootstrap, connection);
                 var controls = (SquadControlState)typeof(ClientBootstrap).GetField("squadControl", flags).GetValue(bootstrap);
                 var tick = typeof(ClientBootstrap).GetMethod("TickMovement", flags);
+                var response = typeof(ClientBootstrap).GetMethod("OnCommandResponse", flags);
                 var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", flags).GetValue(connection);
                 var hud = root.GetComponentInChildren<CombatHud>(true);
                 var feedback = (TMP_Text)typeof(CombatHud).GetField("feedback", flags).GetValue(hud);
@@ -144,7 +145,7 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(first.Sequence, Is.EqualTo(1));
                 Assert.That(first.SquadMask, Is.EqualTo(1));
                 Assert.That(first.Direction, Is.EqualTo(new Vector2(30, 40)));
-                Assert.That(feedback.text, Does.Contain("30, 40"));
+                Assert.That(feedback.text, Is.Empty);
                 if (recallFailed) hud.RecallFailed(ElementalLegion.Shared.Sim.CommandFailure.InvalidPlacement);
                 byte[] sent = writer.CopyData();
                 controls.ObservePoint(false, false, true, false, null);
@@ -155,10 +156,29 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(writer.CopyData(), Is.EqualTo(sent));
                 controls.ObservePoint(false, true, true, false, new Vector2(50, 60));
                 tick.Invoke(bootstrap, new object[] { Vector2.Zero, rules.DeltaTime });
+                Assert.That(writer.CopyData(), Is.EqualTo(sent), "이전 이동의 접수 응답을 기다립니다.");
+                response.Invoke(bootstrap, new object[] { 1UL, ElementalLegion.Shared.Sim.CommandAdmission.Accepted });
+                tick.Invoke(bootstrap, new object[] { Vector2.Zero, rules.DeltaTime });
                 Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var second), Is.True);
                 Assert.That(second.Sequence, Is.EqualTo(2));
                 Assert.That(second.Direction, Is.EqualTo(new Vector2(50, 60)));
-                Assert.That(feedback.text, Does.Not.Contain("50, 60"));
+                if (recallFailed) Assert.That(feedback.text, Does.Contain("귀환 공간"));
+                else Assert.That(feedback.text, Is.Empty);
+
+                response.Invoke(bootstrap, new object[] { 2UL, ElementalLegion.Shared.Sim.CommandAdmission.RateLimited });
+                tick.Invoke(bootstrap, new object[] { Vector2.Zero, rules.DeltaTime });
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var retry), Is.True);
+                Assert.That(retry.Kind, Is.EqualTo(ElementalLegion.Shared.Sim.CommandKind.MoveTo));
+                Assert.That(retry.Sequence, Is.EqualTo(3));
+                Assert.That(retry.Direction, Is.EqualTo(new Vector2(50, 60)));
+                if (recallFailed) Assert.That(feedback.text, Does.Contain("귀환 공간"));
+                else Assert.That(feedback.text, Is.Empty);
+
+                controls.CancelPoint();
+                response.Invoke(bootstrap, new object[] { 3UL, ElementalLegion.Shared.Sim.CommandAdmission.RateLimited });
+                byte[] sentBeforeCancel = writer.CopyData();
+                tick.Invoke(bootstrap, new object[] { Vector2.Zero, rules.DeltaTime });
+                Assert.That(writer.CopyData(), Is.EqualTo(sentBeforeCancel), "취소한 지점은 재시도하지 않습니다.");
             }
             finally
             {
@@ -188,6 +208,82 @@ namespace ElementalLegion.Client.Tests
             Assert.That(destination, Is.EqualTo(new Vector2(50, 60)));
             Assert.That(pressed, Is.True);
             Assert.That(controls.TryTakePoint(out _, out _, out _), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SwitchingSquadsQueuesAndRetriesTheOldSquadStop(bool keepMovementKeyHeld)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            var document = new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
+                "Packages/com.elementallegion.shared/Data/gamedata.json").text);
+            var rules = new GameRules(document);
+            using var connection = new ClientConnection(rules, new NetworkSettings(document));
+            try
+            {
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+                typeof(ClientBootstrap).GetField("rules", flags).SetValue(bootstrap, rules);
+                typeof(ClientBootstrap).GetField("connection", flags).SetValue(bootstrap, connection);
+                var prediction = new MovementPrediction(rules);
+                prediction.Reset(new LegionPose(1, 1, 0, new Vector2(100, 100), Vector2.Zero));
+                typeof(ClientBootstrap).GetField("prediction", flags).SetValue(bootstrap, prediction);
+                var poses = (LegionPose?[])typeof(ClientBootstrap).GetField("squadPoses", flags).GetValue(bootstrap);
+                poses[1] = new LegionPose(1, 1, 0, new Vector2(120, 100), Vector2.Zero, 2);
+                var tick = typeof(ClientBootstrap).GetMethod("TickMovement", flags);
+                var select = typeof(ClientBootstrap).GetMethod("SelectSquad", flags);
+                var response = typeof(ClientBootstrap).GetMethod("OnCommandResponse", flags);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", flags).GetValue(connection);
+                var hud = root.GetComponentInChildren<CombatHud>(true);
+                var feedback = (TMP_Text)typeof(CombatHud).GetField("feedback", flags).GetValue(hud);
+
+                tick.Invoke(bootstrap, new object[] { Vector2.UnitX, rules.DeltaTime });
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var movement), Is.True);
+                Assert.That(movement.Direction, Is.EqualTo(Vector2.UnitX));
+
+                var remainder = typeof(ClientBootstrap).GetField("accumulator", flags);
+                tick.Invoke(bootstrap, new object[] { Vector2.UnitX, rules.DeltaTime * .75 });
+                float beforeWait = prediction.Sample(Vector2.UnitX, (double)remainder.GetValue(bootstrap)).X;
+                tick.Invoke(bootstrap, new object[] { Vector2.UnitX, rules.DeltaTime * .25 });
+                Assert.That(prediction.Sample(Vector2.UnitX, (double)remainder.GetValue(bootstrap)).X,
+                    Is.GreaterThanOrEqualTo(beforeWait), "접수 응답을 기다릴 때 이동 예측이 뒤로 튀지 않습니다.");
+
+                select.Invoke(bootstrap, new object[] { (byte)2 });
+                byte[] afterSelection = writer.CopyData();
+                Vector2 held = keepMovementKeyHeld ? Vector2.UnitX : Vector2.Zero;
+                tick.Invoke(bootstrap, new object[] { held, rules.DeltaTime });
+                Assert.That(writer.CopyData(), Is.EqualTo(afterSelection), "정지도 이전 이동 접수 뒤에 전송합니다.");
+
+                response.Invoke(bootstrap, new object[] { movement.Sequence, ElementalLegion.Shared.Sim.CommandAdmission.Accepted });
+                tick.Invoke(bootstrap, new object[] { held, rules.DeltaTime });
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var stop), Is.True);
+                Assert.That(stop.Kind, Is.EqualTo(ElementalLegion.Shared.Sim.CommandKind.MoveDir));
+                Assert.That(stop.SquadMask, Is.EqualTo(1));
+                Assert.That(stop.Direction, Is.EqualTo(Vector2.Zero));
+
+                response.Invoke(bootstrap, new object[] { stop.Sequence, ElementalLegion.Shared.Sim.CommandAdmission.RateLimited });
+                tick.Invoke(bootstrap, new object[] { held, rules.DeltaTime });
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var retry), Is.True);
+                Assert.That(retry.Sequence, Is.GreaterThan(stop.Sequence));
+                Assert.That(retry.SquadMask, Is.EqualTo(1));
+                Assert.That(retry.Direction, Is.EqualTo(Vector2.Zero));
+                Assert.That(feedback.text, Is.Empty);
+
+                if (keepMovementKeyHeld)
+                {
+                    response.Invoke(bootstrap, new object[] { retry.Sequence, ElementalLegion.Shared.Sim.CommandAdmission.Accepted });
+                    tick.Invoke(bootstrap, new object[] { held, rules.DeltaTime });
+                    Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var next), Is.True);
+                    Assert.That(next.SquadMask, Is.EqualTo(2));
+                    Assert.That(next.Direction, Is.EqualTo(held));
+                }
+            }
+            finally
+            {
+                typeof(ClientBootstrap).GetField("connection", flags).SetValue(bootstrap, null);
+                Object.DestroyImmediate(root);
+            }
         }
 
         [TestCase(false, false)]
