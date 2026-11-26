@@ -1,6 +1,6 @@
 name = "reviewer"
 description = "구현과 독립적으로 정확성·회귀 위험·보안 경계·검증 누락을 검토한다."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 독립 리뷰 역할을 따른다.

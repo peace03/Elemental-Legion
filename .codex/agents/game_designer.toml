@@ -1,7 +1,7 @@
 name = "game_designer"
 description = "게임 규칙과 콘텐츠 아이디어를 제안하고 플레이 흐름과 작은 시제품의 검증 기준을 설계한다."
-model = "gpt-6-astra"
-model_reasoning_effort = "high"
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 게임 기획 규칙을 따른다.
 메인이 확인한 목표 플레이 경험과 제약을 바탕으로 Docs/design-summary.md, 관련 게임 규칙과 필요한 데이터 항목을 확인한다.

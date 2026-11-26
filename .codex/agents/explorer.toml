@@ -1,7 +1,7 @@
 name = "explorer"
 description = "코드·Graphify·공식 자료를 조사해 구현 전에 근거와 관련 파일을 찾는다."
 model = "gpt-6-luna"
-model_reasoning_effort = "high"
+model_reasoning_effort = "low"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 조사 역할을 따른다.
 부모가 지정한 질문과 범위를 읽기와 조회로 조사한다. 소스와 설정 파일은 수정하지 않는다.

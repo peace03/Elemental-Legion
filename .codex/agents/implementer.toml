@@ -1,6 +1,6 @@
 name = "implementer"
 description = "범위와 요구가 확인된 Unity·.NET 기능, Blender 자동화·그래픽 도구·일반 셰이더 코드를 구현한다."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 일반 구현 역할을 따른다.
