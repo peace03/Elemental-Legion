@@ -80,7 +80,7 @@ namespace ElementalLegion.Client.Bootstrap
         internal bool Ready => ready;
         internal bool BattlefieldAudioEnabled => audioPool != null && audioPool.enabled;
         internal ConnectionState State => displayedState;
-        internal bool CanShowDashboard => State == ConnectionState.Connected && connection?.IsMigrating == false;
+        internal bool CanShowDashboard => State == ConnectionState.Connected && connection?.IsMigrating == false && !OpeningHidesBattlefieldUi;
         internal Vector4 DashboardHudInsets => hud.DashboardHudInsets;
         internal ObservatoryUi TacticalDashboardSkin => hud.TacticalDashboardSkin;
         internal string ConnectionDetail => displayedDetail;
@@ -93,7 +93,7 @@ namespace ElementalLegion.Client.Bootstrap
         internal RectTransform FlareLayer => hud.FlareLayer;
         internal Vector2 DashboardScreenCenter => hud.DashboardScreenCenter;
         internal JourneyResultView FinalJourney { get; private set; }
-        private bool GameplayInputBlocked => inputBlocked || chat?.Composing == true || connection?.IsMigrating == true;
+        private bool GameplayInputBlocked => inputBlocked || chat?.Composing == true || connection?.IsMigrating == true || OpeningInProgress;
         private bool AcceptsGameplayInput(bool focused) => focused && !GameplayInputBlocked;
 
         private void OnEnable()
@@ -203,7 +203,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void FlushJourneyAcknowledgment()
         {
-            if (pendingJourneyId == 0 || connection?.State != ConnectionState.Connected || connection.IsMigrating) return;
+            if (pendingJourneyId == 0 || connection?.State != ConnectionState.Connected || connection.IsMigrating || OpeningInProgress) return;
             long current = connection.Gameplay.State.Journey.Id;
             if (current <= 0) return;
             long requested = pendingJourneyId;
@@ -226,7 +226,7 @@ namespace ElementalLegion.Client.Bootstrap
         internal bool HandleChatInput(bool allowed)
         {
             if (chat == null) return false;
-            bool consumed = chat.HandleInput(allowed && connection?.IsMigrating != true);
+            bool consumed = chat.HandleInput(allowed && connection?.IsMigrating != true && !OpeningHidesBattlefieldUi);
             if (chatBlocking != chat.Composing)
             {
                 chatBlocking = chat.Composing;
@@ -321,6 +321,8 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void SetupTransport(ClientConnection transport)
         {
+            ResetOpening();
+            openingEntryAudioPending = false;
             FinalJourney = default;
             LastObservedMainElement = -1;
             pendingJourneyId = 0;
@@ -345,6 +347,7 @@ namespace ElementalLegion.Client.Bootstrap
             hud.SelectSquad(squadControl.SelectedMask);
             visuals.SetSelectedSquads(squadControl.SelectedMask);
             input.Initialize(); legionCamera.ResetFollow();
+            hud.BlockInput(!Application.isFocused || GameplayInputBlocked);
         }
 
         private void ConfigureWorld(GameRules worldRules)
@@ -363,7 +366,8 @@ namespace ElementalLegion.Client.Bootstrap
             if (!ready || connection == null) { squadControl.CancelPoint(); return; }
             connection.Poll();
             FlushJourneyAcknowledgment();
-            hud.ShowMigrationNotice(connection.AwaitingHostLeave || connection.IsOnline && connection.LastPoseAgeSeconds >= settings.MigrationNoticeSeconds,
+            hud.ShowMigrationNotice(connection.AwaitingHostLeave || !connection.Opening.IsHolding && connection.IsOnline &&
+                connection.LastPoseAgeSeconds >= settings.MigrationNoticeSeconds,
                 connection.AwaitingHostLeave);
             if (connection.State != displayedState)
             {
@@ -383,17 +387,14 @@ namespace ElementalLegion.Client.Bootstrap
                     return;
                 }
             }
-            if (connection?.State == ConnectionState.Connected && !connection.IsMigrating) TickBattleMusic();
-            if (connection == null || connection.State != ConnectionState.Connected || !prediction.Ready)
+            if (connection == null || connection.State != ConnectionState.Connected)
             { CancelInputGestures(); return; }
-            bool acceptsInput = AcceptsGameplayInput(Application.isFocused);
-            SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsInput);
-            var direction = input.Read(acceptsInput);
-            bool direct = direction.LengthSquared() > 0;
+            bool opening = TickOpening();
+            if (!OpeningHidesBattlefieldUi && !connection.IsMigrating) TickBattleMusic();
+            if (!prediction.Ready) { CancelInputGestures(); return; }
             if (connection.IsMigrating)
             {
-                squadControl.CancelPoint();
-                ApplyCombatCursor(CombatCursorIcon.System);
+                CancelInputGestures();
                 var frozenCenter = prediction.SampleDisplay(System.Numerics.Vector2.Zero, 0, 0);
                 // 새 기준 상태가 준비될 때까지 마지막으로 관측한 전장을 계속 그린다.
                 if (!connection.AwaitingHostLeave &&
@@ -402,6 +403,19 @@ namespace ElementalLegion.Client.Bootstrap
                 FollowCamera(frozenCenter);
                 return;
             }
+            if (opening)
+            {
+                if (!openingCinematic || openingPresentationAborted)
+                {
+                    double frozenTick = RenderBattlefield(default);
+                    if (connection.Resumed) chat?.DrawBubble(legionCamera.View, timeline, frozenTick);
+                }
+                return;
+            }
+            bool acceptsInput = AcceptsGameplayInput(Application.isFocused);
+            SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsInput);
+            var direction = input.Read(acceptsInput);
+            bool direct = direction.LengthSquared() > 0;
             if (acceptsInput)
             {
                 while (shortcut.SelectionMask != 0 || shortcut.TargetSquad != 0)
@@ -434,6 +448,14 @@ namespace ElementalLegion.Client.Bootstrap
                 PresentRally();
             }
             if (!TickMovement(direction, Time.unscaledDeltaTime)) return;
+            double renderTick = RenderBattlefield(direction);
+            if (acceptsInput) ApplyCameraPointer();
+            chat?.DrawBubble(legionCamera.View, timeline, renderTick);
+            ApplyCombatCursor(hud.TickBuildingPointer(acceptsInput, squadControl.PointHeld));
+        }
+
+        private double RenderBattlefield(System.Numerics.Vector2 direction)
+        {
             double renderTick = timeline.SampleRenderTick(latestServerTick, serverReceipt, Time.realtimeSinceStartupAsDouble,
                 settings.InterpolationSeconds, rules.DeltaTime);
             System.Numerics.Vector2? observedCenter = timeline.LatestTick >= 0
@@ -442,9 +464,7 @@ namespace ElementalLegion.Client.Bootstrap
             presentation.Render(timeline, connection.PlayerId, predicted, renderTick, squadControl.Representative);
             // 카메라 추종에는 유닛 스냅샷의 재생 지연을 추가하지 않는다.
             FollowCamera(prediction.FollowsObservation ? prediction.ConfirmedPosition : predicted);
-            if (acceptsInput) ApplyCameraPointer();
-            chat?.DrawBubble(legionCamera.View, timeline, renderTick);
-            ApplyCombatCursor(hud.TickBuildingPointer(acceptsInput, squadControl.PointHeld));
+            return renderTick;
         }
 
         private void SelectSquad(byte mask)
@@ -1163,6 +1183,8 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void DisconnectTransport()
         {
+            ResetOpening();
+            openingEntryAudioPending = false;
             CancelInputGestures();
             ResetMovementDispatch();
             ResetQuickTransferFeedback();
@@ -1200,7 +1222,9 @@ namespace ElementalLegion.Client.Bootstrap
             if (displayedState == state && displayedDetail == detail && detail.Length > 0) return;
             if (state == ConnectionState.Connected && displayedState != ConnectionState.Connected)
             {
-                BeginBattleAudio(firstConnection: true);
+                openingEntryAudioPending = OpeningHidesBattlefieldUi;
+                if (OpeningInProgress) TickOpening();
+                if (!openingEntryAudioPending) BeginBattleAudio(firstConnection: true);
                 if (!managedPanel && connection?.Resumed == true) audioPool.PlayUi("reconnection_succeeded");
             }
             displayedState = state;

@@ -278,6 +278,7 @@ namespace ElementalLegion.Client.Bootstrap
 
             LobbyMember[] members = null;
             LobbyError? lobbyError = null;
+            bool confirmedOpening = false;
             MigrationPhase shownMigration = MigrationPhase.None;
             while (!cancelled && error == null && transport.State is ConnectionState.Connecting or ConnectionState.Lobby)
             {
@@ -291,11 +292,13 @@ namespace ElementalLegion.Client.Bootstrap
                     try { ConnectLan(false, null); }
                     catch (Exception exception) { error = RoomRequestError(exception); }
                 }
-                if (transport.Lobby is LobbyState lobby && (lobby.Members != members || lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
+                if (transport.Lobby is LobbyState lobby && (lobby.Members != members || confirmedOpening != lobby.OpeningEnabled ||
+                    lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                 {
                     if (members == null)
                     {
                         NewScreen();
+                        screen.LobbyOpeningRequested = transport.SetLobbyOpening;
                         screen.BuildLobby(startingNames, rules, element, lobby.Capacity, (chosen, ready) =>
                         {
                             element = chosen;
@@ -308,6 +311,7 @@ namespace ElementalLegion.Client.Bootstrap
                     }
                     members = lobby.Members;
                     lobbyError = transport.LastLobbyError;
+                    confirmedOpening = lobby.OpeningEnabled;
                     screen.SetLobby(lobby, elementNames, rules.StartingElements, lobbyError, transport.IsMigrating);
                 }
                 shownMigration = transport.MigrationStatus;
@@ -329,6 +333,7 @@ namespace ElementalLegion.Client.Bootstrap
                 if (members != null)
                 {
                     screen.SetInteractive(false);
+                    screen.SetLobbyStarting(transport.Opening.IsHolding);
                 }
                 else if (transport.Resumed)
                 {

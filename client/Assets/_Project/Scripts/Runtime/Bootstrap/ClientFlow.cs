@@ -52,6 +52,7 @@ namespace ElementalLegion.Client.Bootstrap
         private long dashboardTick = -1;
         private long dashboardJourneyId;
         private bool standalone, busy, joining, cancelled, returnToPause;
+        internal bool BattlefieldLoading => joining;
         private bool dashboardFromKey, dashboardCloseRequested, openingDashboard;
         private bool DashboardKeyHeld => Application.isFocused && controls.Held(ControlBindings.Dashboard);
         private bool DashboardKeyReleased => dashboardFromKey &&
