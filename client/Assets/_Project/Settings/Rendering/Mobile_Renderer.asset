@@ -13,6 +13,20 @@ MonoBehaviour:
   m_Name: Space Fog of War
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.FogOfWar.FogOfWarRendererFeature
   m_Active: 1
+--- !u!114 &-6699835916955948922
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: da12cabf99b50a54d88bdfe03e8226a9, type: 3}
+  m_Name: Quantum Recall Refraction
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.QuantumRecallDistortionRendererFeature
+  m_Active: 1
+  distortionShader: {fileID: 4800000, guid: e404f9aa010bff8469ee59f72508994c, type: 3}
 --- !u!114 &11400000
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -41,7 +55,8 @@ MonoBehaviour:
   - {fileID: -7921398639892062979}
   - {fileID: 3527269524810038877}
   - {fileID: 232195158738685818}
-  m_RendererFeatureMap: fd9cf808e88911925dfe5ccdf160f3307a4f2f4344ec3803l
+  - {fileID: -6699835916955948922}
+  m_RendererFeatureMap: fd9cf808e88911925dfe5ccdf160f3307a4f2f4344ec380386e86f14bb6605a3l
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3

@@ -389,7 +389,7 @@ Shader "ElementalLegion/ElementBody"
                     float3 lens=emission+(localReflection+lavaBounce*.12)*shapeRim*.16;
                     finalColor=lerp(finalColor,lens,_BodyRealism*(1-saturate(_OwnershipTint)));
                 }
-                float3 foggedColor = lerp(MixFog(finalColor, input.fog), _MapTestDustColor.rgb,
+                float3 foggedColor = MapTestDustPremultiplied(MixFog(finalColor, input.fog), 1.0,
                     MapTestDustAtSurface(input.world));
                 return half4(foggedColor, saturate(alpha * _Opacity * input.detail.w));
             }

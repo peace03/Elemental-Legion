@@ -168,7 +168,7 @@ float3 ShadeNucleusExterior(float3 p, float3 normal, float3 view, float surface,
 
     float grainVisibility = 1.0 - smoothstep(0.001, 0.010, footprint);
     float grain = sin(dot(art, float3(208.0, -113.0, 128.0))) * sin(dot(art, float3(103.0, 141.0, -157.0)));
-    float3 darkPanel = _SpaceAlloy.rgb * float3(0.57, 0.69, 0.84);
+    float3 darkPanel = FacilityHullColor() * float3(0.57, 0.69, 0.84);
     float3 matte = darkPanel * (0.30 + 1.10 * skyFace + 0.40 * fill + 0.045 * grain * grainVisibility * (1.0 - strength));
     float3 reflection = float3(0.47, 0.53, 0.61) * (0.80 * keyReflection + 0.61 * backReflection
         + 0.39 * streak + 0.11 * rim + 0.22 * fill + 0.19 * skyFace * skyFace);

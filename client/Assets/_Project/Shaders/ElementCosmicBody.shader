@@ -57,7 +57,7 @@ Shader "ElementalLegion/ElementCosmicBody"
                 float2 local : TEXCOORD0;
                 nointerpolation float4 action : TEXCOORD1;
                 nointerpolation float seed : TEXCOORD2;
-                nointerpolation float dustOpacity : TEXCOORD3;
+                nointerpolation float2 travelDust : TEXCOORD3;
             };
 
             Varyings Vert(Attributes input)
@@ -78,7 +78,7 @@ Shader "ElementalLegion/ElementCosmicBody"
                 // 프레임마다 보간되는 위치의 영향을 받지 않고 개체별로 다른 위상을 쓴다.
                 output.seed = action.w;
                 output.action.w = 0.0;
-                output.dustOpacity = MapTestDustAtSurface(centerWS);
+                output.travelDust = MapTestDustAtSurface(centerWS);
                 return output;
             }
 
@@ -104,7 +104,7 @@ Shader "ElementalLegion/ElementCosmicBody"
                 // 1 이하의 재질 색(예: 굴절된 바닥)은 유지하고 강한 HDR 광량만 추가로 조절한다.
                 body.rgb = min(body.rgb, body.a) + max(body.rgb - body.a, 0.0) * _CosmicGlow;
                 float alpha = saturate(body.a);
-                return float4(MapTestDustPremultiplied(body.rgb, alpha, input.dustOpacity), alpha) * edge;
+                return float4(MapTestDustPremultiplied(body.rgb, alpha, input.travelDust), alpha) * edge;
             }
             ENDHLSL
         }

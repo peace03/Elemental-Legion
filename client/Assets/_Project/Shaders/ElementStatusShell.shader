@@ -78,7 +78,7 @@ Shader "ElementalLegion/ElementStatusShell"
                 float detail = lerp(filament, fracture, frost);
                 float alpha = rim * opacity * color.a * (.64 + .36 * detail);
                 float3 tint = lerp(color.rgb, float3(.88,.98,1), .22 + .32 * detail + frost * .35);
-                tint = lerp(tint, _MapTestDustColor.rgb, MapTestDustAtSurface(input.positionWS));
+                tint = MapTestDustPremultiplied(tint, 1.0, MapTestDustAtSurface(input.positionWS));
                 return half4(tint, saturate(alpha));
             }
             ENDHLSL

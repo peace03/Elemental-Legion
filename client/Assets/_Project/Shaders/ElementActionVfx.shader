@@ -46,7 +46,7 @@ Shader "ElementalLegion/ElementActionVfx"
                 nointerpolation float4 action : TEXCOORD1;
                 nointerpolation float4 tintSeed : TEXCOORD2;
                 nointerpolation float2 hints : TEXCOORD3;
-                float dustOpacity : TEXCOORD4;
+                float2 travelDust : TEXCOORD4;
             };
 
             Varyings Vert(Attributes input)
@@ -55,7 +55,7 @@ Shader "ElementalLegion/ElementActionVfx"
                 Varyings output;
                 float3 world = TransformObjectToWorld(input.positionOS.xyz);
                 output.positionCS = TransformWorldToHClip(world);
-                output.dustOpacity = MapTestDustAtSurface(world);
+                output.travelDust = MapTestDustAtSurface(world);
                 output.uv = input.uv * 2.0 - 1.0;
                 output.action = UNITY_ACCESS_INSTANCED_PROP(ActionProps, _ActionData);
                 output.tintSeed.rgb = UNITY_ACCESS_INSTANCED_PROP(ActionProps, _ActionColor).rgb;
@@ -453,7 +453,7 @@ Shader "ElementalLegion/ElementActionVfx"
 
                 float border = 1.0-smoothstep(0.95,1.0,max(abs(input.uv.x),abs(input.uv.y)));
                 float alpha = saturate(layer.a*strength*fade*border);
-                return float4(lerp(layer.rgb, _MapTestDustColor.rgb, input.dustOpacity) * alpha, alpha);
+                return float4(MapTestDustPremultiplied(layer.rgb * alpha, alpha, input.travelDust), alpha);
             }
             ENDHLSL
         }

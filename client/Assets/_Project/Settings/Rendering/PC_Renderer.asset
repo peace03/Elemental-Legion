@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: MapTest Space Preview
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.MapTestSpaceRendererFeature
   m_Active: 1
+  enableVolumetricLighting: 1
 --- !u!114 &11400000
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -42,7 +43,8 @@ MonoBehaviour:
   - {fileID: 2260234693946618924}
   - {fileID: 7246434158914061439}
   - {fileID: -1812945743071528999}
-  m_RendererFeatureMap: ad6b866f10d7b46c2cb4b3997af75d1f7f44546a79819064d9372abb731fd7e6l
+  - {fileID: 8712511937041657075}
+  m_RendererFeatureMap: ad6b866f10d7b46c2cb4b3997af75d1f7f44546a79819064d9372abb731fd7e6f3ecb724720fe978l
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
@@ -123,3 +125,17 @@ MonoBehaviour:
     BlurQuality: 0
     Falloff: 100
     SampleCount: -1
+--- !u!114 &8712511937041657075
+MonoBehaviour:
+  m_ObjectHideFlags: 1
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: da12cabf99b50a54d88bdfe03e8226a9, type: 3}
+  m_Name: Quantum Recall Refraction
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.QuantumRecallDistortionRendererFeature
+  m_Active: 1
+  distortionShader: {fileID: 4800000, guid: e404f9aa010bff8469ee59f72508994c, type: 3}

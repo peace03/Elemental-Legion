@@ -101,5 +101,32 @@ namespace ElementalLegion.Client.Tests
                 EditorSceneManager.ClosePreviewScene(scene);
             }
         }
+
+        [Test]
+        public void MainLegionUsesMapTestBattlefieldBackgroundPlacement()
+        {
+            const string mapTestPath = "Assets/_Project/Scenes/Preview/MapTest.unity";
+            var reference = ReadFrame(mapTestPath);
+            var main = ReadFrame(ClientSceneBuilder.ScenePath);
+            Assert.That(main.Sphere, Is.EqualTo(reference.Sphere));
+            Assert.That(main.Burst, Is.EqualTo(reference.Burst));
+            Assert.That(main.Stars, Is.EqualTo(reference.Stars));
+            Assert.That(main.FogSteps, Is.EqualTo(reference.FogSteps));
+
+            static MapTestSpacePreview.Frame ReadFrame(string path)
+            {
+                var scene = EditorSceneManager.OpenPreviewScene(path);
+                try
+                {
+                    var client = scene.GetRootGameObjects().Single(root => root.GetComponent<ClientBootstrap>() != null);
+                    var camera = client.GetComponent<ElementalVisuals>().TargetCamera;
+                    return camera.GetComponent<MapTestSpacePreview>().CaptureFrame(camera);
+                }
+                finally
+                {
+                    EditorSceneManager.ClosePreviewScene(scene);
+                }
+            }
+        }
     }
 }

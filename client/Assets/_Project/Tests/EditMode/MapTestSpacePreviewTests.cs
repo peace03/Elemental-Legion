@@ -64,13 +64,16 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
-        [TestCase("PC_Renderer"), TestCase("Mobile_Renderer")]
-        public void UrpRendererDataEnablesThePreviewFeature(string asset)
+        [TestCase("PC_Renderer", true), TestCase("Mobile_Renderer", false)]
+        public void UrpRendererDataEnablesThePreviewFeature(string asset, bool volumetricLighting)
         {
             var renderer = AssetDatabase.LoadAssetAtPath<ScriptableRendererData>(
                 $"Assets/_Project/Settings/Rendering/{asset}.asset");
             Assert.That(renderer, Is.Not.Null);
-            Assert.That(renderer.rendererFeatures.OfType<MapTestSpaceRendererFeature>().Single().isActive, Is.True);
+            var feature = renderer.rendererFeatures.OfType<MapTestSpaceRendererFeature>().Single();
+            Assert.That(feature.isActive, Is.True);
+            Assert.That(new SerializedObject(feature).FindProperty("enableVolumetricLighting").boolValue,
+                Is.EqualTo(volumetricLighting));
         }
 
         [Test]
@@ -144,6 +147,275 @@ namespace ElementalLegion.Client.Tests
             RenderTexture.active = target;
             readback.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
             readback.Apply();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LegionSpaceBackgroundStopsAtTheCurrentRoomBoundary(bool volumetric)
+        {
+            const int size = 96;
+            var root = new GameObject("Legion world edge fixture");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/LegionSpace.mat"));
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                Assert.That(background.GetFloat("_ClipSpaceToWorld"), Is.EqualTo(1f));
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.cullingMask = 0;
+                camera.aspect = 1;
+                camera.transform.SetPositionAndRotation(new Vector3(600, 120, 600), Quaternion.Euler(90, 0, 0));
+                var preview = root.AddComponent<MapTestSpacePreview>();
+                var settings = new SerializedObject(preview);
+                settings.FindProperty("spaceMaterial").objectReferenceValue = background;
+                settings.FindProperty("centerOnWorld").boolValue = true;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+
+                background.SetTexture("_StarTex", Texture2D.whiteTexture);
+                background.SetFloat("_VolumetricLighting", volumetric ? 1f : 0f);
+                preview.ConfigureWorldSize(600);
+                target.Create();
+                RenderDustFixture(camera, target, readback);
+
+                Assert.That(readback.GetPixel(24, 24).r, Is.GreaterThan(0.1f));
+                AssertBlack(72, 24);
+                AssertBlack(24, 72);
+
+                camera.transform.position = new Vector3(0, 120, 0);
+                RenderDustFixture(camera, target, readback);
+                Assert.That(readback.GetPixel(72, 72).r, Is.GreaterThan(0.1f));
+                AssertBlack(24, 72);
+                AssertBlack(72, 24);
+
+                camera.transform.position = new Vector3(600, 120, 600);
+                preview.ConfigureWorldSize(1680);
+                RenderDustFixture(camera, target, readback);
+                Assert.That(readback.GetPixel(72, 72).r, Is.GreaterThan(0.1f));
+
+                void AssertBlack(int x, int y)
+                {
+                    Color pixel = readback.GetPixel(x, y);
+                    Assert.That(Mathf.Max(pixel.r, Mathf.Max(pixel.g, pixel.b)), Is.LessThan(0.001f));
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                target.Release();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        [Test]
+        public void LegionDustScattersBlueLightNearTheBurstWithoutBrighteningDistantDust()
+        {
+            const int size = 64;
+            const string materialPath = "Assets/_Project/Materials/LegionSpace.mat";
+            var root = new GameObject("Legion dust lighting fixture");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>(materialPath));
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                Assert.That(background.HasProperty("_TravelDustBurstStrength"), Is.True);
+                Assert.That(background.GetFloat("_TravelDustBurstStrength"), Is.GreaterThan(0f));
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.cullingMask = 0;
+                camera.transform.SetPositionAndRotation(new Vector3(840, 115, 840), Quaternion.Euler(90, 0, 0));
+                var preview = new SerializedObject(root.AddComponent<MapTestSpacePreview>());
+                preview.FindProperty("spaceMaterial").objectReferenceValue = background;
+                preview.ApplyModifiedPropertiesWithoutUndo();
+
+                background.SetTexture("_BurstTex", Texture2D.blackTexture);
+                background.SetFloat("_FogDensity", 0);
+                background.SetFloat("_DustIntensity", 0);
+                background.SetFloat("_StarIntensity", 0);
+                target.Create();
+                RenderDustFixture(camera, target, readback);
+                Color beforePulse = BrightestDustPixel();
+                background.SetFloat("_BurstPulseOffset", 0.5f);
+                RenderDustFixture(camera, target, readback);
+                Color lit = BrightestDustPixel();
+
+                float strength = background.GetFloat("_TravelDustBurstStrength");
+                background.SetFloat("_TravelDustBurstStrength", 0);
+                RenderDustFixture(camera, target, readback);
+                Color nearUnlit = BrightestDustPixel();
+
+                background.SetFloat("_TravelDustBurstStrength", strength);
+                camera.transform.position += Vector3.right * (2 * background.GetFloat("_TravelDustBurstReach"));
+                RenderDustFixture(camera, target, readback);
+                Color outside = BrightestDustPixel();
+                background.SetFloat("_TravelDustBurstStrength", 0);
+                RenderDustFixture(camera, target, readback);
+                Color farUnlit = BrightestDustPixel();
+
+                Assert.That(lit.b, Is.GreaterThan(nearUnlit.b + 0.03f));
+                Assert.That(lit.b - nearUnlit.b, Is.GreaterThan(lit.r - nearUnlit.r));
+                Assert.That(lit.b, Is.GreaterThan(beforePulse.b + 0.01f), "빛결 도착 전후의 전장 먼지 대비");
+                Assert.That(outside.b, Is.EqualTo(farUnlit.b).Within(0.001f));
+
+                Color BrightestDustPixel()
+                {
+                    Color brightest = Color.black;
+                    foreach (Color pixel in readback.GetPixels())
+                        if (pixel.b > brightest.b)
+                            brightest = pixel;
+                    return brightest;
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                target.Release();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        [Test]
+        public void LegionMidDepthDustPersistsAcrossLightingAndRespondsToTheBurstPulse()
+        {
+            const int width = 128;
+            const int height = 72;
+            var root = new GameObject("Legion nebula lighting fixture");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/LegionSpace.mat"));
+            var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.cullingMask = 0;
+                camera.fieldOfView = 52;
+                camera.aspect = (float)width / height;
+                camera.transform.SetPositionAndRotation(new Vector3(830, 41, 691),
+                    Quaternion.LookRotation(new Vector3(0, -48, 25), Vector3.up));
+                var preview = new SerializedObject(root.AddComponent<MapTestSpacePreview>());
+                preview.FindProperty("spaceMaterial").objectReferenceValue = background;
+                preview.ApplyModifiedPropertiesWithoutUndo();
+
+                // 발광 이미지와 가까운 먼지를 빼고 두 공간 사이의 성운만 비교합니다.
+                background.SetTexture("_BurstTex", Texture2D.blackTexture);
+                background.SetFloat("_TravelDustBase", 0);
+                background.SetFloat("_TravelDustPatches", 0);
+                background.SetFloat("_BurstPulseOffset", 0);
+                target.Create();
+                RenderDustFixture(camera, target, readback);
+                float early = readback.GetPixel(65, 23).b;
+
+                background.SetFloat("_BurstPulseOffset", 0.375f);
+                RenderDustFixture(camera, target, readback);
+                Assert.That(readback.GetPixel(65, 23).b, Is.GreaterThan(early + 0.004f));
+
+                // 조명을 끈 뒤 기존 광원 반경 밖에서도 먼지가 뒤쪽 빛을 가리는지 확인합니다.
+                background.SetFloat("_BurstPropagationStrength", 0);
+                background.SetFloat("_BurstIntensity", 0);
+                background.SetFloat("_StarIntensity", 0);
+                background.SetFloat("_DustIntensity", 0);
+                background.SetColor("_SpaceColor", Color.white);
+                background.SetColor("_FogShadow", Color.black);
+                background.SetColor("_FogLight", Color.black);
+                RenderDustFixture(camera, target, readback);
+                float withDust = readback.GetPixel(22, 23).r;
+
+                background.SetFloat("_DeepDustBase", 0);
+                background.SetFloat("_DeepDustLayers", 0);
+                RenderDustFixture(camera, target, readback);
+                Assert.That(readback.GetPixel(22, 23).r, Is.GreaterThan(withDust + 0.025f));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                target.Release();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        [Test]
+        public void LegionVolumetricCompositeLightsDistantOpaqueSurfacesWithoutBleedingOverNearOnes()
+        {
+            const int size = 96;
+            const int layer = 31;
+            var root = new GameObject("Legion volumetric depth fixture");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/LegionSpace.mat"));
+            var marker = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                Assert.That(background.GetFloat("_VolumetricLighting"), Is.GreaterThan(0.5f));
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.cullingMask = 1 << layer;
+                camera.fieldOfView = 52;
+                camera.aspect = 1;
+                camera.farClipPlane = 1200;
+                camera.transform.SetPositionAndRotation(new Vector3(840, 125, 840), Quaternion.Euler(90, 0, 0));
+                var preview = new SerializedObject(root.AddComponent<MapTestSpacePreview>());
+                preview.FindProperty("spaceMaterial").objectReferenceValue = background;
+                preview.ApplyModifiedPropertiesWithoutUndo();
+
+                background.SetFloat("_TravelDustBase", 0);
+                background.SetFloat("_TravelDustPatches", 0);
+                background.SetFloat("_DeepDustBase", 0.32f);
+                background.SetFloat("_DeepDustLayers", 0);
+                background.SetTexture("_BurstTex", Texture2D.blackTexture);
+                marker.SetColor("_BaseColor", Color.black);
+                PlaceMarker(new Vector2(0.30f, 0.36f), 12);
+                PlaceMarker(new Vector2(0.70f, 0.67f), 650);
+                target.Create();
+
+                RenderDustFixture(camera, target, readback);
+                Color near = readback.GetPixel(29, 34);
+                Color far = readback.GetPixel(67, 64);
+                background.SetFloat("_VolumetricLighting", 0);
+                RenderDustFixture(camera, target, readback);
+                Color legacyFar = readback.GetPixel(67, 64);
+
+                Assert.That(legacyFar.b, Is.LessThan(0.005f), "먼 검은 표식이 화면을 가렸는지 확인합니다.");
+                Assert.That(far.b, Is.GreaterThan(legacyFar.b + 0.025f), "먼 물체 앞까지 산란광을 합성합니다.");
+                Assert.That(near.b, Is.LessThan(far.b * 0.25f), "가까운 물체 뒤의 산란광을 더하지 않습니다.");
+
+                void PlaceMarker(Vector2 viewport, float distance)
+                {
+                    var tile = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                    tile.layer = layer;
+                    tile.transform.SetParent(root.transform);
+                    tile.transform.SetPositionAndRotation(camera.ViewportToWorldPoint(new Vector3(viewport.x, viewport.y, distance)),
+                        camera.transform.rotation);
+                    tile.transform.localScale = Vector3.one * (distance * 0.24f);
+                    tile.GetComponent<MeshRenderer>().sharedMaterial = marker;
+                }
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                target.Release();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(marker);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
         }
 
         [Test]
@@ -247,10 +519,12 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(room.Sphere, Is.EqualTo(new Vector4(expected, authored.Sphere.y, expected, authored.Sphere.w)));
                 Assert.That(room.Burst, Is.EqualTo(new Vector4(expected, expected, authored.Burst.z, authored.Burst.w)));
                 Assert.That(room.Stars, Is.EqualTo(authored.Stars));
+                Assert.That(room.WorldSize, Is.EqualTo(720f));
 
                 preview.ConfigureWorldSize(float.NaN);
                 preview.ConfigureWorldSize(-1);
                 Assert.That(preview.CaptureFrame(camera).Sphere, Is.EqualTo(room.Sphere));
+                Assert.That(preview.CaptureFrame(camera).WorldSize, Is.EqualTo(room.WorldSize));
                 preview.ConfigureWorldSize(1680);
                 Assert.That(preview.CaptureFrame(camera).Sphere, Is.EqualTo(authored.Sphere));
             }

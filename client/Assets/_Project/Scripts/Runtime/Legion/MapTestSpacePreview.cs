@@ -69,28 +69,30 @@ namespace ElementalLegion.Client.Legion
         private Vector3 tourOrigin;
         private float tourOriginSize;
         private float tourElapsed;
-        private float? worldCenter;
+        private float worldSize;
 
         internal Material SpaceMaterial => spaceMaterial;
         internal float AnimationSeconds => Application.isPlaying ? Time.unscaledTime - animationStart : 0;
 
         internal void ConfigureWorldSize(float size)
         {
-            if (centerOnWorld && float.IsFinite(size) && size > 0)
-                worldCenter = size * .5f;
+            if (float.IsFinite(size) && size > 0)
+                worldSize = size;
         }
 
         internal readonly struct Frame
         {
             internal readonly Vector4 Sphere, Stars, Burst;
             internal readonly int FogSteps;
+            internal readonly float WorldSize;
 
-            internal Frame(Vector4 sphere, Vector4 stars, Vector4 burst, int fogSteps)
+            internal Frame(Vector4 sphere, Vector4 stars, Vector4 burst, int fogSteps, float worldSize)
             {
                 Sphere = sphere;
                 Stars = stars;
                 Burst = burst;
                 FogSteps = fogSteps;
+                WorldSize = worldSize;
             }
         }
 
@@ -240,7 +242,9 @@ namespace ElementalLegion.Client.Legion
 
         internal Frame CaptureFrame(WorldCamera camera)
         {
-            var center = new Vector2(worldCenter ?? sphereCenter.x, worldCenter ?? sphereCenter.z);
+            var center = centerOnWorld && worldSize > 0
+                ? Vector2.one * (worldSize * .5f)
+                : new Vector2(sphereCenter.x, sphereCenter.z);
             Vector2 cameraOffset = Vector2.zero;
             if (camera.orthographic
                 && TryProject(camera.ViewportPointToRay(new Vector3(.5f, .5f, 0)), out Vector3 focus))
@@ -257,7 +261,7 @@ namespace ElementalLegion.Client.Legion
                 new Vector4(center.x, sphereCenter.y, center.y, Mathf.Max(1, sphereRadius)),
                 new Vector4(starOffset.x, starOffset.y, starHeight, Mathf.Max(1, starTileSize)),
                 new Vector4(burstPosition.x, burstPosition.y, burstHeight, Mathf.Max(1, burstExtent)),
-                Mathf.Clamp(fogSteps, 8, 48));
+                Mathf.Clamp(fogSteps, 8, 48), worldSize);
         }
 
         private static bool TryProject(Ray ray, out Vector3 point)

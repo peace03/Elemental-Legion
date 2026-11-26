@@ -5,8 +5,10 @@
 
 CBUFFER_START(UnityPerMaterial)
     float4 _FacilityCenterRadius;
+    float4 _FacilityRotation;
     float4 _FacilitySettings;
-    float4 _FacilityTeam;
+    float4 _FacilityBodyColor;
+    float4 _FacilityPreviewColor;
     float4 _FacilityElement;
     float4 _FacilityActivity;
     float4 _SpaceBrass;
@@ -43,6 +45,22 @@ float3 FacilityCenter()
     return center;
 }
 
+float3 FacilityLocalToWorld(float3 position)
+{
+    return FacilityCenter() + RotateVectorByQuat(_FacilityRotation, position) * _FacilityCenterRadius.w;
+}
+
+float3 FacilityInverseRotate(float3 offset)
+{
+    // 단위 회전의 켤레를 적용한다. URP 회전식은 회전값이 모두 0인 경우에도 입력을 보존한다.
+    return RotateVectorByQuat(float4(-_FacilityRotation.xyz, _FacilityRotation.w), offset);
+}
+
+float3 FacilityWorldToLocal(float3 position)
+{
+    return FacilityInverseRotate(position - FacilityCenter()) / max(0.001, _FacilityCenterRadius.w);
+}
+
 FacilityVaryings FacilityVert(uint vertexID : SV_VertexID)
 {
     // 바깥 면의 법선을 유지하고 앞면을 컬링해 카메라가 경계 안에 들어가도 광선을 그린다.
@@ -56,13 +74,13 @@ FacilityVaryings FacilityVert(uint vertexID : SV_VertexID)
         : float3(u * signFace, v, signFace);
     FacilityVaryings output;
     output.proxy = box * FacilityExtents;
-    output.positionCS = TransformWorldToHClip(FacilityCenter() + output.proxy * _FacilityCenterRadius.w);
+    output.positionCS = TransformWorldToHClip(FacilityLocalToWorld(output.proxy));
     return output;
 }
 
 void FacilityRay(float3 proxy, out float3 origin, out float3 direction)
 {
-    float3 camera = (GetCameraPositionWS() - FacilityCenter()) / max(0.001, _FacilityCenterRadius.w);
+    float3 camera = FacilityWorldToLocal(GetCameraPositionWS());
     if (IsPerspectiveProjection())
     {
         direction = normalize(proxy - camera);
@@ -70,14 +88,14 @@ void FacilityRay(float3 proxy, out float3 origin, out float3 direction)
     }
     else
     {
-        direction = GetViewForwardDir();
+        direction = FacilityInverseRotate(GetViewForwardDir());
         origin = proxy - direction * dot(proxy - camera, direction);
     }
 }
 
 float FacilityDepth(float3 position)
 {
-    float4 clipPoint = TransformWorldToHClip(FacilityCenter() + position * _FacilityCenterRadius.w);
+    float4 clipPoint = TransformWorldToHClip(FacilityLocalToWorld(position));
     clip(clipPoint.w);
     float depth = clipPoint.z / clipPoint.w;
     #if !UNITY_REVERSED_Z
