@@ -41,6 +41,7 @@
 ## Unity 제공 리소스
 
 - 기존 `com.unity.inputsystem` 1.20.0, `com.unity.ugui` 2.6.0, URP 17.6.0을 사용한다. 각 패키지의 LICENSE/Notices와 잠금 파일을 유지한다.
+- 설치된 `com.unity.visualeffectgraph` 17.6.0의 `Editor/Templates/Simple_Burst.vfx`를 시작 연출에 맞춰 수정했다. 입자 수명과 개수를 조정한 [OpeningDust.vfx](../client/Assets/_Project/Art/MapTestSpace/OpeningDust.vfx)는 전경과 원시핵 주위의 먼지를 그린다. Unity Technologies ApS의 저작권과 패키지 고지는 [배포 고지](../client/Assets/StreamingAssets/ThirdParty/UnityVFXGraph/License.txt)에 보존한다. [Unity Companion License](https://unity.com/legal/licenses/unity-companion-license)
 - 사용자가 설치된 uGUI의 **TMP Essential Resources**를 가져왔다. `client/Assets/TextMesh Pro/`의 원본 고지·패키지 구조를 유지하며 직접 수정하지 않는다. Liberation Sans 라이선스도 해당 폴더에 보존한다.
 - UI 기본 컨트롤과 URP 파티클·Unlit 셰이더는 설치된 Unity API·자산을 재사용한다. 외부 코드 복사나 대형 VFX 팩 도입은 하지 않았다.
 

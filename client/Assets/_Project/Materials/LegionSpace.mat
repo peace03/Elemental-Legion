@@ -29,6 +29,7 @@ Material:
     - _ClipSpaceToWorld: 1
     - _DeepDustBase: 0.11
     - _DeepDustLayers: 0.41
+    - _StarIntensity: 2
     - _TravelDustBurstReach: 275
     - _TravelDustBurstStrength: 0.38
     - _VolumetricLighting: 1

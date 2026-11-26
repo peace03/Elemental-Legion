@@ -1,5 +1,7 @@
 using System.Linq;
+using ElementalLegion.Client.Camera;
 using ElementalLegion.Client.Legion;
+using ElementalLegion.Shared.Data;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -500,7 +502,7 @@ namespace ElementalLegion.Client.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void WorldSizeMovesOnlyTheOptedInBackgroundCenter(bool centerOnWorld)
+        public void WorldSizeCentersTheBurstAndMovesOnlyAnOptedInSphere(bool centerOnWorld)
         {
             var owner = new GameObject("MapTest world center");
             try
@@ -510,6 +512,7 @@ namespace ElementalLegion.Client.Tests
                 camera.orthographic = false;
                 var settings = new SerializedObject(preview);
                 settings.FindProperty("centerOnWorld").boolValue = centerOnWorld;
+                settings.FindProperty("burstOffset").vector2Value = new Vector2(40, -50);
                 settings.ApplyModifiedPropertiesWithoutUndo();
                 var authored = preview.CaptureFrame(camera);
 
@@ -517,13 +520,14 @@ namespace ElementalLegion.Client.Tests
                 var room = preview.CaptureFrame(camera);
                 float expected = centerOnWorld ? 360 : authored.Sphere.x;
                 Assert.That(room.Sphere, Is.EqualTo(new Vector4(expected, authored.Sphere.y, expected, authored.Sphere.w)));
-                Assert.That(room.Burst, Is.EqualTo(new Vector4(expected, expected, authored.Burst.z, authored.Burst.w)));
+                Assert.That(room.Burst, Is.EqualTo(new Vector4(360, 360, authored.Burst.z, authored.Burst.w)));
                 Assert.That(room.Stars, Is.EqualTo(authored.Stars));
                 Assert.That(room.WorldSize, Is.EqualTo(720f));
 
                 preview.ConfigureWorldSize(float.NaN);
                 preview.ConfigureWorldSize(-1);
                 Assert.That(preview.CaptureFrame(camera).Sphere, Is.EqualTo(room.Sphere));
+                Assert.That(preview.CaptureFrame(camera).Burst, Is.EqualTo(room.Burst));
                 Assert.That(preview.CaptureFrame(camera).WorldSize, Is.EqualTo(room.WorldSize));
                 preview.ConfigureWorldSize(1680);
                 Assert.That(preview.CaptureFrame(camera).Sphere, Is.EqualTo(authored.Sphere));
@@ -532,6 +536,105 @@ namespace ElementalLegion.Client.Tests
             {
                 Object.DestroyImmediate(owner);
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OpeningAndBattlefieldUseTheSameLightOriginAtEveryMapSize(bool orthographic)
+        {
+            var owner = new GameObject("MapTest fixed burst center");
+            try
+            {
+                var preview = owner.AddComponent<MapTestSpacePreview>();
+                var camera = owner.GetComponent<WorldCamera>();
+                camera.orthographic = orthographic;
+                owner.transform.SetPositionAndRotation(new Vector3(110, 160, 230), Quaternion.Euler(67, 18, 0));
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                foreach (float size in Enumerable.Range(2, rules.MaxPlayers - 1).Select(players => rules.ForRoom(players).MapSize).Append(rules.MapSize))
+                {
+                    preview.ConfigureWorldSize(size);
+                    preview.SetOpeningSeconds(6.5f);
+                    var origin = preview.OpeningOrigin;
+                    var opening = preview.CaptureFrame(camera);
+                    Assert.That(origin.x, Is.EqualTo(size * .5f));
+                    Assert.That(origin.z, Is.EqualTo(size * .5f));
+                    Assert.That(opening.Burst, Is.EqualTo(new Vector4(origin.x, origin.z, origin.y, opening.Burst.w)));
+
+                    preview.SetOpeningSeconds(null);
+                    owner.transform.position += new Vector3(17, 0, -18);
+                    var battlefield = preview.CaptureFrame(camera);
+                    Assert.That(battlefield.Burst, Is.EqualTo(opening.Burst));
+                    Assert.That(battlefield.WorldSize, Is.EqualTo(size));
+                }
+            }
+            finally { Object.DestroyImmediate(owner); }
+        }
+
+        [Test]
+        public void LegionCameraShowsTheBurstInsideBothMapEdgesAtEveryMapSize()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            try
+            {
+                var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                var rig = preview.GetComponent<LegionCamera>();
+                var view = rig.View;
+                view.aspect = 16f / 9f;
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                var ground = new Plane(Vector3.up, Vector3.zero);
+                foreach (var map in Enumerable.Range(2, rules.MaxPlayers - 1).Select(players => rules.ForRoom(players)).Append(rules))
+                {
+                    float size = map.MapSize;
+                    float center = size * .5f;
+                    rig.ConfigureVision(map);
+                    preview.ConfigureWorldSize(size);
+                    var start = new System.Numerics.Vector2(center, center);
+                    rig.Follow(start, start);
+
+                    foreach (float edge in new[] { 0, size })
+                    {
+                        rig.Inspect(new System.Numerics.Vector2(center, edge));
+                        var frame = preview.CaptureFrame(view);
+                        var offset = frame.BurstImageOffset;
+                        Vector3 image = preview.OpeningOrigin + new Vector3(offset.x, 0, offset.y);
+                        Vector3 screen = view.WorldToViewportPoint(image);
+                        Assert.That(screen.y, Is.InRange(.15f, .85f), $"맵 {size}m, 가장자리 {edge}m");
+                        Assert.That(screen.z, Is.GreaterThan(0));
+                        Ray ray = view.ViewportPointToRay(screen);
+                        Assert.That(ground.Raycast(ray, out float distance), Is.True);
+                        Assert.That(ray.GetPoint(distance).z, Is.InRange(.1f, size - .1f));
+                    }
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        [Test]
+        public void BurstAndDustRecoverThePreOpeningBrightness()
+        {
+            var owner = new GameObject("MapTest settled burst light");
+            try
+            {
+                var preview = owner.AddComponent<MapTestSpacePreview>();
+                var camera = owner.GetComponent<WorldCamera>();
+                Vector4 before = preview.CaptureFrame(camera).Opening;
+                var settings = new SerializedObject(preview);
+                settings.FindProperty("openingLight").animationCurveValue = new AnimationCurve(
+                    new Keyframe(0, 0), new Keyframe(.81f, 4.6f), new Keyframe(5.8f, .55f));
+                settings.ApplyModifiedPropertiesWithoutUndo();
+
+                preview.SetOpeningSeconds(.81f);
+                Assert.That(preview.CaptureFrame(camera).Opening.y, Is.GreaterThan(before.y));
+                preview.SetOpeningSeconds(6);
+                Assert.That(preview.CaptureFrame(camera).Opening.y, Is.EqualTo(before.y));
+                preview.SetOpeningSeconds(null);
+                var after = preview.CaptureFrame(camera).Opening;
+                Assert.That(after.x, Is.GreaterThanOrEqualTo(10));
+                Assert.That(after.y, Is.EqualTo(before.y));
+            }
+            finally { Object.DestroyImmediate(owner); }
         }
 
         [Test]

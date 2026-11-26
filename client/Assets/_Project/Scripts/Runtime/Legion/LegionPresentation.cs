@@ -6,7 +6,7 @@ using UnityEngine;
 namespace ElementalLegion.Client.Legion
 {
     /// <summary>관측된 유닛을 하나의 파티클 버퍼로 표시한다. 내 군단만 예측 중심에 맞춰 이동시킨다.</summary>
-    public sealed class LegionPresentation : MonoBehaviour
+    public sealed partial class LegionPresentation : MonoBehaviour
     {
         [SerializeField, Tooltip("군단 중심과 개발용 유닛 마커를 그릴 월드 공간 파티클입니다.")] private ParticleSystem markers;
         [SerializeField,Tooltip("원소별 배치 렌더링과 확정 전투 효과입니다.")] private ElementalVisuals visuals;
@@ -95,6 +95,7 @@ namespace ElementalLegion.Client.Legion
 
         public void Clear()
         {
+            EndOpening();
             if (markers != null) markers.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (visuals != null) visuals.Clear();
         }

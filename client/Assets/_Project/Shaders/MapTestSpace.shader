@@ -87,9 +87,15 @@ Shader "Elemental Legion/MapTest Space"
             float _VolumetricLightStrength, _VolumetricLightSteps, _VolumetricLightAnisotropy, _VolumetricLightDustShadows;
         CBUFFER_END
         float4 _MapSphere, _StarLayer, _BurstLayer;
+        float4 _BurstImageOffset;
+        // 경과 시간(-1이면 평소 우주), 원점 밝기, 먼지 양, 별 구름의 초기 반경 배율입니다.
+        float4 _SpaceOpening;
+        // 원시핵의 월드 중심과 먼지 반경, 응집 진행률·회전량·흰 섬광의 밝기·출현 진행률입니다.
+        float4 _OpeningNucleus, _OpeningNucleusVortex;
         float _FogSteps, _SpaceTime, _MapTestSpaceWorldSize;
         float _MapTestVolumetricActive;
         float4 _MapTestVolumetricDepthScale, _MapTestVolumetricSize;
+        #include "LegionOpeningSpace.hlsl"
 
         struct Varyings
         {
@@ -307,7 +313,7 @@ Shader "Elemental Legion/MapTest Space"
             return 1.0 + _TwinkleStrength * smoothstep(0.0, 1.0, time) * dot(waves, float2(0.63, 0.37));
         }
 
-        float3 DistantStarfield(float3 direction)
+        float3 DistantStarfield(float3 direction, bool maintainBrightness)
         {
             // 각 축에 수직인 면에 시선을 투영하고, 정면에 가까운 면의 비중을 높인다.
             float3 weights = direction * direction;
@@ -323,6 +329,9 @@ Shader "Elemental Legion/MapTest Space"
             float3 alongY = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, uvY).rgb;
             float3 alongZ = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, uvZ).rgb;
             float3 stars = alongX * weights.x + alongY * weights.y + alongZ * weights.z;
+            // 여러 방향의 별밭이 섞여도 가장 비중이 큰 면의 별점은 밝기를 유지한다.
+            float dominantWeight = max(weights.x, max(weights.y, weights.z));
+            stars /= maintainBrightness ? dominantWeight : 1.0;
 
             // 필터링을 거친 별 가운데 밝은 별의 중심을 더 또렷하게 보인다.
             float peak = max(stars.r, max(stars.g, stars.b));
@@ -420,10 +429,12 @@ Shader "Elemental Legion/MapTest Space"
 
             float4 fog = SAMPLE_TEXTURE2D_LOD(_MapTestFog, sampler_LinearClamp, input.uv, 0);
 
+            float elapsed = _SpaceOpening.x;
             float3 stars;
             [branch] if (_DistantStars > 0.5)
             {
-                stars = DistantStarfield(direction);
+                bool battlefield = _MapTestSpaceWorldSize > 0.0 && (elapsed < 0.0 || elapsed >= 10.0);
+                stars = DistantStarfield(direction, battlefield);
             }
             else
             {
@@ -433,23 +444,36 @@ Shader "Elemental Legion/MapTest Space"
                 stars = SAMPLE_TEXTURE2D(_StarTex, sampler_StarTex, starUV).rgb * StarTwinkle(starUV);
                 stars = (stars + FarStarGroup(starPosition)) * step(0.0, starDistance);
             }
+            float3 eyeFromBurst = origin - _BurstLayer.xzy;
+            [branch] if (elapsed >= 0.0)
+                stars = stars * smoothstep(2.9, 5.95, elapsed) + OpeningNewStars(eyeFromBurst, direction, elapsed);
             float3 background = _SpaceColor.rgb + stars * _StarTint.rgb * _StarIntensity;
 
             float burstDistance = PlaneDistance(origin, direction, _BurstLayer.z);
             float2 burstPosition = origin.xz + max(0.0, burstDistance) * direction.xz;
-            float2 burstLocal = (burstPosition - _BurstLayer.xy) / max(_BurstLayer.w, 0.001);
+            float2 burstLocal = (burstPosition - _BurstLayer.xy - _BurstImageOffset.xy) / max(_BurstLayer.w, 0.001);
             float2 burstUV = burstLocal * 0.5 + 0.5;
             float3 burst = SAMPLE_TEXTURE2D(_BurstTex, sampler_BurstTex, burstUV).rgb;
             float borderFade = 1.0 - smoothstep(0.86, 1.0, max(abs(burstLocal.x), abs(burstLocal.y)));
-            burst *= borderFade * _BurstIntensity * step(0.0, burstDistance) * BurstPulse(burstLocal);
+            burst *= borderFade * _BurstIntensity * step(0.0, burstDistance) * BurstPulse(burstLocal) * _SpaceOpening.y;
 
             float transmission = exp(-fog.x);
             float3 scatter = _FogShadow.rgb * (1.0 - transmission) + (_FogLight.rgb - _FogShadow.rgb) * fog.z;
-            scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w);
             float3 midDust = MidDepthDust(origin, direction, burstDistance, fog.y);
+            [branch] if (elapsed >= 0.0 && elapsed < 6.0)
+            {
+                float ambient = lerp(.015, 1.0, smoothstep(.7, 3.9, elapsed));
+                scatter *= ambient;
+                midDust = midDust * ambient + OpeningEjecta(eyeFromBurst, direction, elapsed);
+                burst += OpeningSeed(eyeFromBurst, direction, elapsed);
+            }
+            scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w * _MapTestBurstPropagation.w);
             float3 space = background * transmission + burst * exp(-fog.y) + scatter + midDust;
             float2 travelDust = MapTestDustAlongRay(origin, direction, 1e6);
-            return float4(MapTestDustPremultiplied(space, 1.0, travelDust), 1.0);
+            space = MapTestDustPremultiplied(space, 1.0, travelDust);
+            [branch] if (_OpeningNucleus.w > 0.0)
+                space += OpeningNucleusAssembly(origin, direction);
+            return float4(space, 1.0);
         }
 
         float4 CompositeDustGeometry(Varyings input) : SV_Target
@@ -560,7 +584,7 @@ Shader "Elemental Legion/MapTest Space"
             // 배경에 이미 합성된 가까운 먼지를 반영합니다. 불투명 표면의 먼지는 이후 패스에서 그립니다.
             float travelTransmission = sceneDepth == 0.0 ? 1.0 - MapTestDustAlongRay(origin, direction, range.y).x : 1.0;
             float3 light = scatter * travelTransmission * _BurstFogColor.rgb
-                         * (_BurstIntensity * _BurstScatter * _VolumetricLightStrength);
+                         * (_BurstIntensity * _BurstScatter * _VolumetricLightStrength * _MapTestBurstPropagation.w);
             return float4(light, sceneDepth);
         }
 

@@ -12,9 +12,9 @@ namespace ElementalLegion.Client.Legion
         private Material spaceMaterial;
 
         [Header("성운")]
-        [SerializeField, Tooltip("성운 구의 월드 중심입니다. XZ는 맵과 빅뱅의 기준점으로도 사용합니다.")]
+        [SerializeField, Tooltip("성운 구의 월드 중심입니다. 맵 크기가 없는 미리보기에서 빅뱅의 기준점으로도 사용합니다.")]
         private Vector3 sphereCenter = new(840, -320, 840);
-        [SerializeField, Tooltip("서버에서 받은 전장 크기의 절반을 성운과 빅뱅의 XZ 중심으로 사용합니다.")]
+        [SerializeField, Tooltip("성운의 XZ 중심을 서버가 정한 맵 중앙에 놓습니다.")]
         private bool centerOnWorld;
         [SerializeField, Min(1), Tooltip("성운 구의 반지름(m)입니다. 밀도는 경계에 다가갈수록 줄어듭니다.")]
         private float sphereRadius = 1320;
@@ -22,20 +22,32 @@ namespace ElementalLegion.Client.Legion
         private int fogSteps = 24;
 
         [Header("빅뱅과 별밭")]
-        [SerializeField, Tooltip("전장 중심에서 빅뱅까지 월드 XZ 방향의 거리(m)입니다. 카메라가 이동해도 변하지 않습니다.")]
+        [SerializeField, Tooltip("맵 크기가 없는 미리보기에서 기준점과 빅뱅 사이의 XZ 거리(m)입니다.")]
         private Vector2 burstOffset;
         [SerializeField, Min(1), Tooltip("원소의 이동 높이(월드 Y=0)에서 빅뱅까지 아래로 잰 거리(m)입니다.")]
         private float burstDepth = 850;
         [SerializeField, Min(1), Tooltip("빅뱅 텍스처가 덮는 가로·세로 거리의 절반(m)입니다.")]
         private float burstExtent = 470;
-        [SerializeField, Range(0, 1), Tooltip("직교 카메라에서 빅뱅이 카메라 이동을 따라가는 비율입니다.")]
+        [SerializeField, Range(0, 1), Tooltip("맵 크기가 없는 직교 미리보기에서 빅뱅이 카메라를 따라가는 비율입니다.")]
         private float burstFollow = .36f;
+        [SerializeField, Range(.5f, 1.2f), Tooltip("맵 가장자리에서 빅뱅의 잔광을 화면 안쪽으로 옮기는 정도입니다. 값 1은 화면의 짧은 변을 기준으로 약 4분의 1을 옮깁니다.")]
+        private float burstFraming = 1f;
         [SerializeField, Min(1), Tooltip("원소의 이동 높이에서 별밭까지 아래로 잰 거리(m)입니다.")]
         private float starDepth = 4400;
         [SerializeField, Min(1), Tooltip("별밭 텍스처가 한 번 반복되는 월드 거리(m)입니다.")]
         private float starTileSize = 6600;
         [SerializeField, Range(0, 1), Tooltip("직교 카메라에서 별밭이 카메라 이동을 따라가는 비율입니다. 빅뱅의 비율 이상을 적용합니다.")]
         private float starFollow = .9f;
+
+        [Header("경기 시작 연출")]
+        [SerializeField, Tooltip("경과 시간(초)에 따른 빅뱅과 주변 먼지의 밝기 배율입니다. 섬광 뒤에는 평소 전장의 밝기로 돌아갑니다.")]
+        private AnimationCurve openingLight = new(
+            new Keyframe(0, 0), new Keyframe(.70f, 0), new Keyframe(.81f, 4.6f),
+            new Keyframe(.99f, 1.85f), new Keyframe(1.50f, 1.05f), new Keyframe(2.5f, 1f));
+        [SerializeField, Range(0, 3), Tooltip("폭발과 함께 사방으로 퍼지는 먼지의 양입니다.")]
+        private float openingEjecta = 1;
+        [SerializeField, Range(.3f, 2), Tooltip("별이 되기 전 먼지 구름의 반경 배율입니다.")]
+        private float openingCloudRadius = 1;
 
         [Header("프리뷰 조작")]
         [SerializeField, Tooltip("카메라를 직접 움직이는 우주 둘러보기 입력을 켭니다. 전투 카메라에서는 꺼 둡니다.")]
@@ -70,9 +82,48 @@ namespace ElementalLegion.Client.Legion
         private float tourOriginSize;
         private float tourElapsed;
         private float worldSize;
+        private float? openingSeconds;
+        private float battlefieldFraming = 1f;
+        private bool hasSeenOpening;
+        private Vector4 openingNucleus, openingNucleusVortex;
 
         internal Material SpaceMaterial => spaceMaterial;
-        internal float AnimationSeconds => Application.isPlaying ? Time.unscaledTime - animationStart : 0;
+        internal float AnimationSeconds => openingSeconds ?? (Application.isPlaying ? Time.unscaledTime - animationStart : 0);
+        private Vector2 MapCenter => Vector2.one * (worldSize * .5f);
+        private Vector2 WorldCenter => centerOnWorld && worldSize > 0
+            ? MapCenter : new Vector2(sphereCenter.x, sphereCenter.z);
+
+        internal Vector3 OpeningOrigin
+        {
+            get
+            {
+                Vector2 center = worldSize > 0 ? MapCenter : WorldCenter + burstOffset;
+                return new Vector3(center.x, -Mathf.Max(1, burstDepth), center.y);
+            }
+        }
+
+        /// <summary>공통 재생 시각으로 화면을 맞춘다. 인계 후에는 마지막 먼지 위치부터 흐름을 이어 간다.</summary>
+        internal void SetOpeningSeconds(float? seconds, float approach = 0f)
+        {
+            openingNucleus = openingNucleusVortex = Vector4.zero;
+            if (seconds.HasValue && float.IsFinite(seconds.Value))
+            {
+                openingSeconds = Mathf.Max(0, seconds.Value);
+                battlefieldFraming = approach;
+                hasSeenOpening = true;
+                return;
+            }
+            if (openingSeconds.HasValue)
+                animationStart = Time.unscaledTime - openingSeconds.Value;
+            openingSeconds = null;
+            battlefieldFraming = 1f;
+        }
+
+        internal void SetOpeningNucleus(Vector3 center, float radius, float progress, float turns, float flash, float reveal)
+        {
+            openingNucleus = new Vector4(center.x, center.y, center.z, radius);
+            openingNucleusVortex = new Vector4(progress, turns, flash, reveal);
+        }
 
         internal void ConfigureWorldSize(float size)
         {
@@ -80,19 +131,29 @@ namespace ElementalLegion.Client.Legion
                 worldSize = size;
         }
 
+        internal static float SettledLightBlend(float elapsed) => elapsed < 0 ? 1f :
+            Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2.5f, 6f, elapsed));
+
         internal readonly struct Frame
         {
-            internal readonly Vector4 Sphere, Stars, Burst;
+            internal readonly Vector4 Sphere, Stars, Burst, Opening;
+            internal readonly Vector4 OpeningNucleus, OpeningNucleusVortex;
+            internal readonly Vector2 BurstImageOffset;
             internal readonly int FogSteps;
             internal readonly float WorldSize;
 
-            internal Frame(Vector4 sphere, Vector4 stars, Vector4 burst, int fogSteps, float worldSize)
+            internal Frame(Vector4 sphere, Vector4 stars, Vector4 burst, Vector2 burstImageOffset, int fogSteps, float worldSize,
+                Vector4 opening, Vector4 openingNucleus, Vector4 openingNucleusVortex)
             {
                 Sphere = sphere;
                 Stars = stars;
                 Burst = burst;
+                BurstImageOffset = burstImageOffset;
                 FogSteps = fogSteps;
                 WorldSize = worldSize;
+                Opening = opening;
+                OpeningNucleus = openingNucleus;
+                OpeningNucleusVortex = openingNucleusVortex;
             }
         }
 
@@ -242,26 +303,51 @@ namespace ElementalLegion.Client.Legion
 
         internal Frame CaptureFrame(WorldCamera camera)
         {
-            var center = centerOnWorld && worldSize > 0
-                ? Vector2.one * (worldSize * .5f)
-                : new Vector2(sphereCenter.x, sphereCenter.z);
+            var center = WorldCenter;
+            float elapsed = openingSeconds ?? (hasSeenOpening ? 10f : -1f);
+            bool wideShot = battlefieldFraming < 1f;
             Vector2 cameraOffset = Vector2.zero;
-            if (camera.orthographic
+            if (!wideShot && camera.orthographic
                 && TryProject(camera.ViewportPointToRay(new Vector3(.5f, .5f, 0)), out Vector3 focus))
                 cameraOffset = new Vector2(focus.x, focus.z) - center;
 
             // 직교 카메라의 평행 이동에 시차가 생기도록 렌더링 좌표에만 추종 비율을 적용한다.
             float burstRatio = Mathf.Clamp01(burstFollow);
-            Vector2 burstPosition = center + burstOffset + cameraOffset * burstRatio;
+            Vector3 origin = OpeningOrigin;
+            var burstPosition = new Vector2(origin.x, origin.z);
+            if (worldSize <= 0) burstPosition += cameraOffset * burstRatio;
             Vector2 starOffset = cameraOffset * Mathf.Max(burstRatio, Mathf.Clamp01(starFollow));
-            float burstHeight = -Mathf.Max(1, burstDepth);
-            float starHeight = Mathf.Min(burstHeight - 1, -starDepth);
+            float starHeight = Mathf.Min(origin.y - 1, -starDepth);
+            float light = openingSeconds.HasValue
+                ? Mathf.Lerp(Mathf.Max(0, openingLight.Evaluate(elapsed)), 1f, SettledLightBlend(elapsed)) : 1f;
 
             return new Frame(
                 new Vector4(center.x, sphereCenter.y, center.y, Mathf.Max(1, sphereRadius)),
                 new Vector4(starOffset.x, starOffset.y, starHeight, Mathf.Max(1, starTileSize)),
-                new Vector4(burstPosition.x, burstPosition.y, burstHeight, Mathf.Max(1, burstExtent)),
-                Mathf.Clamp(fogSteps, 8, 48), worldSize);
+                new Vector4(burstPosition.x, burstPosition.y, origin.y, Mathf.Max(1, burstExtent)),
+                FrameBurstImage(camera, origin),
+                Mathf.Clamp(fogSteps, 8, 48), wideShot ? 0f : worldSize,
+                new Vector4(elapsed, light, Mathf.Max(0, openingEjecta), Mathf.Max(.01f, openingCloudRadius)),
+                openingNucleus, openingNucleusVortex);
+        }
+
+        private Vector2 FrameBurstImage(WorldCamera camera, Vector3 origin)
+        {
+            Ray axis = ViewAxis(camera);
+            if (worldSize <= 0 || battlefieldFraming <= 0 || !MovementPlane.Raycast(axis, out float focusDistance))
+                return Vector2.zero;
+
+            // 전장 안쪽을 향하는 광선 위에 잔광을 그려, 맵 끝에서도 경계에 중심이 가려지지 않게 한다.
+            Vector3 focus = axis.GetPoint(focusDistance);
+            float halfHeight = camera.orthographic ? camera.orthographicSize : focusDistance * ViewSlope(camera);
+            float framing = halfHeight * Mathf.Min(1f, camera.aspect) * burstFraming / worldSize;
+            Vector3 aim = Vector3.Lerp(focus, new Vector3(origin.x, 0, origin.z), framing);
+            Ray ray = camera.ViewportPointToRay(camera.WorldToViewportPoint(aim));
+            if (!new Plane(Vector3.up, origin).Raycast(ray, out float distance)) return Vector2.zero;
+
+            // 폭발 원점과 먼지를 비추는 광원은 맵 중앙에 두고 잔광의 그림만 옮긴다.
+            Vector3 offset = ray.GetPoint(distance) - origin;
+            return new Vector2(offset.x, offset.z) * Mathf.SmoothStep(0f, 1f, battlefieldFraming);
         }
 
         private static bool TryProject(Ray ray, out Vector3 point)
