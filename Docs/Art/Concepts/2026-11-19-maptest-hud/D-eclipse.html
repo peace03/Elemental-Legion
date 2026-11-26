@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MapTest · 일식 지휘판</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{--map:clamp(132px,13vw,208px);--gold:#d4ad72;--line:#a7875459;background:#202021;color:#f4e7ce;font:15px "Malgun Gothic",sans-serif;overflow:hidden}
+.field,.units{position:absolute;inset:0;background:center/100% 100% no-repeat url("../../../../.artifacts/maptest-flow/after/central-final-ground.png")}
+.units{background-image:url("../../../../.artifacts/maptest-flow/after/central-final-hud.png");clip-path:inset(38% 37% 40% 45%)}
+header,footer,.map{background:linear-gradient(110deg,#24221f,#131518 42%,#191919 75%,#27231e);box-shadow:0 3px 15px #0006}
+header{position:absolute;inset:0 0 auto;height:46px;display:flex;align-items:center;gap:clamp(16px,2.2vw,38px);padding:0 2vw;border-bottom:1px solid var(--gold)}
+header:after{content:"";position:absolute;left:43%;right:43%;bottom:-2px;height:3px;background:linear-gradient(90deg,transparent,#e9c899,transparent)}
+small{font-size:12px;color:#c6b8a4}strong,b{font-variant-numeric:tabular-nums}header span,header aside{display:flex;align-items:center;gap:9px}header strong{font-size:16px}header aside{margin-left:auto}.life{width:clamp(45px,7vw,120px);height:3px;background:#80d7d1}.sun{width:21px;height:21px;border:1px solid #ddbd88;border-radius:50%;box-shadow:inset 4px 0 #ebc896}
+footer{position:absolute;bottom:0;left:0;right:0;height:64px;border-top:1px solid var(--gold);display:flex;align-items:stretch;padding-left:calc(var(--map) + 12px);padding-right:1vw}
+.squads,.actions{display:flex;align-items:stretch}.squads{flex:1}.slot,.action{display:flex;align-items:center;justify-content:center;gap:8px;position:relative;white-space:nowrap}.slot{flex:1}.slot+.slot:before,.action:before{content:"";position:absolute;left:0;height:24px;width:1px;background:linear-gradient(transparent,var(--line),transparent)}
+.slot small{color:#beb09e}.slot b{font-size:17px}.chosen{background:radial-gradient(ellipse at 48% 120%,#a975304d,transparent 74%);border-bottom:2px solid #e3bc80}
+.emblem{width:44px;height:44px;flex:none;background:radial-gradient(circle,#201b17 48%,#684832 60%,#ffdfaa 65%,#de9d57 68%,transparent 72%);border-radius:50%;display:grid;place-items:center;font:italic 17px Georgia;color:#f7dcaa;position:relative}
+.emblem:after{content:"";position:absolute;width:22px;height:9px;right:-8px;top:1px;transform:rotate(-40deg);border:1px solid #edac69;border-radius:50%;box-shadow:0 0 5px #ea965b88}
+.actions{margin-left:1vw}.action{padding:0 1.1vw}.action i{color:#dfbc82;font:19px Georgia}.action kbd{font:11px monospace;border:1px solid var(--line);padding:1px 3px}
+.map{position:absolute;bottom:0;left:0;width:var(--map);height:var(--map);border:1px solid #b69765;border-radius:5px 13px 0 0;padding:7px;box-shadow:0 0 0 3px #1d1c19,0 0 12px #0006}
+.mapface{position:relative;height:100%;overflow:hidden;border:1px solid #6c6554;background-color:#10191a;background-image:linear-gradient(#97baad0d 1px,transparent 1px),linear-gradient(90deg,#97baad0d 1px,transparent 1px);background-size:12.5% 12.5%}
+.terrain{position:absolute;inset:0;background:center/cover url("../../../../.artifacts/maptest-flow/after/central-final-ground.png");filter:grayscale(.9);opacity:.65;mask-image:radial-gradient(ellipse at 51% 56%,black 10%,transparent 62%)}
+.north{position:absolute;top:6px;left:8px;color:#d7c6ac;font:11px Georgia}.view{position:absolute;left:38%;top:42%;width:25%;height:18%;border:1px solid #79d8d6aa}.pip{position:absolute;left:50%;top:50%;width:5px;height:5px;transform:rotate(45deg);background:#99eee1;box-shadow:0 0 5px #6edcd6}.handle{position:absolute;top:-1px;right:-1px;width:30px;height:30px;border:1px solid #b09160;border-radius:0 12px 0 8px;background:#242220;color:#f2d29a;font-size:19px;cursor:nesw-resize;touch-action:none;user-select:none;display:grid;place-items:center}.handle:focus-visible,.handle:hover{outline:2px solid #f5cd91}
+@media(max-width:1000px){footer{height:54px;padding-right:0}.slot,.action{gap:3px}.slot{flex-direction:column}.slot b{font-size:14px}.emblem{display:none}.action i{display:none}.action{font-size:13px}.actions{margin:0}}
+@media(max-width:650px){footer{height:80px;flex-direction:column}.squads,.actions{flex:1}.action{flex:1}header{gap:8px;padding:0 7px}header span,header aside{gap:3px}.life,.sun{display:none}}
+</style>
+<div class="field"></div><div class="units"></div>
+<header><i class="sun"></i><span><small>핵</small><strong>0</strong></span><span><small>인구</small><strong>12/30</strong></span><span><small>예약</small><strong>0</strong></span><aside><small>본진</small><strong>2,000/2,000</strong><i class="life"></i></aside></header>
+<footer><div class="squads"><div class="slot chosen"><i class="emblem">Ⅰ</i><b>1분대</b><small>8기</small></div><div class="slot"><b>2분대</b><small>0기</small></div><div class="slot"><b>3분대</b><small>0기</small></div><div class="slot"><b>수비</b><small>4기</small></div><div class="slot"><b>전체</b><small>8기</small></div></div>
+<div class="actions"><div class="action"><i>↶</i>귀환 <kbd>R</kbd></div><div class="action"><i>♙</i>양성</div><div class="action"><i>♜</i>건설</div></div></footer>
+<div class="map"><div class="mapface"><div class="terrain"></div><span class="north">N ↑</span><i class="view"></i><i class="pip"></i></div><div class="handle" role="slider" tabindex="0" aria-label="미니맵 크기" title="드래그하거나 방향키로 미니맵 크기 조절">⤢</div></div>
+<script>
+const map=document.querySelector('.map'), grip=document.querySelector('.handle');
+let start=null;
+function setSize(size){
+  const max=Math.min(340,Math.floor(innerWidth*.32),Math.floor(innerHeight*.48));
+  const min=Math.min(108,max);
+  const value=Math.round(Math.min(max,Math.max(min,size)));
+  document.body.style.setProperty('--map',value+'px');
+  grip.setAttribute('aria-valuemin',min);grip.setAttribute('aria-valuemax',max);
+  grip.setAttribute('aria-valuenow',value);grip.setAttribute('aria-valuetext',value+'픽셀');
+}
+grip.onpointerdown=e=>{
+  if(e.button!==0||start)return;
+  start={id:e.pointerId,x:e.clientX,y:e.clientY,size:map.offsetWidth};
+  grip.setPointerCapture(e.pointerId);
+};
+grip.onpointermove=e=>{
+  if(start?.id!==e.pointerId)return;
+  const dx=e.clientX-start.x,dy=start.y-e.clientY;
+  setSize(start.size+(Math.abs(dx)>Math.abs(dy)?dx:dy));
+};
+grip.onlostpointercapture=()=>{start=null};
+grip.onkeydown=e=>{
+  const step={ArrowRight:8,ArrowUp:8,ArrowLeft:-8,ArrowDown:-8,Home:-Infinity,End:Infinity}[e.key];
+  if(step!==undefined){e.preventDefault();setSize(map.offsetWidth+step)}
+};
+setSize(map.offsetWidth);
+addEventListener('resize',()=>setSize(map.offsetWidth));
+</script></html>
