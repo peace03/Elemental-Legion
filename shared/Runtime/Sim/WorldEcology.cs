@@ -111,6 +111,8 @@ namespace ElementalLegion.Shared.Sim
             foreach (NeutralGroup group in groups)
                 for (int slot = 0; slot < group.Slots.Length; slot++)
                     group.Slots[slot].Unit = SpawnNeutral(group.Element, group.Anchor + group.Slots[slot].Offset);
+            foreach (PlayerState player in world.Players)
+                player.SettlementRegionId = RegionFor(player);
         }
 
         internal WorldCheckpoint.EcologyData Capture()
@@ -160,8 +162,10 @@ namespace ElementalLegion.Shared.Sim
             saved.Sites.CopyTo(sites, 0);
             var occupiedRegions = new HashSet<int>();
             foreach (PlayerState player in world.Players)
-                WorldCheckpoint.Check(ValidPlayerSite(player) && (world.MapLayout == null || occupiedRegions.Add(player.SettlementRegionId)),
-                    "저장된 본진의 생태 자리 누락");
+            {
+                WorldCheckpoint.Check(ValidPlayerSite(player) && occupiedRegions.Add(RegionFor(player)), "저장된 본진의 생태 자리 누락");
+                player.SettlementRegionId = RegionFor(player);
+            }
 
             var liveNeutrals = new HashSet<int>();
             var starterSites = new HashSet<int>();
@@ -218,17 +222,32 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
-        internal bool ContainsSite(Vector2 basePosition) => Array.IndexOf(sites, basePosition) >= 0;
+        internal bool TryGetLegacySettlement(Vector2 position, out int region)
+        {
+            region = Array.IndexOf(sites, position) + 1;
+            return region > 0 && !RegionOccupied(region);
+        }
+
+        private int RegionFor(PlayerState player) =>
+            world.MapLayout == null && player.SettlementRegionId == 0 && !player.EvacuationUsed
+                ? Array.IndexOf(sites, player.BasePosition) + 1 : player.SettlementRegionId;
+
+        private bool RegionOccupied(int region)
+        {
+            foreach (PlayerState player in world.Players)
+                if (player.SettlementRegionId == region) return true;
+            return false;
+        }
 
         private bool ValidPlayerSite(PlayerState player)
         {
-            if (world.MapLayout == null) return ContainsSite(player.BasePosition);
-            int region = player.SettlementRegionId;
+            int region = RegionFor(player);
             if (region <= 0 || region > sites.Length) return false;
+            // 철수한 본진의 이전 위치를 허용하되 신규 참가자에게 배정한 정착 권역은 그대로 둔다.
+            if (player.EvacuationUsed) return ValidPosition(player.BasePosition);
+            if (world.MapLayout == null) return sites[region - 1] == player.BasePosition;
             if (world.MapLayout.SettlementSites[(region - 1) * 2].Position == player.BasePosition ||
                 world.MapLayout.SettlementSites[(region - 1) * 2 + 1].Position == player.BasePosition) return true;
-            foreach (RetreatSite site in world.MapLayout.RetreatSites)
-                if (site.Position == player.BasePosition) return true;
             return false;
         }
 
@@ -259,8 +278,7 @@ namespace ElementalLegion.Shared.Sim
         {
             site = default;
             if (world.MapLayout == null || !world.MapLayout.TryGetSettlementSite(id, out SettlementSite candidate)) return false;
-            foreach (PlayerState player in world.Players)
-                if (player.SettlementRegionId == candidate.RegionId) return false;
+            if (RegionOccupied(candidate.RegionId)) return false;
             if (!SafeSite(candidate.Position, candidate.LegionPosition)) return false;
             site = candidate;
             return true;
@@ -277,8 +295,10 @@ namespace ElementalLegion.Shared.Sim
                 legionPosition = selected.LegionPosition;
                 return true;
             }
-            foreach (Vector2 site in sites)
+            for (int index = 0; index < sites.Length; index++)
             {
+                if (RegionOccupied(index + 1)) continue;
+                Vector2 site = sites[index];
                 Vector2 legion = site + legionOffset;
                 if (!SafeSite(site, legion)) continue;
                 basePosition = site;
@@ -358,7 +378,7 @@ namespace ElementalLegion.Shared.Sim
                 ref CoreSchedule schedule = ref coreSchedules[site];
                 PlayerState occupant = null;
                 foreach (PlayerState player in world.Players)
-                    if (player.GhostEndTick == 0 && (world.MapLayout == null ? player.BasePosition == sites[site] : player.SettlementRegionId == site + 1))
+                    if (player.GhostEndTick == 0 && player.SettlementRegionId == site + 1)
                     { occupant = player; break; }
                 if (world.MapLayout != null)
                 {
@@ -524,21 +544,6 @@ namespace ElementalLegion.Shared.Sim
                 throw new ArgumentException("전장에 중립 무리의 도보 간격을 확보할 수 없습니다.");
 
             var anchors = new List<Vector2>();
-            bool spawnEnergy = rules.NeutralEnergyGroupRatio > 0;
-            if (spawnEnergy)
-            {
-                if (rules.MapSize * rules.NeutralEnergyZoneFraction <= 2 * radius)
-                    throw new ArgumentException("중앙 에너지 구역에 중립 무리가 들어갈 공간이 없습니다.");
-                for (int attempt = 0; attempt < PlacementAttempts; attempt++)
-                {
-                    Vector2 candidate = SampleFieldPoint(radius, energy: true);
-                    if (!CanPlaceAnchor(candidate, radius)) continue;
-                    anchors.Add(candidate);
-                    break;
-                }
-                if (anchors.Count == 0) throw new ArgumentException("중앙 에너지 구역에 중립 무리를 놓을 수 없습니다.");
-            }
-
             float spacingSquared = spacing * spacing;
             int capacity = (int)(neutralBudget / rules.NeutralMaxGroupSize);
             int misses = 0;
@@ -555,11 +560,13 @@ namespace ElementalLegion.Shared.Sim
             }
             if (anchors.Count < 2) throw new ArgumentException("전장에 두 중립 무리를 놓을 수 없습니다.");
 
-            int energyGroups = spawnEnergy ? Math.Max(1, (int)Math.Floor(anchors.Count * rules.NeutralEnergyGroupRatio)) : 0;
+            int energyGroups = rules.NeutralEnergyGroupRatio > 0
+                ? Math.Max(1, (int)Math.Floor(anchors.Count * rules.NeutralEnergyGroupRatio)) : 0;
             var result = new NeutralGroup[anchors.Count];
             for (int index = 0; index < result.Length; index++)
             {
-                bool isEnergy = energyGroups > 0 && InsideEnergyZone(anchors[index], radius);
+                // 남은 자리에서 비복원 추첨해 좌표와 관계없이 정해진 수의 에너지 무리를 배정한다.
+                bool isEnergy = energyGroups > 0 && world.Random.Next(result.Length - index) < energyGroups;
                 if (isEnergy) energyGroups--;
                 result[index] = CreateGroup(-1, isEnergy, isEnergy ? energy : nature, isEnergy ? energyCount : natureCount);
                 result[index].Anchor = anchors[index];
@@ -567,11 +574,10 @@ namespace ElementalLegion.Shared.Sim
             return result;
         }
 
-        private Vector2 SampleFieldPoint(float radius, bool energy = false)
+        private Vector2 SampleFieldPoint(float radius)
         {
-            GameRules rules = world.Rules;
-            float inset = radius + (energy ? rules.MapSize * (1 - rules.NeutralEnergyZoneFraction) * 0.5f : 0);
-            return new Vector2(RandomRange(inset, rules.MapSize - inset), RandomRange(inset, rules.MapSize - inset));
+            float limit = world.Rules.MapSize - radius;
+            return new Vector2(RandomRange(radius, limit), RandomRange(radius, limit));
         }
 
         private NeutralGroup[] PlaceInitialGroups(long neutralBudget, int[] nature, int natureCount, int[] energy, int energyCount)
@@ -788,7 +794,7 @@ namespace ElementalLegion.Shared.Sim
             float oldAnchorClearance = rules.SlotSpacing + 2 * radius;
             for (int attempt = 0; attempt < PlacementAttempts; attempt++)
             {
-                Vector2 candidate = SampleFieldPoint(radius, group.Energy);
+                Vector2 candidate = SampleFieldPoint(radius);
                 if (Vector2.DistanceSquared(candidate, group.Anchor) < oldAnchorClearance * oldAnchorClearance) continue;
                 bool clear = true;
                 foreach (NeutralGroup other in groups)

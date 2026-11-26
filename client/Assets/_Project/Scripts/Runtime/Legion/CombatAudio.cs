@@ -1,4 +1,5 @@
 using System;
+using ElementalLegion.Client.UI;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using UnityEngine;
@@ -45,11 +46,24 @@ namespace ElementalLegion.Client.Legion
         public float Sfx => sfx;
         public float Ui => ui;
         internal VarcoAudioCatalog Catalog => varcoCatalog;
+        private ClientPreferences audioPreferences;
+
+        internal void ApplyAudioPreferences(ClientPreferences preferences)
+        {
+            audioPreferences = preferences;
+            Volumes(preferences.Volume[0], preferences.Volume[1], preferences.Volume[2],
+                preferences.Muted[0], preferences.Muted[1], preferences.Muted[2]);
+        }
+
+        private float BedGain(int channel) => audioPreferences == null ? WorldGain :
+            masterMute || audioPreferences.Muted[channel] ? 0 : master * audioPreferences.Volume[channel];
+
         private float WorldGain => masterMute || sfxMute ? 0 : master * sfx;
         private float UiGain => masterMute || uiMute ? 0 : master * ui;
 
         public void Initialize()
         {
+            if (!enabled) return;
             if (clips == null || clips.Length != 7) throw new InvalidOperationException("CombatAudio 효과음 참조가 없습니다.");
             foreach (var clip in clips)
                 if (clip == null) throw new InvalidOperationException("효과음 파일이 없습니다.");
@@ -138,7 +152,7 @@ namespace ElementalLegion.Client.Legion
                 source.spatialBlend = isUi ? 0 : 1;
                 source.clip = clip;
                 source.priority = 128;
-                source.volume = gain;
+                source.volume = LegionAudioMixer.Route(source, isUi ? LegionAudioMixer.Interface : LegionAudioMixer.Effects) ? 1 : gain;
                 source.pitch = pitch;
                 source.Play();
                 return true;
@@ -167,17 +181,17 @@ namespace ElementalLegion.Client.Legion
             source.spatialBlend = 0;
             source.clip = varcoCatalog?.Find("own_base_under_attack_alert") ?? clips[1];
             source.priority = defensePriority;
-            source.volume = UiGain * defenseVolume;
+            source.volume = (LegionAudioMixer.Route(source, LegionAudioMixer.Interface) ? 1 : UiGain) * defenseVolume;
             source.pitch = 1;
             source.Play();
             nextDefenseAlert = Time.realtimeSinceStartupAsDouble + defenseRepeatInterval;
         }
 
         internal static bool CanReplaceForAlert(int currentPriority, int alertPriority) => currentPriority > alertPriority;
-        internal void SetMusic(string cue) => SetBed(ref music, cue, "Battle Music", musicVolume);
-        internal void SetAmbience(string cue) => SetBed(ref ambience, cue, "Battle Ambience", ambienceVolume);
+        internal void SetMusic(string cue) => SetBed(ref music, cue, "Battle Music", musicVolume, LegionAudioMixer.Music);
+        internal void SetAmbience(string cue) => SetBed(ref ambience, cue, "Battle Ambience", ambienceVolume, LegionAudioMixer.Ambience);
 
-        private void SetBed(ref AudioSource source, string cue, string sourceName, float gain)
+        private void SetBed(ref AudioSource source, string cue, string sourceName, float gain, int channel)
         {
             AudioClip clip = varcoCatalog?.Find(cue);
             if (source == null && clip != null && sources != null) source = CreateSource(sourceName, true);
@@ -185,7 +199,7 @@ namespace ElementalLegion.Client.Legion
             Stop(source);
             if (clip == null) return;
             source.clip = clip;
-            source.volume = WorldGain * gain;
+            source.volume = (LegionAudioMixer.Route(source, channel) ? 1 : BedGain(channel)) * gain;
             source.priority = 96;
             source.Play();
         }
@@ -235,7 +249,7 @@ namespace ElementalLegion.Client.Legion
             source.Stop();
             source.clip = clip;
             source.spatialBlend = 1;
-            source.volume = WorldGain * loopVolume;
+            source.volume = (LegionAudioMixer.Route(source, LegionAudioMixer.Effects) ? 1 : WorldGain) * loopVolume;
             source.priority = 180;
             source.Play();
         }
@@ -256,11 +270,12 @@ namespace ElementalLegion.Client.Legion
         {
             if (sources == null) return;
             for (int index = 0; index < sources.Length; index++)
-                sources[index].volume = userInterface[index] ? UiGain * (defenseVoices[index] ? defenseVolume : 1) : WorldGain;
+                sources[index].volume = (sources[index].outputAudioMixerGroup != null ? 1 :
+                    userInterface[index] ? UiGain : WorldGain) * (defenseVoices[index] ? defenseVolume : 1);
             foreach (AudioSource source in loopSources)
-                if (source != null) source.volume = WorldGain * loopVolume;
-            if (music != null) music.volume = WorldGain * musicVolume;
-            if (ambience != null) ambience.volume = WorldGain * ambienceVolume;
+                if (source != null) source.volume = (LegionAudioMixer.Route(source, LegionAudioMixer.Effects) ? 1 : WorldGain) * loopVolume;
+            if (music != null) music.volume = (music.outputAudioMixerGroup != null ? 1 : BedGain(LegionAudioMixer.Music)) * musicVolume;
+            if (ambience != null) ambience.volume = (ambience.outputAudioMixerGroup != null ? 1 : BedGain(LegionAudioMixer.Ambience)) * ambienceVolume;
         }
 
         private void Update()

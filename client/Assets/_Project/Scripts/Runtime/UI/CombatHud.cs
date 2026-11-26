@@ -69,6 +69,7 @@ namespace ElementalLegion.Client.UI
         internal event Action<BuildingKind, int, int, int> BuildRequested;
         internal event Action UpgradeRequested;
         internal event Action<int, FacilityUpgradeBranch, byte> FacilityUpgradeRequested;
+        internal event Action<int> FacilityDemolishRequested;
         internal event Action<System.Numerics.Vector2> MapFocusRequested;
         internal event Action<System.Numerics.Vector2?, bool, bool> MapMovePointerChanged;
         internal event Action CameraCenterRequested;
@@ -80,21 +81,17 @@ namespace ElementalLegion.Client.UI
             if (scaler != null) ObservatoryUi.SetScale(scaler, percent);
             RefreshLayout();
             ApplySquadBindings(controls);
-            ApplyMapTestActionBindings(controls);
+            ApplyEvacuationBinding(controls);
+            ApplyManagementBindings(controls);
             baseFocusKey = controls.Label(ControlBindings.BaseFocus);
             RefreshDefenseAlertText();
             if (baseFocusLabel != null) baseFocusLabel.text = useElementalHudFrame ? baseFocusKey : $"[{baseFocusKey}]";
             LayoutTacticalMapKeys();
-            RefreshGuidance();
         }
 
         internal void BlockInput(bool blocked)
         {
-            if (interaction != null && interaction.interactable == blocked)
-            {
-                interaction.interactable = !blocked;
-                RefreshGuidance();
-            }
+            if (interaction != null && interaction.interactable == blocked) interaction.interactable = !blocked;
             Map?.SetPointerBlocked(blocked);
             if (!blocked) return;
             construction?.CancelPlacement();
@@ -103,22 +100,32 @@ namespace ElementalLegion.Client.UI
         }
 
         internal bool CancelConstruction() => construction?.CancelPlacement() == true;
-        internal void TickBuildingPointer(bool inputAllowed)
+        internal CombatCursorIcon TickBuildingPointer(bool inputAllowed, bool moving)
         {
-            if (construction == null) return;
+            if (construction == null) return CombatCursorIcon.System;
             bool infoAllowed = CanShowWorldInfo(CurrentPanel);
-            construction.TickPointer(visuals, inputAllowed, infoAllowed);
+            (CombatCursorIcon world, Transform uiTarget) = construction.TickPointer(visuals, inputAllowed, infoAllowed);
             if ((infoAllowed || CurrentPanel == HudPanelKind.Construction && construction.WorldInfoKind == HudPanelKind.BuildingInfo) &&
                 CurrentPanel != construction.WorldInfoKind) SetPanel(construction.WorldInfoKind);
+            bool overMap = Map != null && uiTarget == Map.transform;
+            return CombatCursorStyle.Select(world, uiTarget != null, overMap, moving && (!overMap || Map.RightHeld));
         }
-        internal void ConstructionResult(string result, bool pending = false) => construction?.SetResult(result, pending);
+        internal void ConstructionResult(string result, bool pending = false, bool announce = false)
+        {
+            construction?.SetResult(result, pending);
+            if (announce) ShowHudFeedback(result);
+        }
 
         internal void ShowMigrationNotice(bool visible, bool defeatedHost = false)
         {
             const string notice = "연결 복구 중…";
             const string defeatNotice = "본진 파괴 · 서버 인계 중…";
-            if (visible) feedback.SetText(defeatedHost ? defeatNotice : notice);
-            else if (feedback.text == notice || feedback.text == defeatNotice) feedback.SetText(string.Empty);
+            if (visible)
+            {
+                string message = defeatedHost ? defeatNotice : notice;
+                if (feedback.text != message) ShowHudFeedback(message, transient: false);
+            }
+            else if (feedback.text == notice || feedback.text == defeatNotice) ShowHudFeedback(string.Empty);
         }
 
 
@@ -126,11 +133,15 @@ namespace ElementalLegion.Client.UI
         {
             double now = Time.unscaledTimeAsDouble;
             TickDefenseAlert(now);
+            TickHudFeedback(now);
+            RefreshBattlefieldAlert(now);
             TickTacticalDefenseRow(now);
             TickQuickTransferFeedback(now);
             TickQuickTransferArrival(now);
             TickCorePickupFeedback(now);
             RefreshLayout();
+            // HUD의 LateUpdate는 전장 카메라가 이번 프레임의 위치를 정한 뒤 실행된다.
+            if (Map != null) Map.ObserveCamera(worldCamera);
             RefreshTacticalTransferCount();
             RefreshBattlefieldSquadBadges();
             if (buildingTimerLayer == null || worldCamera == null) return;
@@ -152,8 +163,7 @@ namespace ElementalLegion.Client.UI
                     bool constructing = building.IsUnderConstruction;
                     bool ghost = building.Kind == BuildingKind.Base && building.GhostEndTick > observation.Tick;
                     if (!constructing && !ghost) continue;
-                    float height = visuals.VisualBuildingHeight(building) + 1.2f;
-                    Vector3 point = worldCamera.WorldToScreenPoint(new Vector3(building.Position.X, height, building.Position.Y));
+                    Vector3 point = worldCamera.WorldToScreenPoint(visuals.VisualBuildingTop(building) + Vector3.up * 1.2f);
                     if (point.z <= 0 || !worldCamera.pixelRect.Contains(point)) continue;
                     if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(buildingTimerLayer, point, null, out Vector2 local)) continue;
                     TMP_Text timer = TakeWorldTimer(count++, local, new Vector2(190, 26));
@@ -225,10 +235,10 @@ namespace ElementalLegion.Client.UI
             return timer;
         }
 
-        internal void ShowRallyNotice(string notice)
+        internal void ShowRallyNotice(string notice, bool replay = false)
         {
-            if (notice != null && notice != lastRallyNotice) feedback.SetText(notice);
-            else if (notice == null && lastRallyNotice != null && feedback.text == lastRallyNotice) feedback.SetText(string.Empty);
+            if (notice != null && (replay || notice != lastRallyNotice)) ShowHudFeedback(notice, transient: false);
+            else if (notice == null && lastRallyNotice != null && feedback.text == lastRallyNotice) ShowHudFeedback(string.Empty);
             lastRallyNotice = notice;
         }
 
@@ -245,7 +255,7 @@ namespace ElementalLegion.Client.UI
             else basePanel?.GetComponent<LegionUiFrame>()?.Pulse(skin.ReduceMotion);
             if (baseHealthIndicator != null) baseHealthIndicator.color = ObservatoryUi.Danger;
             Map?.SetBaseAlert(true);
-            RefreshGuidance();
+            RefreshBattlefieldAlert(now, replay: true);
         }
 
         private void RefreshDefenseAlertText()
@@ -260,7 +270,6 @@ namespace ElementalLegion.Client.UI
                 defenseAlert.transform.parent.gameObject.SetActive(false);
                 if (baseHealthIndicator != null) baseHealthIndicator.color = useElementalHudFrame ? TacticalHudFrame.Accent : ObservatoryUi.Accent;
                 Map?.SetBaseAlert(false);
-                RefreshGuidance();
             }
         }
         public void Configure(GameDataDocument document,GameRules gameRules)
@@ -286,9 +295,9 @@ namespace ElementalLegion.Client.UI
         {
             content.SetActive(true);
             observation = frame;
+            ObserveBattlefieldCombat(frame, now);
             RefreshBaseHealth();
             RefreshTacticalDefenseRow(frame, now);
-            RefreshGuidance();
             RefreshSquads();
             construction?.Observe(frame);
             RefreshDisplayedEconomy(frame);
@@ -301,7 +310,8 @@ namespace ElementalLegion.Client.UI
             if (!TryGetTraining(element, out _, out _, out string reason)) return;
             if (reason != null)
             {
-                if (useElementalHudFrame) feedback.SetText(reason);
+                if (reason == TrainingCoreShortage) ShowInsufficientCores();
+                else if (useElementalHudFrame) ShowHudFeedback(reason);
                 return;
             }
             TrainRequested?.Invoke(element, OrderQuantity, OrderDestination);
@@ -382,7 +392,7 @@ namespace ElementalLegion.Client.UI
 
         internal static string FailureMessage(CommandFailure failure) => failure switch
         {
-            CommandFailure.InsufficientCores => "핵이 부족합니다.",
+            CommandFailure.InsufficientCores => InsufficientCoresMessage,
             CommandFailure.PopulationCap => "인구 상한에 도달했습니다.",
             CommandFailure.Busy => "이미 양성 중입니다.",
             CommandFailure.NotUnlocked => "원소 또는 시설이 해금되지 않았습니다.",
@@ -393,17 +403,21 @@ namespace ElementalLegion.Client.UI
             CommandFailure.RecallInterrupted => "이동 명령, 피격 또는 본진 상태 변화로 양자 이동을 취소했습니다.",
             _ => "명령 실패"
         };
-        public void CommandFailed(CommandFailure failure) => feedback.SetText(FailureMessage(failure));
-        internal void TrainingCanceled() => feedback.SetText("양성 예약 취소 · 핵 반환");
-        public void Admission(CommandAdmission admission)=>feedback.SetText(admission==CommandAdmission.Accepted?"":$"명령 접수 실패: {admission}");
+        public void CommandFailed(CommandFailure failure)
+        {
+            if (failure == CommandFailure.InsufficientCores) ShowInsufficientCores();
+            else ShowHudFeedback(FailureMessage(failure));
+        }
+        internal void TrainingCanceled() => ShowHudFeedback("양성 예약 취소 · 핵 반환");
+        public void Admission(CommandAdmission admission) =>
+            ShowHudFeedback(admission == CommandAdmission.Accepted ? string.Empty : $"명령 접수 실패: {admission}");
         public void ResetHud()
         {
             ClearQuickTransferEffect();
             defenseAccent?.Stop();
             if(content!=null)content.SetActive(false);
             ResetCorePickupFeedback();
-            if(feedback!=null)feedback.text=string.Empty;
-            moveDestinationFeedback = null;
+            ShowHudFeedback(string.Empty);
             defenseAlertUntil = 0;
             if (defenseAlert != null) defenseAlert.transform.parent.gameObject.SetActive(false);
             lastRallyNotice = null;
@@ -419,7 +433,7 @@ namespace ElementalLegion.Client.UI
             RefreshMapStatus();
             if (baseHealthFill != null) baseHealthFill.anchorMax = Vector2.up;
             if (baseHealthIndicator != null) baseHealthIndicator.color = useElementalHudFrame ? TacticalHudFrame.Accent : ObservatoryUi.Accent;
-            RefreshGuidance();
+            ResetBattlefieldAlerts();
             if (worldTimerSummary != null) worldTimerSummary.gameObject.SetActive(false);
             foreach (TMP_Text timer in buildingTimers) timer.gameObject.SetActive(false);
             ResetTrainingSelection();

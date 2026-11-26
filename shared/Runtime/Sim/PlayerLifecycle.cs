@@ -39,22 +39,27 @@ namespace ElementalLegion.Shared.Sim
             {
                 BuildingState building = world.Buildings[index];
                 if (building.Health > 0) continue;
-                PlayerState owner = world.PlayerById[building.OwnerId];
-                if (!building.IsUnderConstruction && !building.Abandoned)
-                {
-                    owner.BuildingCount--;
-                    if (building.Kind == BuildingKind.Dome) owner.Dome = null;
-                    if (building.Kind == BuildingKind.NatureForge || building.Kind == BuildingKind.EnergyForge)
-                    {
-                        bool nature = building.Kind == BuildingKind.NatureForge;
-                        if (nature) owner.NatureForge = false;
-                        else owner.EnergyForge = false;
-                        TrainingSystem.LoseUnavailableForges(world, owner);
-                    }
-                }
-                world.BuildingById.Remove(building.Id);
-                world.Buildings.RemoveAt(index);
+                RemoveFacility(world, world.PlayerById[building.OwnerId], index);
             }
+        }
+
+        internal static void RemoveFacility(WorldState world, PlayerState owner, int index)
+        {
+            BuildingState building = world.Buildings[index];
+            if (!building.IsUnderConstruction && !building.Abandoned)
+            {
+                owner.BuildingCount--;
+                if (building.Kind == BuildingKind.Dome) owner.Dome = null;
+                if (building.Kind == BuildingKind.NatureForge || building.Kind == BuildingKind.EnergyForge)
+                {
+                    bool nature = building.Kind == BuildingKind.NatureForge;
+                    if (nature) owner.NatureForge = false;
+                    else owner.EnergyForge = false;
+                    TrainingSystem.LoseUnavailableForges(world, owner);
+                }
+            }
+            world.BuildingById.Remove(building.Id);
+            world.Buildings.RemoveAt(index);
         }
 
         private static void RemovePlayer(WorldState world, PlayerState player, int playerIndex, bool ghost)

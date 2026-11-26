@@ -23,12 +23,17 @@ namespace ElementalLegion.Client.UI
         private string lastAvailability;
         private UnityEngine.UI.Image icon;
         private UnityEngine.UI.Button close;
+        private UnityEngine.UI.Button demolish;
+        private TMP_Text demolitionLabel;
+        private Action<int> demolishFacility;
         private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[2];
         private readonly TMP_Text[] actionLabels = new TMP_Text[2];
         private TMP_Text progression, feedback;
         private Action upgradeBase;
         private Action<int, FacilityUpgradeBranch, byte> upgradeFacility;
+        private Action reportInsufficientCores;
         private readonly FacilityUpgradeBranch[] actionBranches = new FacilityUpgradeBranch[2];
+        private readonly bool[] actionLacksCores = new bool[2];
         private byte nextRank, lastRank;
         private FacilityUpgradeBranch lastBranch;
         private int lastBaseLevel, lastProductionSeconds, requestEntity;
@@ -87,11 +92,14 @@ namespace ElementalLegion.Client.UI
             => ShowWorldCard(building, -1, building.GhostEndTick > lastSeenTick, true);
 
         internal void ConfigureCard(ObservatoryUi ui, Action closeRequested, Action upgradeBase = null,
-            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flare = null)
+            Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flare = null,
+            Action<int> demolishFacility = null, Action reportInsufficientCores = null)
         {
             cardUi = ui;
             this.upgradeBase = upgradeBase;
             this.upgradeFacility = upgradeFacility;
+            this.demolishFacility = demolishFacility;
+            this.reportInsufficientCores = reportInsufficientCores;
             frame.raycastTarget = false;
             projection = root.gameObject.AddComponent<CanvasGroup>();
             pointer = ObservatoryUi.Panel(parent, "Selected building marker", 0, 0, 8, 8, ObservatoryUi.Accent);
@@ -119,6 +127,12 @@ namespace ElementalLegion.Client.UI
                 actionLabels[index].fontSize = 13;
                 actionLabels[index].textWrappingMode = TextWrappingModes.Normal;
             }
+            demolish = ui.Button(root, "철거", 12, 0, 324, 40, RequestDemolition);
+            demolitionLabel = demolish.GetComponentInChildren<TMP_Text>();
+            ObservatoryUi.Fill(demolitionLabel.rectTransform);
+            demolitionLabel.fontSize = 13;
+            demolitionLabel.textWrappingMode = TextWrappingModes.Normal;
+            demolish.gameObject.SetActive(false);
             Hide();
         }
 
@@ -221,14 +235,26 @@ namespace ElementalLegion.Client.UI
             if (!pending) requestEntity = 0;
             if (waiting != pending) lastBaseLevel = -1;
             waiting = pending;
+            demolish.interactable = !waiting;
             if (root.gameObject.activeSelf) ReflowCard();
         }
 
         private void RequestUpgrade(int slot)
         {
-            if (!root.gameObject.activeSelf || waiting || !actions[slot].gameObject.activeSelf || !actions[slot].interactable) return;
+            if (!root.gameObject.activeSelf || waiting || !actions[slot].gameObject.activeSelf || !actions[slot].IsInteractable()) return;
+            if (actionLacksCores[slot])
+            {
+                reportInsufficientCores?.Invoke();
+                return;
+            }
             if (lastKind == BuildingKind.Base) upgradeBase?.Invoke();
             else upgradeFacility?.Invoke(lastEntity, actionBranches[slot], nextRank);
+        }
+
+        private void RequestDemolition()
+        {
+            if (!root.gameObject.activeSelf || waiting || !demolish.gameObject.activeSelf || !demolish.interactable) return;
+            demolishFacility?.Invoke(lastEntity);
         }
 
         private void ShowWorldCard(BuildingView building, int remaining, bool ghost, bool remembered,
@@ -286,6 +312,12 @@ namespace ElementalLegion.Client.UI
                 else text.Append(ghost ? "\n유령 상태" : "\n가동 중");
                 status.SetText(text);
                 RefreshProgression(building, level, cores, own, pinned, ghost);
+                bool canDemolish = demolishFacility != null && own && pinned && building.Kind != BuildingKind.Base &&
+                    !ghost && building.Health > 0 && !building.Abandoned;
+                demolish.gameObject.SetActive(canDemolish);
+                demolish.interactable = !waiting;
+                if (canDemolish)
+                    demolitionLabel.text = $"철거\n지불한 건설비와 강화비의 {rules.DemolitionRefundRatio * 100:0.##}% 환급";
                 ReflowCard();
             }
         }
@@ -318,7 +350,7 @@ namespace ElementalLegion.Client.UI
                         text.Append(" · ").Append(Name(kind));
                 progression.SetText(text);
                 int cost = rules.UpgradeCost(next);
-                ConfigureAction(0, $"원시핵 Lv{next} 업그레이드 · {cost}핵", operational && cores >= cost,
+                ConfigureAction(0, $"원시핵 Lv{next} 업그레이드 · {cost}핵", operational, cores < cost,
                     cores < cost ? $"핵 {cost - cores}개 부족" : null);
                 actions[1].gameObject.SetActive(false);
                 return;
@@ -355,16 +387,19 @@ namespace ElementalLegion.Client.UI
             if (!rules.TryGetFacilityUpgrade(kind, branch, nextRank, out FacilityUpgrade upgrade)) return;
             actionBranches[slot] = branch;
             int required = GameRules.FacilityUpgradeRequiredLevel(nextRank);
-            string condition = level < required ? $"원시핵 Lv{required} 필요" :
-                cores < upgrade.Cost ? $"핵 {upgrade.Cost - cores}개 부족" : null;
+            bool unlocked = level >= required;
+            bool lacksCores = cores < upgrade.Cost;
+            string condition = !unlocked ? $"원시핵 Lv{required} 필요" :
+                lacksCores ? $"핵 {upgrade.Cost - cores}개 부족" : null;
             ConfigureAction(slot, $"{nextRank}단계 · {DescribeEffect(kind, branch, nextRank)} · {upgrade.Cost}핵",
-                operational && condition == null, condition);
+                operational && unlocked, lacksCores, condition);
         }
 
-        private void ConfigureAction(int slot, string caption, bool enabled, string condition)
+        private void ConfigureAction(int slot, string caption, bool eligible, bool lacksCores, string condition)
         {
+            actionLacksCores[slot] = lacksCores;
             actions[slot].gameObject.SetActive(true);
-            actions[slot].interactable = enabled;
+            actions[slot].interactable = eligible && (!lacksCores || reportInsufficientCores != null);
             actionLabels[slot].text = condition == null ? caption : $"{caption}\n<size=11>{condition}</size>";
         }
 
@@ -390,6 +425,13 @@ namespace ElementalLegion.Client.UI
                 if (!action.gameObject.activeSelf) continue;
                 bottom += 5;
                 ObservatoryUi.Place((RectTransform)action.transform, Vector2.up, new Vector2(12, -bottom),
+                    new Vector2(cardWidth - 24, 40));
+                bottom += 40;
+            }
+            if (demolish.gameObject.activeSelf)
+            {
+                bottom += 5;
+                ObservatoryUi.Place((RectTransform)demolish.transform, Vector2.up, new Vector2(12, -bottom),
                     new Vector2(cardWidth - 24, 40));
                 bottom += 40;
             }

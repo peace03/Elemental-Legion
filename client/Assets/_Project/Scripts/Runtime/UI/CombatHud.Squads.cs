@@ -29,7 +29,6 @@ namespace ElementalLegion.Client.UI
         private Button recall;
         private TMP_Text recallLabel, recallStatus;
         private string recallKey = "R";
-        private string moveDestinationFeedback;
         internal event Action RecallRequested;
 
         private void BuildBattlefieldSquadBadges(ObservatoryUi ui)
@@ -257,7 +256,7 @@ namespace ElementalLegion.Client.UI
             squad = selectedSquadMask == 1 ? (byte)1 : selectedSquadMask == 2 ? (byte)2 : selectedSquadMask == 4 ? (byte)3 : (byte)0;
             return squad != 0 && observation != null && observation.Tick >= 0 && observation.Squads.Length == 4 &&
                 observation.Squads[squad - 1].JoinedCount > 0 && observation.RecallSquad == 0 && observation.RecallReadyTick <= observation.Tick &&
-                observation.Evacuation.TargetSiteId == 0;
+                !observation.Evacuation.IsCasting;
         }
 
         private void RefreshRecall()
@@ -267,7 +266,7 @@ namespace ElementalLegion.Client.UI
             recall.interactable = TryGetRecall(out _);
             if (useElementalHudFrame) recallLabel.color = recall.interactable ? TacticalHudFrame.Text : ObservatoryUi.Muted;
             if (observation == null || observation.Tick < 0) recallStatus.text = "";
-            else if (observation.Evacuation.TargetSiteId != 0) recallStatus.text = "원시핵 철수 시전 중";
+            else if (observation.Evacuation.IsCasting) recallStatus.text = "기지 전체 철수 시전 중";
             else if (observation.RecallSquad != 0)
                 recallStatus.text = $"{observation.RecallSquad}번 귀환 시전 · {Math.Max(0, observation.RecallEndTick - observation.Tick) * rules.DeltaTime:0.0}초\n이동 입력·피격 시 취소";
             else if (observation.RecallReadyTick > observation.Tick)
@@ -278,12 +277,12 @@ namespace ElementalLegion.Client.UI
             if (useElementalHudFrame)
             {
                 bool running = observation != null && observation.Tick >= 0 && (observation.RecallSquad != 0 ||
-                    observation.RecallReadyTick > observation.Tick || observation.Evacuation.TargetSiteId != 0);
+                    observation.RecallReadyTick > observation.Tick || observation.Evacuation.IsCasting);
                 recallStatus.gameObject.SetActive(running);
             }
         }
 
-        internal void RecallFailed(CommandFailure failure) => feedback.SetText(failure switch
+        internal void RecallFailed(CommandFailure failure) => ShowHudFeedback(failure switch
         {
             CommandFailure.Busy => "양자 이동 시전 또는 공유 대기 중입니다.",
             CommandFailure.InvalidPlacement => "귀환 공간이 부족해 양자 이동을 취소했습니다.",
@@ -299,26 +298,6 @@ namespace ElementalLegion.Client.UI
             RefreshBattlefieldBadgeStyle();
             RefreshSquads();
             RefreshSquadButtonAccents();
-        }
-
-        internal void ShowMoveDestination(byte mask, System.Numerics.Vector2 destination)
-        {
-            moveDestinationFeedback = mask == 7 ? $"야전 전체 이동 → {destination.X:0}, {destination.Y:0}" :
-                $"선택 분대 이동 → {destination.X:0}, {destination.Y:0}";
-            if (feedback.text == moveDestinationFeedback) return;
-            feedback.SetText(moveDestinationFeedback);
-            RefreshGuidance();
-        }
-
-        internal void HideMoveDestination()
-        {
-            if (moveDestinationFeedback == null) return;
-            if (feedback.text == moveDestinationFeedback)
-            {
-                feedback.SetText(string.Empty);
-                RefreshGuidance();
-            }
-            moveDestinationFeedback = null;
         }
 
         private void RefreshSquads()

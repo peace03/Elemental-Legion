@@ -89,11 +89,12 @@ namespace ElementalLegion.Shared.Sim
             Units.Add(unit); UnitById.Add(unit.Id, unit);
             if (unit.OwnerId >= 0) { PlayerById[unit.OwnerId].Population++; PlayerById[unit.OwnerId].FormationDirty = true; }
         }
-        internal void AddBuilding(PlayerState player, BuildingKind kind, Vector2 position, int towerElement = -1, long constructionEndTick = 0, bool freeOrigin = false)
+        internal void AddBuilding(PlayerState player, BuildingKind kind, Vector2 position, int towerElement = -1,
+            long constructionEndTick = 0, bool freeOrigin = false, long paidCores = 0)
         {
             var building = new BuildingState(NextBuildingId++, player.Id, kind, position, Rules, towerElement)
             {
-                ConstructionEndTick = constructionEndTick, FreeOrigin = freeOrigin
+                ConstructionEndTick = constructionEndTick, FreeOrigin = freeOrigin, PaidCores = paidCores
             };
             Buildings.Add(building);
             BuildingById.Add(building.Id, building);
@@ -136,8 +137,7 @@ namespace ElementalLegion.Shared.Sim
         }
         internal long GhostEndTick, ProtectionEndTick, NextDefenseAlarmTick;
         internal long RaidWarningEndTick, SiegeEndTick, EvacuationEndTick;
-        internal ulong ScoutedRetreatSites, EvacuationSequence;
-        internal int EvacuationSite;
+        internal ulong EvacuationSequence;
         internal bool EvacuationUsed;
         internal Vector2 BasePosition;
         internal readonly SquadState[] Squads = { new SquadState(1), new SquadState(2), new SquadState(3), new SquadState(4) };
@@ -252,6 +252,8 @@ namespace ElementalLegion.Shared.Sim
         internal float BaseDamageBudgetRemaining;
         internal double AttackRemaining;
         internal long ConstructionEndTick;
+        // 무상 지급분을 제외하고 건설과 강화에 실제로 차감한 비용을 누적한다.
+        internal long PaidCores;
         internal FacilityUpgradeBranch UpgradeBranch;
         internal byte UpgradeRank;
         internal long NextProductionTick, ProductionPausedAtTick = -1;

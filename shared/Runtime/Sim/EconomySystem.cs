@@ -24,7 +24,10 @@ namespace ElementalLegion.Shared.Sim
                     element:unit.Element,entityId:unit.Id,sourceKind:unit.KillerTower ? ObservedEntityKind.Building : ObservedEntityKind.Unit));
                 if (unit.OwnerId >= 0)
                 {
-                    PlayerState previous = world.PlayerById[unit.OwnerId]; previous.Population--; previous.FormationDirty = true;
+                    PlayerState previous = world.PlayerById[unit.OwnerId];
+                    previous.Population--;
+                    if (!unit.IsReinforcing && unit.SquadId >= 1 && unit.SquadId <= previous.Squads.Length)
+                        previous.Squads[unit.SquadId - 1].FormationDirty = true;
                     previous.JourneyTotal = previous.JourneyTotal.Add(lost: 1);
                 }
             }

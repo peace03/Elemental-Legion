@@ -34,7 +34,6 @@ namespace ElementalLegion.Client.UI
         private int lobbySelection = -1;
         private Button[] colorChoices;
         private Image[] memberColors;
-        private TMP_Text lobbyColorName;
         private RectTransform roomPage, failureShade;
         private CanvasGroup failureUnderlay;
         private Selectable failureReturnFocus;
@@ -60,7 +59,7 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < labels.Length; index++)
             {
                 int target = index;
-                Button button = ui.Button(page, labels[index], 26 + 161 * index, 100, 153, 39, () => tab(target), cue: null);
+                Button button = ui.Button(page, labels[index], 26 + 161 * index, 100, 153, 39, () => tab(target));
                 MenuUiArt.Style(button, selected: active == index);
                 roomControls.Add(button);
             }
@@ -431,14 +430,14 @@ namespace ElementalLegion.Client.UI
                     rules.Elements[rules.StartingElements[index]].Role);
                 elementChoices[index] = choice;
             }
-            lobbyColorName = ui.Label(options, "Owner color label", "소유 색상", 18, 23, 205, 368, 32, MenuUiArt.Gold);
+            ui.Label(options, "Owner color label", "소유 색상", 18, 23, 205, 368, 32, MenuUiArt.Gold);
             ObservatoryUi.Panel(options, "Color rule", 23, 241, 362, 1, MenuUiArt.Rule);
             colorChoices = new Button[PlayerPalette.Count];
             for (int index = 0; index < colorChoices.Length; index++)
             {
                 int option = index;
                 Button choice = null;
-                choice = ui.Button(options, (index + 1).ToString("D2"), 23 + index % 5 * 73, 251 + index / 5 * 52,
+                choice = ui.Button(options, string.Empty, 23 + index % 5 * 73, 251 + index / 5 * 52,
                     66, 43, () => { if (choice.interactable) setColor(option); }, cue: "menu_selection_changed");
                 choice.name = "Owner color " + (index + 1).ToString("D2");
                 Image swatch = ObservatoryUi.Panel(choice.transform, "Swatch", 20, 9, 26, 26, PlayerColors.Get(index)).GetComponent<Image>();
@@ -447,11 +446,6 @@ namespace ElementalLegion.Client.UI
                 swatch.rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
                 ((LegionUiFrame)swatch).Style(1, 1, MenuUiArt.Gold);
                 swatch.transform.SetAsFirstSibling();
-                TMP_Text caption = choice.GetComponentInChildren<TMP_Text>();
-                caption.fontSize = 13;
-                ObservatoryUi.Place(caption.rectTransform, Vector2.up, Vector2.zero, new Vector2(66, 43));
-                Color linear = PlayerColors.Get(index).linear;
-                caption.color = linear.r * .2126f + linear.g * .7152f + linear.b * .0722f > .179f ? Color.black : Color.white;
                 colorChoices[index] = choice;
             }
             addAiButton = ui.Button(page, "AI 추가", 24, 552, 168, 43, () => setAiCount(visibleLobby.AiCount + 1));
@@ -495,7 +489,7 @@ namespace ElementalLegion.Client.UI
                 if (index >= lobby.Members.Length)
                 {
                     int aiIndex = index - lobby.Members.Length;
-                    memberRows[index].text = $"{lobby.AiColorIds[aiIndex] + 1:D2}   AI 군단 {aiIndex + 1}";
+                    memberRows[index].text = $"AI 군단 {aiIndex + 1}";
                     memberStates[index].text = "✓ 준비 완료";
                     memberStates[index].color = MenuUiArt.Teal;
                     memberColors[index].color = PlayerColors.Get(lobby.AiColorIds[aiIndex]);
@@ -526,7 +520,7 @@ namespace ElementalLegion.Client.UI
                 }
                 LobbyMember member = lobby.Members[index];
                 string role = (index == 0 ? "방장  " : "") + (index == lobby.SelfIndex ? "나  " : "");
-                memberRows[index].text = $"{member.ColorId + 1:D2}   {role}{member.Nickname}   ·   {allNames[member.Element]}";
+                memberRows[index].text = $"{role}{member.Nickname}   ·   {allNames[member.Element]}";
                 memberStates[index].text = member.Ready ? "✓ 준비 완료" : "대기 중";
                 memberStates[index].color = member.Ready ? MenuUiArt.Teal : MenuUiArt.Muted;
                 memberColors[index].color = PlayerColors.Get(member.ColorId);
@@ -535,7 +529,6 @@ namespace ElementalLegion.Client.UI
                 allReady &= member.Ready;
             }
             LobbyMember self = lobby.Members[lobby.SelfIndex];
-            lobbyColorName.text = $"소유 색상 · {self.ColorId + 1:D2}  (× 다른 플레이어)";
             for (int color = 0; color < colorChoices.Length; color++)
             {
                 bool taken = false;
@@ -544,7 +537,6 @@ namespace ElementalLegion.Client.UI
                 Button choice = colorChoices[color];
                 choice.interactable = !self.Ready && !recovering && !taken;
                 bool selected = color == self.ColorId;
-                choice.GetComponentInChildren<TMP_Text>().text = (selected ? "✓ " : taken ? "× " : "") + (color + 1).ToString("D2");
                 var frame = (LegionUiFrame)choice.targetGraphic;
                 frame.Style(ui.Art.CornerCut, selected ? 2 : ui.Art.LineWidth, selected ? Color.white : ObservatoryUi.Gold);
             }

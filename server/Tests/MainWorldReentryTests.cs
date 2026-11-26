@@ -189,22 +189,22 @@ public sealed class MainWorldReentryTests
     }
 
     [Theory]
-    [InlineData(2, false)]
-    [InlineData(4, false)]
-    [InlineData(8, false)]
-    [InlineData(15, false)]
-    [InlineData(2, true)]
-    [InlineData(4, true)]
-    [InlineData(8, true)]
-    [InlineData(15, true)]
-    public void RoomRosterKeepsMapAssetsAndSupplyThroughResumeAndRestore(int players, bool mixedAi)
+    [InlineData(2, 600, false)]
+    [InlineData(4, 849, false)]
+    [InlineData(8, 1200, false)]
+    [InlineData(15, 1643, false)]
+    [InlineData(2, 600, true)]
+    [InlineData(4, 849, true)]
+    [InlineData(8, 1200, true)]
+    [InlineData(15, 1643, true)]
+    public void RoomRosterKeepsMapAssetsAndSupplyThroughResumeAndRestore(int players, float mapSize, bool mixedAi)
     {
         var data = GameRulesTests.Data();
         var mainRules = new GameRules(data);
         var rules = mainRules.ForRoom(players);
         var settings = new NetworkSettings(data);
         var room = new NetworkWorld(rules, settings);
-        Assert.Equal(Math.Min(mainRules.MapSize, (float)Math.Round(720 * Math.Sqrt(players / 2.0))), rules.MapSize);
+        Assert.Equal(mapSize, rules.MapSize);
         Assert.Equal(mainRules.DataHash, rules.DataHash);
         int groups = Snapshot(room)["Ecology"]!["Groups"]!.Count();
         Assert.True(groups >= 2);

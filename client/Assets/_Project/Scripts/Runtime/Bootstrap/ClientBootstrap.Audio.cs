@@ -24,9 +24,6 @@ namespace ElementalLegion.Client.Bootstrap
         };
         private const int ObservedAudioStatusMask = (1 << (int)StatusKind.Wet) | (1 << (int)StatusKind.Chill) |
             (1 << (int)StatusKind.Burn) | (1 << (int)StatusKind.Radiation) | ObservedSmokeAuraMask | ObservedHasteAuraMask;
-        [SerializeField, Min(1), Tooltip("마지막 관측 교전 뒤 전투 음악을 유지하는 시간입니다.")]
-        private float combatMusicHoldSeconds = 8;
-
         private readonly HashSet<ObservedEntityId> activeAudioLoops = new();
         private readonly HashSet<ObservedEntityId> seenAudioLoops = new();
         private Dictionary<int, BuildingView> previousAudioBuildings = new();
@@ -44,9 +41,7 @@ namespace ElementalLegion.Client.Bootstrap
         private EvacuationView lastAudioEvacuation;
         private System.Numerics.Vector2 lastAudioBase;
         private (ulong Sequence, byte Mask, string Cue) pendingMoveAudio;
-        private double audioCombatUntil;
-        private bool audioCombatPlaying, audioMigrating;
-        internal bool HadActiveAudioSession { get; private set; }
+        private bool audioMigrating;
 
         private static Vector3 SoundPoint(System.Numerics.Vector2 point) => new(point.X, 0, point.Y);
 
@@ -58,21 +53,10 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void BeginBattleAudio(bool firstConnection)
         {
-            HadActiveAudioSession = true;
-            audioCombatPlaying = false;
-            audioCombatUntil = 0;
-            audioPool.SetMusic("battlefield_exploration_music");
+            if (!BattlefieldAudioEnabled) return;
             audioPool.SetAmbience(FindFirstObjectByType<MapTestTerrain>() is { isActiveAndEnabled: true }
                 ? "volcanic_map_lava_and_geothermal_loop" : "nebula_battlefield_background_loop");
             if (firstConnection) audioPool.PlayUi("battlefield_entered");
-        }
-
-        private void TickBattleMusic()
-        {
-            bool fighting = Time.unscaledTimeAsDouble < audioCombatUntil;
-            if (fighting == audioCombatPlaying) return;
-            audioCombatPlaying = fighting;
-            audioPool.SetMusic(fighting ? "battlefield_combat_music" : "battlefield_exploration_music");
         }
 
         private void ResetObservedAudio()
@@ -97,7 +81,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ObserveAudioUnits(UnitSnapshotAssembler snapshot)
         {
-            if (connection.IsMigrating || snapshot.Tick <= audioUnitTick || audioPool.Catalog == null) return;
+            if (!BattlefieldAudioEnabled || connection.IsMigrating || snapshot.Tick <= audioUnitTick || audioPool.Catalog == null) return;
             Vector3 listener = legionCamera.View.transform.position;
             Span<int> nearest = stackalloc int[StatusAudio.Length];
             Span<float> distances = stackalloc float[StatusAudio.Length];
@@ -172,7 +156,7 @@ namespace ElementalLegion.Client.Bootstrap
         {
             if (frame.RecallSquad != 0 && (!afterBaseline || frame.RecallSquad != audioRecallSquad || frame.RecallEndTick != audioRecallEnd))
             {
-                audioRecallCastSequence = recallCommand;
+                if (recallCommand != 0) audioRecallCastSequence = recallCommand;
                 if (afterBaseline)
                 {
                     audioPool.PlayUi("quantum_recall_cast_started");
@@ -198,12 +182,10 @@ namespace ElementalLegion.Client.Bootstrap
         private void ObserveAudioEvacuation(GameplayFrame frame, bool afterBaseline)
         {
             EvacuationView current = frame.Evacuation;
-            bool started = current.TargetSiteId != 0 && (!afterBaseline || current.EndTick != lastAudioEvacuation.EndTick);
+            bool started = current.IsCasting && (!afterBaseline || current.EndTick != lastAudioEvacuation.EndTick);
             if (started) audioEvacuationCast = (evacuationCommand, current.EndTick);
             if (afterBaseline)
             {
-                if ((current.ScoutedSites & ~lastAudioEvacuation.ScoutedSites) != 0)
-                    audioPool.PlayUi("retreat_site_discovered");
                 if (current.WarningEndTick > frame.Tick && current.WarningEndTick != lastAudioEvacuation.WarningEndTick)
                     audioPool.PlayUi("first_siege_warning");
                 if (started) audioPool.PlayUi("quantum_evacuation_cast_started");
@@ -213,7 +195,7 @@ namespace ElementalLegion.Client.Bootstrap
                     audioPool.PlayWorld("quantum_evacuation_arrived", SoundPoint(frame.BasePosition));
                     audioEvacuationCast = default;
                 }
-                else if (lastAudioEvacuation.TargetSiteId != 0 && current.TargetSiteId == 0 && audioEvacuationCast.Sequence == 0)
+                else if (lastAudioEvacuation.IsCasting && !current.IsCasting && audioEvacuationCast.Sequence == 0 && evacuationCancelCommand == 0)
                     audioPool.PlayUi("quantum_evacuation_interrupted");
             }
             lastAudioEvacuation = current;

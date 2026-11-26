@@ -36,9 +36,11 @@ namespace ElementalLegion.Client.UI
         private readonly Button close;
         private readonly string[] availability = new string[Kinds.Length];
         private readonly WorldInfoCards worldInfo;
-        private readonly Button place;
-        private readonly TMP_Text placeLabel, heading, detail, status;
+        private readonly Button cancel;
+        private readonly TMP_Text cancelLabel, heading, detail, status;
         private readonly Action<BuildingKind, int, int, int> request;
+        private readonly Action reportInsufficientCores;
+        private readonly Action reportBaseLevelLock;
         private readonly Action<string> playUiCue;
         private readonly List<RaycastResult> pointerHits = new List<RaycastResult>();
         private EventSystem pointerSystem;
@@ -61,11 +63,14 @@ namespace ElementalLegion.Client.UI
         internal ConstructionPanel(ObservatoryUi ui, Transform parent, GameRules rules, string[] elements,
             Action<BuildingKind, int, int, int> request, Action upgradeRequested, Action closeRequested = null,
             Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flarePrefab = null,
-            bool tactical = false, Action<string> playUiCue = null)
+            bool tactical = false, Action<string> playUiCue = null, Action<int> demolishFacility = null,
+            Action reportInsufficientCores = null, Action reportBaseLevelLock = null)
         {
             this.ui = ui;
             this.rules = rules;
             this.request = request;
+            this.reportInsufficientCores = reportInsufficientCores;
+            this.reportBaseLevelLock = reportBaseLevelLock;
             this.playUiCue = playUiCue;
             this.tactical = tactical;
             panel = ObservatoryUi.Panel(parent, "Construction", 0, 0, 348, 465, ObservatoryUi.Surface, true);
@@ -89,13 +94,15 @@ namespace ElementalLegion.Client.UI
             AddTowerOptions(ui, elements, ElementGroup.Energy, "에너지 원소");
             detail = ui.Label(panel, "Facility description", "", 14, 12, 267, 324, 64);
             detail.textWrappingMode = TextWrappingModes.Normal;
-            place = ui.Button(panel, "배치 시작", 12, 380, 324, 34, BeginOrCancelPlacement, true);
-            placeLabel = place.GetComponentInChildren<TMP_Text>();
-            placeLabel.fontSize = 15;
+            cancel = ui.Button(panel, "배치 취소", 12, 380, 324, 34, CancelFromButton, true);
+            cancelLabel = cancel.GetComponentInChildren<TMP_Text>();
+            cancelLabel.fontSize = 15;
+            cancel.gameObject.SetActive(false);
             status = ui.Label(panel, "Construction status", "", 13, 12, 421, 324, 34, ObservatoryUi.Accent);
             status.textWrappingMode = TextWrappingModes.Normal;
             if (tactical) BuildTacticalLayout(elements);
-            worldInfo = new WorldInfoCards(ui, (RectTransform)parent, rules, elements, upgradeRequested, upgradeFacility, flarePrefab);
+            worldInfo = new WorldInfoCards(ui, (RectTransform)parent, rules, elements, upgradeRequested, upgradeFacility,
+                flarePrefab, demolishFacility, reportInsufficientCores);
             Layout(348, 465, new Vector2(-16, -70));
             LayoutWorldInfo(348, 465, new Vector2(-16, -70));
             panel.gameObject.SetActive(false);
@@ -133,8 +140,8 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Place((RectTransform)towerOptions[index].transform, Vector2.up, new Vector2(108, -333), new Vector2(width - 120, 31));
             }
             ObservatoryUi.Place(detail.rectTransform, Vector2.up, new Vector2(12, -266), new Vector2(width - 24, 64));
-            ObservatoryUi.Place((RectTransform)place.transform, Vector2.up, new Vector2(12, 72 - height), new Vector2(width - 24, 33));
-            ObservatoryUi.Place(placeLabel.rectTransform, Vector2.up, Vector2.zero, new Vector2(width - 24, 33));
+            ObservatoryUi.Place((RectTransform)cancel.transform, Vector2.up, new Vector2(12, 72 - height), new Vector2(width - 24, 33));
+            ObservatoryUi.Place(cancelLabel.rectTransform, Vector2.up, Vector2.zero, new Vector2(width - 24, 33));
             ObservatoryUi.Place(status.rectTransform, Vector2.up, new Vector2(12, 36 - height), new Vector2(width - 24, 32));
         }
 
@@ -164,7 +171,12 @@ namespace ElementalLegion.Client.UI
 
         internal void SetOpen(bool open)
         {
-            if (!open) { CancelPlacement(); hovered = null; }
+            if (!open)
+            {
+                CancelPlacement();
+                hovered = null;
+                if (tactical) UpdateTacticalElementTip(null);
+            }
             else HideWorldInfo();
             panel.gameObject.SetActive(open);
             if (open)
@@ -208,23 +220,38 @@ namespace ElementalLegion.Client.UI
         {
             if (!selected.HasValue) return false;
             selected = null;
-            placeLabel.text = "배치 시작";
-            status.text = "배치 취소";
+            status.text = "배치를 취소했습니다.";
+            if (tactical) UpdateTacticalElementTip(null);
+            RefreshDetail();
             return true;
         }
 
         private void Select(BuildingKind kind)
         {
-            if (!IsOpen || observation == null) return;
-            if (chosen == kind && selected.HasValue) return;
-            if (chosen != kind)
+            int index = Array.IndexOf(Kinds, kind);
+            if (!IsOpen || observation?.SpatialReady != true || !build[index].IsInteractable() || selected == kind) return;
+            if (!rules.IsBuildingUnlocked(observation.BaseLevel, kind))
             {
-                ClearSelection();
-                chosen = kind;
-                if (!tactical) ui.StyleButton(build[Array.IndexOf(Kinds, kind)], true);
+                reportBaseLevelLock?.Invoke();
+                return;
             }
-            status.text = string.Empty;
+            if (observation.CoreBalance < rules.BuildingCost(kind))
+            {
+                reportInsufficientCores?.Invoke();
+                return;
+            }
+            if (!tactical && chosen != kind)
+            {
+                if (chosen.HasValue) ui.StyleButton(build[Array.IndexOf(Kinds, chosen.Value)]);
+                ui.StyleButton(build[index], true);
+            }
+            chosen = selected = kind;
+            hovered = null;
+            status.text = kind == BuildingKind.Dome
+                ? "좌클릭으로 원시핵에 설치 · 우클릭으로 취소"
+                : "좌클릭으로 설치 · 우클릭으로 취소";
             RefreshDetail();
+            playUiCue?.Invoke("placement_mode_started");
         }
 
         private void ClearSelection()
@@ -235,26 +262,19 @@ namespace ElementalLegion.Client.UI
             hovered = null;
         }
 
-        private void BeginOrCancelPlacement()
+        private void CancelFromButton()
         {
-            if (CancelPlacement()) { playUiCue?.Invoke("menu_cancel_back"); return; }
-            if (!IsOpen || !chosen.HasValue || !place.interactable) return;
-            selected = chosen;
-            playUiCue?.Invoke("placement_mode_started");
-            placeLabel.text = "배치 취소";
-            status.text = selected == BuildingKind.Dome
-                ? "자기권은 본진에 설치됩니다. 전장을 좌클릭해 확정"
-                : "전장 좌클릭으로 배치 · 우클릭 또는 메뉴 키로 취소";
+            if (CancelPlacement()) playUiCue?.Invoke("menu_cancel_back");
         }
 
-        internal void TickPointer(ElementalVisuals visuals, bool inputAllowed, bool worldInfoAllowed = true)
+        internal (CombatCursorIcon Icon, Transform UiTarget) TickPointer(ElementalVisuals visuals, bool inputAllowed, bool worldInfoAllowed = true)
         {
             Mouse mouse = Mouse.current;
             if (!inputAllowed || mouse == null || observation == null || visuals == null)
             {
                 CancelPlacement();
                 HideWorldInfo();
-                return;
+                return (CombatCursorIcon.System, null);
             }
             Vector2 cursor = mouse.position.ReadValue();
             UnityEngine.Camera camera = visuals.TargetCamera;
@@ -264,7 +284,7 @@ namespace ElementalLegion.Client.UI
             bool click = mouse.leftButton.wasPressedThisFrame;
             if (IsOpen)
             {
-                if (!observation.SpatialReady) { CancelPlacement(); return; }
+                if (!observation.SpatialReady) { CancelPlacement(); return (CombatCursorIcon.Default, uiTarget); }
                 visuals.RenderConstructionRange(observation.BasePosition, rules.BuildRadius);
                 BuildingKind? hover = null;
                 if (!selected.HasValue && uiTarget != null && uiTarget.IsChildOf(panel))
@@ -276,16 +296,25 @@ namespace ElementalLegion.Client.UI
                         }
                 if (hover != hovered) { hovered = hover; RefreshDetail(); }
                 if (tactical) UpdateTacticalElementTip(uiTarget);
-                if (selected.HasValue && ray.HasValue) PlaceAtPointer(visuals, selected.Value, ray.Value, click);
-                else if (!selected.HasValue && click && ray.HasValue && worldInfo.ShowClickedBuilding(visuals, observation, cursor, ray.Value))
+                if (!ray.HasValue) return (CombatCursorIcon.Default, uiTarget);
+                if (selected.HasValue) return (PlaceAtPointer(visuals, selected.Value, ray.Value, click), uiTarget);
+                CombatCursorIcon hoveredIcon = WorldInfoCards.PickVisibleTarget(visuals, observation, ray.Value, out BuildingView building, out _);
+                if (click && worldInfo.ShowClickedBuilding(visuals, observation, cursor, building))
+                {
                     SetOpen(false);
+                    hoveredIcon = CombatCursorStyle.ForOwner(building.OwnerId, observation.PlayerId);
+                }
+                return (hoveredIcon, uiTarget);
             }
             else if (worldInfoAllowed)
-                worldInfo.TickPointer(visuals, observation, cursor, ray, uiTarget, click);
+                return (worldInfo.TickPointer(visuals, observation, cursor, ray, uiTarget, click), uiTarget);
             else HideWorldInfo();
+            CombatCursorIcon icon = ray.HasValue
+                ? WorldInfoCards.PickVisibleTarget(visuals, observation, ray.Value, out _, out _) : CombatCursorIcon.Default;
+            return (icon, uiTarget);
         }
 
-        private void PlaceAtPointer(ElementalVisuals visuals, BuildingKind kind, Ray ray, bool confirm)
+        private CombatCursorIcon PlaceAtPointer(ElementalVisuals visuals, BuildingKind kind, Ray ray, bool confirm)
         {
             int cellX = 0, cellZ = 0;
             Vector3 center;
@@ -293,7 +322,7 @@ namespace ElementalLegion.Client.UI
                 center = new Vector3(observation.BasePosition.X, 0, observation.BasePosition.Y);
             else
             {
-                if (!new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance)) return;
+                if (!new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance)) return CombatCursorIcon.BuildBlocked;
                 center = Snap(ray.GetPoint(distance), rules.BuildGridSize, out cellX, out cellZ);
             }
             float radius = rules.BuildingRadius(kind);
@@ -315,23 +344,25 @@ namespace ElementalLegion.Client.UI
                         break;
                     }
                 }
-            if (invalid == null && OverlapsRecallSlots(kind, point, radius + rules.MinimumSeparation * 0.5f, observation.RecallArrivalSlots))
-                invalid = "양자 이동의 귀환 구역과 겹칩니다.";
+            if (invalid == null && observation.RecallSquad != 0 &&
+                OverlapsRecallSlots(kind, point, radius + rules.MinimumSeparation * 0.5f, observation.RecallArrivalSlots))
+                invalid = "양자 이동 시전 중에는 귀환 구역에 배치할 수 없습니다.";
             int element = SelectedTowerElement(kind);
             visuals.RenderConstructionPreview(kind, element, center, radius, rules.TowerRange, invalid == null);
-            if (!confirm) return;
+            if (!confirm) return invalid == null ? CombatCursorIcon.BuildAllowed : CombatCursorIcon.BuildBlocked;
             if (invalid != null)
             {
                 status.text = invalid;
-                return;
+                return CombatCursorIcon.BuildBlocked;
             }
             selected = null;
-            placeLabel.text = "배치 시작";
             status.text = "건설 명령 확인 중…";
+            RefreshDetail();
             request(kind, cellX, cellZ, element);
+            return CombatCursorIcon.Default;
         }
 
-        /// <summary>본인에게 받은 예약 위치만 검사한다. 다른 소유자의 배치 가능 여부는 서버가 판정한다.</summary>
+        /// <summary>본인에게 받은 예약 위치만 검사한다. 귀환 자리의 재배치와 최종 건설은 서버가 판정한다.</summary>
         internal static bool OverlapsRecallSlots(BuildingKind kind, System.Numerics.Vector2 point, float clearance,
             ReadOnlySpan<System.Numerics.Vector2> slots)
         {
@@ -375,7 +406,7 @@ namespace ElementalLegion.Client.UI
 
         private void RefreshControls()
         {
-            if (observation == null || observation.Tick < 0 || observation.BaseLevel <= 0)
+            if (observation == null || !observation.SpatialReady || observation.Tick < 0 || observation.BaseLevel <= 0)
             {
                 previousLevel = -1;
                 foreach (Button button in build) button.interactable = false;
@@ -386,7 +417,7 @@ namespace ElementalLegion.Client.UI
                     for (int index = 0; index < Kinds.Length; index++)
                         SetTacticalCard(index, rules.BuildingCost(Kinds[index]), false, 0, false, false);
                 }
-                RefreshDetail();
+                if (!CancelPlacement()) RefreshDetail();
                 return;
             }
             Array.Clear(counts, 0, counts.Length);
@@ -414,35 +445,36 @@ namespace ElementalLegion.Client.UI
                 bool unlocked = rules.IsBuildingUnlocked(observation.BaseLevel, kind);
                 int limit = kind == BuildingKind.Collector ? rules.CollectorSlots : 1;
                 bool full = isTower ? towers >= slots : counts[index] >= limit;
-                build[index].interactable = unlocked && !full && observation.CoreBalance >= cost;
+                bool lacksCores = observation.CoreBalance < cost;
                 int unlockLevel = unlocked ? 0 : FindUnlockLevel(kind, observation.BaseLevel);
+                build[index].interactable = unlocked ? !full && (!lacksCores || reportInsufficientCores != null)
+                    : unlockLevel > 0 && reportBaseLevelLock != null;
                 availability[index] = !unlocked ? (unlockLevel > 0 ? $"본진 {unlockLevel}단계 해금" : "해금되지 않음") :
                     full ? (isTower ? "위성 슬롯 가득 참" : kind == BuildingKind.Collector ? "포집기 한도 가득 참" : "설치됨") :
-                    observation.CoreBalance < cost ? $"핵 {cost - observation.CoreBalance}개 부족" : null;
+                    lacksCores ? $"핵 {cost - observation.CoreBalance}개 부족" : null;
                 if (tactical) SetTacticalCard(index, cost, !unlocked, unlockLevel,
                     !isTower && kind != BuildingKind.Collector && counts[index] > 0 && unlocked,
-                    unlocked && !full && observation.CoreBalance < cost);
+                    unlocked && !full && lacksCores);
                 else
                 {
-                    string suffix = !unlocked ? " · 잠김" : full ? " · 한도" : observation.CoreBalance < cost ? " · 부족" : string.Empty;
+                    string suffix = !unlocked ? " · 잠김" : full ? " · 한도" : lacksCores ? " · 부족" : string.Empty;
                     buildLabels[index].text = $"{BuildingTooltip.Name(kind)}\n<size=11>{cost}핵{suffix}</size>";
                 }
             }
-            if (selected.HasValue && !build[Array.IndexOf(Kinds, selected.Value)].interactable) CancelPlacement();
+            if (selected.HasValue && availability[Array.IndexOf(Kinds, selected.Value)] != null) CancelPlacement();
             RefreshDetail();
         }
 
         private void RefreshDetail()
         {
+            cancel.gameObject.SetActive(selected.HasValue);
             if (tactical) { RefreshTacticalDetail(); return; }
-            place.gameObject.SetActive(chosen.HasValue);
             for (int index = 0; index < towerOptions.Length; index++)
             {
                 bool show = chosen == (index == (int)ElementGroup.Nature ? BuildingKind.NatureTower : BuildingKind.EnergyTower);
                 towerOptions[index].gameObject.SetActive(show);
                 towerOptionLabels[index].gameObject.SetActive(show);
             }
-            place.interactable = chosen.HasValue && build[Array.IndexOf(Kinds, chosen.Value)].interactable;
             BuildingKind? item = selected ?? hovered ?? chosen;
             if (!item.HasValue) { detail.text = "시설을 고르면 건설 조건을 확인할 수 있습니다. 원시핵을 클릭하면 레벨을 올릴 수 있습니다."; return; }
             BuildingKind kind = item.Value;

@@ -71,6 +71,52 @@ namespace ElementalLegion.Client.Tests
 
         [TestCase(MigrationPhase.Recovering)]
         [TestCase(MigrationPhase.Resyncing)]
+        public void RecoveredMovementWaitsForTheReadyStateAndStopsOnlyRestoredDirectionOrders(MigrationPhase phase)
+        {
+            var document = new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
+                "Packages/com.elementallegion.shared/Data/gamedata.json").text);
+            var rules = new GameRules(document);
+            var settings = new NetworkSettings(document);
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            using var connection = new ClientConnection(rules, settings);
+            try
+            {
+                var hud = root.GetComponentInChildren<CombatHud>(true);
+                hud.Configure(document, rules);
+                hud.BuildObservatory(new ObservatoryUi(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(
+                    "Assets/_Project/Settings/UI/LegionUiSDF.asset")), rules, root.GetComponent<ElementalVisuals>());
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+                Set(bootstrap, "rules", rules);
+                Set(bootstrap, "settings", settings);
+                Set(bootstrap, "connection", connection);
+                var controls = (SquadControlState)typeof(ClientBootstrap).GetField("squadControl", PrivateInstance).GetValue(bootstrap);
+                controls.NextDirect(true, out _);
+                var orders = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", PrivateInstance).GetValue(connection.Gameplay.State);
+                orders[1] = new SquadView(2, new Point(100), Point.UnitX, Point.UnitX, default, SquadOrderKind.MoveDir, 4, 1, 0, 0);
+                orders[2] = new SquadView(3, new Point(100), Point.UnitY, Point.UnitY, new Point(110), SquadOrderKind.MoveTo, 5, 1, 0, 0);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", PrivateInstance).GetValue(connection);
+                var migrate = typeof(ClientBootstrap).GetMethod("OnMigration", PrivateInstance);
+                migrate.Invoke(bootstrap, new object[] { new HostMigrationNotice(phase, 1, 100, false, "fixture") });
+                Assert.That(writer.Length, Is.Zero, "이동 요청은 서버 연결이 복구되기 전에 보내지 않습니다.");
+
+                migrate.Invoke(bootstrap, new object[] { new HostMigrationNotice(MigrationPhase.None, 1, 100, false, "fixture") });
+                var tick = typeof(ClientBootstrap).GetMethod("TickMovement", PrivateInstance);
+                tick.Invoke(bootstrap, new object[] { Point.Zero, rules.DeltaTime });
+                Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var stop), Is.True);
+                Assert.That(stop.Kind, Is.EqualTo(CommandKind.MoveDir));
+                Assert.That(stop.SquadMask, Is.EqualTo(2), "기존 지점 이동을 정지하지 않습니다.");
+                Assert.That(stop.Direction, Is.EqualTo(Point.Zero));
+            }
+            finally
+            {
+                Set(bootstrap, "connection", null);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(MigrationPhase.Recovering)]
+        [TestCase(MigrationPhase.Resyncing)]
         public void MigrationKeepsOnlyTheLastObservedUnitsOnScreen(MigrationPhase phase)
         {
             var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");

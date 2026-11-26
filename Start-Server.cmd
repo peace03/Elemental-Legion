@@ -2,9 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 title Elemental Legion Server
 pushd "%~dp0"
-set "menuArgument="
-if "%~1"=="" set "menuArgument=-SelectScenario"
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0client\Tools\Start-Server.ps1" -ReportNetwork -ReportGameplay %menuArgument% %*
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0client\Tools\Start-Server.ps1" %*
 set "serverExitCode=%errorlevel%"
 popd
 echo.

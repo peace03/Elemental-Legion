@@ -35,10 +35,11 @@ namespace ElementalLegion.Client.Legion
         // 셰이더가 생성하는 상자의 반쪽 크기다. CPU 컬링 범위도 여기에 맞춘다.
         private const float SpaceFacilityHalfWidth = 1.12f;
         private const float SpaceFacilityHalfHeight = 1.32f;
+        // 절차형 수호 위성의 수정 꼭대기 높이다. SpaceFacilitySatelliteShapes의 GuardianCrystal을 따른다.
+        private const float SpaceTowerCrystalTip = .745f;
         private static readonly int SpaceCenterRadius = Shader.PropertyToID("_FacilityCenterRadius");
         private static readonly int SpaceSettings = Shader.PropertyToID("_FacilitySettings");
         private static readonly int SpaceKind = Shader.PropertyToID("_FacilityKind");
-        private static readonly int SpaceTeam = Shader.PropertyToID("_FacilityTeam");
         private static readonly int SpaceElement = Shader.PropertyToID("_FacilityElement");
         private static readonly int SpaceActivity = Shader.PropertyToID("_FacilityActivity");
         private static readonly int SpaceSurfaceState = Shader.PropertyToID("_SpaceSurfaceState");
@@ -121,14 +122,17 @@ namespace ElementalLegion.Client.Legion
             bottom = SpaceFacilityHalfHeight * radius;
         }
 
+        private float SpaceTowerCrystalHeight(BuildingKind kind, float visualRadius, float modelTop) =>
+            TryGetSpaceFacilityModel(kind, out _) ? modelTop : SpaceTowerCrystalTip * visualRadius;
+
         private void DrawSpaceFacilityModel(FacilityModelCatalog.Model model, Vector3 center, float radius,
-            float seconds, Color team, float opacity, bool active, int element, float pulse)
+            float seconds, Color team, float opacity, bool active, int element, float pulse, bool placementPreview, Quaternion rotation,
+            float surfacePhase)
         {
             var properties = spaceFacilityMeshProperties;
             properties.Clear();
-            var overlay = team.linear;
-            overlay.a = active ? 0 : .62f;
-            properties.SetVector(TeamColor, overlay);
+            SetFacilityRotation(properties, rotation);
+            properties.SetColor(placementPreview ? FacilityPreviewColor : FacilityBodyColor, team);
             properties.SetFloat(Opacity, opacity);
             Color emission = Color.clear;
             if (active && model.Kind == BuildingKind.Collector)
@@ -136,18 +140,17 @@ namespace ElementalLegion.Client.Legion
             else if (active && IsTower(model.Kind) && ValidElement(element))
                 emission = profiles[element].Tint.linear * .18f;
 
-            center.y = SpaceFacilityVisualY(center.x, center.z, seconds);
-            float phase = Mathf.Repeat(center.x * .041f + center.z * .027f, 1f);
-            properties.SetVector(SpaceSurfaceState, new Vector4(seconds, active ? 1 : 0, phase, pulse));
+            properties.SetVector(SpaceSurfaceState, new Vector4(seconds, active ? 1 : 0, surfacePhase, pulse));
             properties.SetVector(SpaceSurfaceAnchor, new Vector4(center.x, center.y, center.z, 1 / radius));
             if (active && IsTower(model.Kind) && ValidElement(element))
                 properties.SetColor(SpaceSurfaceCoreTint, SpaceFacilityEnergyColor(model, element));
             properties.SetVector(FacilityEmission, emission);
-            properties.SetVector(FacilityEmissionCenter,
-                new Vector4(center.x, center.y + radius * .16f, center.z, radius * .62f));
+            Vector3 up = rotation * Vector3.up;
+            properties.SetVector(FacilityEmissionCenter, FacilityAnchor(center, up, radius * .16f, radius * .62f));
             float scale = SpaceModelScale(model, radius);
-            center.y -= model.Height * scale * .5f;
-            Matrix4x4 placement = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * scale);
+            // 카탈로그 메시의 원점은 밑면이지만 부유 시설과 부착 효과는 모델 중심을 공유한다.
+            Vector3 origin = center - up * (model.Height * scale * .5f);
+            Matrix4x4 placement = Matrix4x4.TRS(origin, rotation, Vector3.one * scale);
             foreach (var part in model.Parts)
                 DrawOne(part.Mesh, part.Material, placement * part.LocalMatrix, properties, part.Submesh);
         }
@@ -163,30 +166,45 @@ namespace ElementalLegion.Client.Legion
         }
 
         private void DrawSpaceFacility(BuildingKind kind, Vector3 center, float radius, float seconds,
-            Color team, float opacity, bool active, int element, float pulse = 0)
+            Color team, float opacity, bool active, int element, float pulse = 0, bool placementPreview = false,
+            QuantumTransform warp = default)
         {
             if (radius <= 0 || opacity <= 0) return;
-            radius = SpaceFacilityVisualRadius(kind, radius);
+            radius = warp.TransformSize(SpaceFacilityVisualRadius(kind, radius));
+            Quaternion rotation = warp.TransformRotation(FacilityRotation(kind));
             bool modeled = TryGetSpaceFacilityModel(kind, out var model);
             bool accents = modeled && active && spaceFacilityAccents != null
                 && kind is BuildingKind.Collector or BuildingKind.EnergyForge or BuildingKind.NatureTower or BuildingKind.EnergyTower;
+            Vector3 floatingCenter = center;
+            if (modeled || warp.Active)
+            {
+                floatingCenter.y = SpaceFacilityVisualY(center.x, center.z, seconds);
+                floatingCenter = warp.TransformPoint(floatingCenter);
+            }
             if (modeled)
             {
-                DrawSpaceFacilityModel(model, center, radius, seconds, team, opacity, active, element, pulse);
+                float phase = Mathf.Repeat(center.x * .041f + center.z * .027f, 1f);
+                DrawSpaceFacilityModel(model, floatingCenter, radius, seconds, team, opacity, active, element, pulse,
+                    placementPreview, rotation, phase);
                 if (kind != BuildingKind.NatureForge && kind != BuildingKind.Base && !accents) return;
             }
             center.y = spaceFacilityHeight;
+            // 철수 중에는 원래 위치의 부유 운동까지 변환했다. 셰이더에서 새 위치의 위상을 다시 적용하지 않는다.
+            float hoverAmplitude = warp.Active ? 0f : SpaceHoverAmplitude;
+            if (warp.Active) center = floatingCenter;
             var properties = spaceFacilityProperties;
+            SetFacilityRotation(properties, rotation);
             properties.SetVector(SpaceCenterRadius, new Vector4(center.x, center.y, center.z, radius));
-            properties.SetVector(SpaceSettings, new Vector4(seconds, SpaceHoverAmplitude, SpaceHoverPeriod, opacity));
+            properties.SetVector(SpaceSettings, new Vector4(seconds, hoverAmplitude, SpaceHoverPeriod, opacity));
             properties.SetFloat(SpaceKind, (float)kind);
-            properties.SetVector(SpaceTeam, team.linear);
+            properties.SetColor(FacilityBodyColor, placementPreview ? Color.clear : team);
+            properties.SetColor(FacilityPreviewColor, placementPreview ? team : Color.clear);
             Color core = ValidElement(element) ? profiles[element].Tint : new Color(.68f, .44f, 1);
             properties.SetVector(SpaceElement, core.linear);
             var activity = new Vector4(active ? 1 : 0, pulse, element >= 0 && element == lightningIndex ? 1 : 0, 0);
 
-            var extent = new Vector3(SpaceFacilityHalfWidth * radius,
-                SpaceFacilityHalfHeight * radius + SpaceHoverAmplitude, SpaceFacilityHalfWidth * radius);
+            var extent = RotatedExtents(rotation, new Vector3(SpaceFacilityHalfWidth, SpaceFacilityHalfHeight, SpaceFacilityHalfWidth) * radius);
+            extent.y += hoverAmplitude;
             bool dome = kind == BuildingKind.Dome;
             var render = new RenderParams(dome ? spaceFacilityShield : spaceFacilityBody)
             {

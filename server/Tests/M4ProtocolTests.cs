@@ -519,7 +519,7 @@ public sealed class M4ProtocolTests
     }
 
     [Fact]
-    public void UdpBuildAndUpgradeOnlyPublishResultsToTheOwner()
+    public void UdpBuildUpgradeAndDemolitionOnlyPublishResultsToTheOwner()
     {
         var data = GameRulesTests.Data();
         var rules = new GameRules(data);
@@ -564,6 +564,14 @@ public sealed class M4ProtocolTests
         Assert.Equal(FacilityUpgradeBranch.B, upgraded.UpgradeBranch);
         Assert.Equal(1, upgraded.UpgradeRank);
         Assert.Equal(before - upgrade.Cost, first.Gameplay.State.CoreBalance);
+
+        long paid = (long)rules.BuildingCost(BuildingKind.NatureForge) + upgrade.Cost;
+        long refund = (long)decimal.Floor(paid * rules.DemolitionRefundRatio);
+        first.SendDemolish(4, upgraded.Id);
+        Pump(() => applied.Count == 4 && second.Gameplay.State.Tick >= first.Gameplay.State.Tick, host, first, second);
+        Assert.Equal(4UL, applied[^1]);
+        Assert.DoesNotContain(first.Gameplay.State.Buildings.ToArray(), building => building.Id == upgraded.Id);
+        Assert.Equal(before - upgrade.Cost + refund, first.Gameplay.State.CoreBalance);
         Assert.Empty(other);
     }
 

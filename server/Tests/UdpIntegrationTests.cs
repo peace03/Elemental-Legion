@@ -102,6 +102,60 @@ public sealed class UdpIntegrationTests
     }
 
     [Fact]
+    public void WholeBaseEvacuationAndCancellationStayPrivateOverUdp()
+    {
+        var data = GameRulesTests.Data();
+        var rules = new GameRules(data);
+        var settings = new NetworkSettings(data);
+        using var host = new UdpGameServer(rules, settings, "m3-demo");
+        host.Start(0);
+        using var first = new ClientConnection(rules, settings);
+        using var second = new ClientConnection(rules, settings);
+        bool secondSawAnotherCast = false;
+        bool cancellationConfirmed = false;
+        first.GameplayReceived += frame => cancellationConfirmed |= HasCancellation(frame);
+        second.GameplayReceived += frame => secondSawAnotherCast |= frame.Evacuation.IsCasting || frame.Evacuation.Used || HasCancellation(frame);
+        first.Connect("127.0.0.1", host.Port, rules.StartingElements[0]);
+        second.Connect("127.0.0.1", host.Port, rules.StartingElements[1]);
+        Pump(() => first.Gameplay.State.SpatialReady && second.Gameplay.State.SpatialReady, host, first, second);
+        Vector2 origin = first.Gameplay.State.BasePosition;
+        var facilities = first.Gameplay.State.Buildings.ToArray().Where(building => building.OwnerId == first.PlayerId)
+            .ToDictionary(building => building.Id, building => building.Position);
+        Assert.True(facilities.Count > 1);
+
+        first.SendEvacuate(1);
+        Pump(() => first.Gameplay.State.Evacuation.IsCasting, host, first, second);
+        first.SendCancelEvacuation(2);
+        Pump(() => cancellationConfirmed && !first.Gameplay.State.Evacuation.IsCasting, host, first, second);
+        Assert.False(first.Gameplay.State.Evacuation.Used);
+        Assert.Equal(origin, first.Gameplay.State.BasePosition);
+
+        first.SendEvacuate(3);
+        Pump(() => first.Gameplay.State.Evacuation.IsCasting, host, first, second);
+        long endTick = first.Gameplay.State.Evacuation.EndTick;
+        Assert.Equal(origin, first.Gameplay.State.BasePosition);
+        Pump(() => first.Gameplay.State.Evacuation.Used && second.Gameplay.State.Tick >= endTick, host, first, second);
+        GameplayFrame completed = first.Gameplay.State;
+        Assert.False(completed.Evacuation.IsCasting);
+        Assert.True(completed.Tick >= endTick);
+        Vector2 move = completed.BasePosition - origin;
+        Assert.True(move.Length() >= rules.EvacuationMinimumDistance);
+        var relocated = completed.Buildings.ToArray().Where(building => building.OwnerId == first.PlayerId).ToArray();
+        Assert.Equal(facilities.Keys.Order(), relocated.Select(building => building.Id).Order());
+        foreach (BuildingView building in relocated)
+            Assert.True(Vector2.DistanceSquared(facilities[building.Id] + move, building.Position) < .0001f);
+        Assert.False(secondSawAnotherCast);
+
+        static bool HasCancellation(GameplayFrame frame)
+        {
+            foreach (var entry in frame.Events)
+                if (entry.Data.Kind == SimEventKind.CommandApplied && entry.Data.Detail == (int)CommandKind.CancelEvacuation && entry.Data.Sequence == 2)
+                    return true;
+            return false;
+        }
+    }
+
+    [Fact]
     public void SimultaneousFreshUdpConnectionsReceiveDistinctSafeStarts()
     {
         var rules = GameRulesTests.Rules();

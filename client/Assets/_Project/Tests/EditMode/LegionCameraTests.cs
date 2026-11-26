@@ -373,6 +373,56 @@ namespace ElementalLegion.Client.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        [Test]
+        public void EdgeScrollPinsTheViewAndRecenteringWaitsForThePointerToLeaveTheEdge()
+        {
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var camera = root.GetComponentInChildren<LegionCamera>(true);
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text)).ForRoom(2);
+                camera.ConfigureVision(rules);
+                camera.View.pixelRect = new Rect(60, 40, 800, 450);
+                var origin = new WorldPoint(100, 100);
+                camera.SnapFollow(origin, origin);
+                var lateUpdate = typeof(LegionCamera).GetMethod("LateUpdate", flags);
+                var right = new Vector2(858, 265);
+                var inside = new Vector2(460, 265);
+
+                void Move(Vector2 pointer, float seconds, bool overUi = false)
+                {
+                    camera.ScrollAtEdge(pointer, overUi, seconds);
+                    lateUpdate.Invoke(camera, null);
+                }
+
+                Move(right, .25f, overUi: true);
+                AssertCenter(camera, origin);
+                Move(new Vector2(861, 265), .25f);
+                AssertCenter(camera, origin);
+                Move(right, .25f);
+                var first = new WorldPoint(145, 100);
+                AssertCenter(camera, first);
+                camera.Follow(new WorldPoint(115, 110), new WorldPoint(115, 110));
+                Move(inside, 1);
+                AssertCenter(camera, first);
+
+                Move(new Vector2(858, 488), 20);
+                AssertCenter(camera, new WorldPoint(rules.MapSize, rules.MapSize));
+                Move(new Vector2(62, 42), 20);
+                AssertCenter(camera, WorldPoint.Zero);
+                var selected = new WorldPoint(220, 170);
+                camera.SnapFollow(selected, selected);
+                Move(right, .25f);
+                AssertCenter(camera, selected);
+                Move(inside, .25f);
+                Move(right, .25f);
+                AssertCenter(camera, selected + new WorldPoint(45, 0));
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         private static void AssertCenter(LegionCamera camera, WorldPoint expected)
         {
             Ray ray = camera.View.ViewportPointToRay(new Vector3(.5f, .5f));

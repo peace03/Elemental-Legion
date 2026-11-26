@@ -21,7 +21,8 @@ namespace ElementalLegion.Client.UI
         private readonly ObservatoryUi motionSource;
         private bool reduceMotion;
         internal bool MenuPresentation { get; set; }
-        internal Action<string> MenuCue { get; set; }
+        // 두 번째 값은 버튼을 눌러 발생한 소리인지 나타낸다.
+        internal Action<string, bool> MenuCue { get; set; }
         internal bool ReduceMotion
         {
             get => motionSource?.ReduceMotion ?? reduceMotion;
@@ -257,7 +258,7 @@ namespace ElementalLegion.Client.UI
             var button = rect.gameObject.AddComponent<SolarFlarePreviewButton>();
             SetupButton(button, rect, caption, width, height, primary);
             bool menu = IsMenuControl(parent);
-            button.Pressed = menu && pressed != null ? point => { if (cue != null) MenuCue?.Invoke(cue); pressed(point); } : pressed;
+            button.Pressed = menu && pressed != null ? point => { if (cue != null) MenuCue?.Invoke(cue, true); pressed(point); } : pressed;
             if (pressed != null) button.onClick.AddListener(() => button.Pressed(button.ScreenCenter));
             return button;
         }
@@ -267,7 +268,7 @@ namespace ElementalLegion.Client.UI
 
         private void AddMenuButtonCue(Transform parent, UnityEngine.UI.Button button, string cue)
         {
-            if (cue != null && IsMenuControl(parent)) button.onClick.AddListener(() => MenuCue?.Invoke(cue));
+            if (cue != null && IsMenuControl(parent)) button.onClick.AddListener(() => MenuCue?.Invoke(cue, true));
         }
 
         private void SetupButton(UnityEngine.UI.Button button, RectTransform rect, string caption, float width, float height, bool primary)
@@ -325,7 +326,7 @@ namespace ElementalLegion.Client.UI
             dropdown.AddOptions(new System.Collections.Generic.List<string>(options));
             dropdown.SetValueWithoutNotify(value);
             dropdown.RefreshShownValue();
-            if (IsMenuControl(parent)) dropdown.onValueChanged.AddListener(_ => MenuCue?.Invoke("menu_selection_changed"));
+            if (IsMenuControl(parent)) dropdown.onValueChanged.AddListener(_ => MenuCue?.Invoke("menu_selection_changed", false));
             StyleControl(dropdown);
             Transform arrow = root.transform.Find("Arrow");
             if (arrow != null)

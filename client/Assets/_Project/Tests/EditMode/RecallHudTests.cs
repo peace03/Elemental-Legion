@@ -140,13 +140,53 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void ConstructionPreviewRejectsOwnReservedSlotAndAllowsClearSpaceAndDome()
+        public void RecallSlotCollisionAllowsClearSpaceAndDome()
         {
             var slots = new[] { new WorldPoint(20, 20) };
             Assert.That(ConstructionPanel.OverlapsRecallSlots(BuildingKind.Collector, new WorldPoint(20, 20), 2, slots), Is.True);
             Assert.That(ConstructionPanel.OverlapsRecallSlots(BuildingKind.Collector, new WorldPoint(22, 20), 2, slots), Is.False);
             Assert.That(ConstructionPanel.OverlapsRecallSlots(BuildingKind.Collector, new WorldPoint(30, 20), 2, slots), Is.False);
             Assert.That(ConstructionPanel.OverlapsRecallSlots(BuildingKind.Dome, new WorldPoint(20, 20), 2, slots), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConstructionOverOwnRecallSlotCanBeSubmittedOnlyOutsideACast(bool isCasting)
+        {
+            var basePosition = new WorldPoint(100, 100);
+            float clearance = rules.BaseRadius + rules.BuildingRadius(BuildingKind.Collector);
+            int cellX = Mathf.CeilToInt((basePosition.X + clearance) / rules.BuildGridSize);
+            int cellZ = Mathf.RoundToInt(basePosition.Y / rules.BuildGridSize);
+            var position = new WorldPoint(cellX * rules.BuildGridSize, cellZ * rules.BuildGridSize);
+            var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
+            buildings[0] = new BuildingView(1, 1, BuildingKind.Base, basePosition, rules.BaseRadius);
+            typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 1);
+            var slots = (WorldPoint[])typeof(GameplayFrame).GetField("RecallSlotBuffer", Hidden).GetValue(frame);
+            slots[0] = position;
+            typeof(GameplayFrame).GetField("RecallSlotCount", Hidden).SetValue(frame, 1);
+            Set("BasePosition", basePosition);
+            Set("RecallSquad", isCasting ? (byte)1 : (byte)0);
+            Set("RecallEndTick", isCasting ? 160L : 0L);
+            hud.Apply(frame);
+
+            int requests = 0;
+            hud.BuildRequested += (kind, x, z, element) =>
+            {
+                Assert.That(kind, Is.EqualTo(BuildingKind.Collector));
+                Assert.That((x, z, element), Is.EqualTo((cellX, cellZ, -1)));
+                requests++;
+            };
+            var panel = Field<ConstructionPanel>("construction");
+            var ray = new Ray(new Vector3(position.X, 10, position.Y), Vector3.down);
+            MethodInfo place = typeof(ConstructionPanel).GetMethod("PlaceAtPointer", Hidden);
+            var visuals = root.GetComponent<ElementalVisuals>();
+            Assert.That(place.Invoke(panel, new object[] { visuals, BuildingKind.Collector, ray, false }),
+                Is.EqualTo(isCasting ? CombatCursorIcon.BuildBlocked : CombatCursorIcon.BuildAllowed));
+            place.Invoke(panel, new object[] { visuals, BuildingKind.Collector, ray, true });
+
+            Assert.That(requests, Is.EqualTo(isCasting ? 0 : 1));
+            var status = (TMP_Text)typeof(ConstructionPanel).GetField("status", Hidden).GetValue(panel);
+            Assert.That(status.text, Does.Contain(isCasting ? "시전 중" : "건설 명령 확인 중"));
         }
 
         [Test]

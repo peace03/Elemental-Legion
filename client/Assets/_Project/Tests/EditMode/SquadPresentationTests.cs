@@ -109,21 +109,22 @@ namespace ElementalLegion.Client.Tests
                 visuals.Observe(frame);
                 SetFrame(frame, 21, 0, 0, 50);
                 visuals.Observe(frame);
-                var until = typeof(ElementalVisuals).GetField("arrivalUntil", BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.That((float)until.GetValue(visuals), Is.GreaterThan(0));
+                var arriving = typeof(ElementalVisuals).GetField("recallArrivingSquad", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That((byte)arriving.GetValue(visuals), Is.EqualTo(1));
                 SetFrame(frame, 5, 0, 0, 50);
                 visuals.Observe(frame);
-                Assert.That((float)until.GetValue(visuals), Is.Zero);
+                Assert.That((byte)arriving.GetValue(visuals), Is.Zero);
                 visuals.Clear();
                 SetFrame(frame, 21, 0, 0, 50);
                 visuals.Observe(frame);
-                Assert.That((float)until.GetValue(visuals), Is.Zero);
+                Assert.That((byte)arriving.GetValue(visuals), Is.Zero);
             }
             finally { Object.DestroyImmediate(go); }
         }
 
         private static void SetFrame(GameplayFrame frame, long tick, byte squad, long end, long ready)
         {
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.SpatialReady)).SetValue(frame, true);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.Tick)).SetValue(frame, tick);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.RecallSquad)).SetValue(frame, squad);

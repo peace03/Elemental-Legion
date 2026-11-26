@@ -10,7 +10,7 @@ namespace ElementalLegion.Client.Legion
         private float rememberedBuildingOpacity = .65f;
         private readonly Plane[] rememberedFrustum = new Plane[6];
         private BuildingMemory buildingMemory;
-        private MaterialPropertyBlock rememberedFacility, rememberedSilhouette;
+        private MaterialPropertyBlock rememberedFacility, rememberedSilhouette, rememberedEffect;
 
         internal void SetBuildingMemory(BuildingMemory memory) => buildingMemory = memory;
 
@@ -23,16 +23,13 @@ namespace ElementalLegion.Client.Legion
         internal bool TryHoverRememberedBuilding(Ray ray, out RememberedBuilding hovered)
         {
             hovered = default;
-            if (buildingMemory == null || ray.direction.y >= 0 ||
-                !new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float ground)) return false;
-            var direction = new Vector2(ray.direction.x, ray.direction.z);
-            float horizontalSquared = direction.sqrMagnitude;
+            if (buildingMemory == null || ray.direction.y >= 0) return false;
             float nearest = float.PositiveInfinity;
             foreach (RememberedBuilding record in buildingMemory.Records)
             {
                 BuildingView building = record.Building;
                 if (!buildingMemory.IsVisible(building.Id) &&
-                    TryPickBuilding(building, ray, ground, direction, horizontalSquared, hovered.Building.Kind, ref nearest))
+                    TryPickBuilding(building, ray, hovered.Building.Kind, ref nearest))
                     hovered = record;
             }
             return hovered.Building.Id != 0;
@@ -49,6 +46,9 @@ namespace ElementalLegion.Client.Legion
                 rememberedFacility = new MaterialPropertyBlock();
                 rememberedFacility.SetFloat("_EmissionStrength", 0);
                 rememberedFacility.SetFloat("_ReflectionStrength", 0);
+                rememberedEffect = Spectral(rememberedBuildingOpacity);
+                rememberedEffect.SetFloat("_EmissionStrength", 0);
+                rememberedEffect.SetFloat("_ReflectionStrength", 0);
                 rememberedSilhouette = Spectral(rememberedBuildingOpacity);
                 rememberedSilhouette.SetFloat("_EmissionStrength", 0);
                 rememberedSilhouette.SetFloat("_ReflectionStrength", 0);
@@ -66,32 +66,38 @@ namespace ElementalLegion.Client.Legion
                 else if (building.IsUnderConstruction) opacity = Mathf.Min(opacity, unfinishedOpacity);
                 if (useSpace)
                 {
-                    DrawSpaceFacility(building.Kind, center, building.Radius, seconds, tint, opacity, false, building.TowerElement);
+                    DrawSpaceFacility(building.Kind, center, building.Radius, seconds, FacilityOwnerTint(tint), opacity, false, building.TowerElement);
                     continue;
                 }
 
-                float height = VisualBuildingHeight(building) + building.Radius;
-                var bounds = new Bounds(center + Vector3.up * (height * .5f),
-                    new Vector3(building.Radius * 2, height, building.Radius * 2));
+                float height = GroundFacilityTop(building) + building.Radius;
+                Quaternion rotation = FacilityRotation(building.Kind);
+                Vector3 extents = new Vector3(building.Radius, height * .5f, building.Radius);
+                var bounds = new Bounds(center + rotation * (Vector3.up * extents.y), RotatedExtents(rotation, extents) * 2);
                 if (!GeometryUtility.TestPlanesAABB(rememberedFrustum, bounds)) continue;
-                rememberedFacility.SetColor(TeamColor, tint);
+                rememberedFacility.SetColor(FacilityBodyColor, FacilityOwnerTint(tint));
                 rememberedFacility.SetFloat(Opacity, opacity);
                 rememberedSilhouette.SetColor(BaseColor, tint);
-                rememberedSilhouette.SetColor(SecondColor, tint);
+                rememberedSilhouette.SetColor(SecondColor, Color.black);
                 rememberedSilhouette.SetFloat(Opacity, opacity);
 
+                rememberedEffect.SetFloat(Opacity, opacity);
                 bool dome = building.Kind == BuildingKind.Dome;
-                if (dome || !DrawFacility(building.Kind, center, building.Radius, rememberedFacility, false))
-                    DrawOne(dome ? domeMesh : crystal, profiles[lightIndex].Body,
+                if (dome)
+                {
+                    DrawOne(domeMesh, profiles[lightIndex].Body, BuildingModel(building.Kind, center, building.Radius), rememberedEffect);
+                }
+                else if (!DrawFacility(building.Kind, center, building.Radius, rememberedFacility, false))
+                    DrawOne(crystal, profiles[lightIndex].Body,
                         BuildingModel(building.Kind, center, building.Radius), rememberedSilhouette);
                 if (IsTower(building.Kind) && !building.IsUnderConstruction && ValidElement(building.TowerElement))
                 {
                     var profile = profiles[building.TowerElement];
-                    DrawOne(profile.Mesh, profile.Body, TowerElementPose(building, center, 0, out _), rememberedSilhouette);
+                    DrawOne(profile.Mesh, profile.Body, TowerElementPose(building, center, 0, out _), rememberedEffect);
                 }
-                rememberedSilhouette.SetFloat(Opacity, Mathf.Clamp01(rememberedBuildingOpacity));
+                rememberedEffect.SetFloat(Opacity, Mathf.Clamp01(rememberedBuildingOpacity));
                 DrawOne(ring, profiles[lightIndex].Body, Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * building.Radius),
-                    rememberedSilhouette);
+                    rememberedEffect);
             }
         }
     }

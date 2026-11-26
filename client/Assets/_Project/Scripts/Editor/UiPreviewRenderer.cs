@@ -311,10 +311,7 @@ namespace ElementalLegion.Client.Editor
                 {
                     BuildingTooltip shown = ShowBattlefieldCard(page, hud, skin, battlefieldFrame, rules, names, out BuildingView selected);
                     if (shown != null)
-                    {
-                        Vector3 world = new Vector3(selected.Position.X, visuals.VisualBuildingHeight(selected), selected.Position.Y);
-                        shown.Project(battlefieldCamera, world);
-                    }
+                        shown.Project(battlefieldCamera, visuals.VisualBuildingTop(selected));
                     foreach (Transform child in hud.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 31;
                 }
                 if (tooltipPreview != null)
@@ -495,8 +492,8 @@ namespace ElementalLegion.Client.Editor
                 case "AlertOverlap":
                     hud.SetBattlefieldLayout(WorldMapLayout.Create(rules));
                     typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.Evacuation)).SetValue(frame,
-                        new EvacuationView(1, frame.Tick + rules.SiegeWarningTicks, frame.Tick + rules.SiegeWarningTicks,
-                            0, 0, false));
+                        new EvacuationView(frame.Tick + rules.SiegeWarningTicks, frame.Tick + rules.DefenseAlarmRepeatTicks,
+                            0, false));
                     hud.ObserveEvacuation(frame);
                     hud.ShowBaseUnderAttack(Time.unscaledTimeAsDouble);
                     break;

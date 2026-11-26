@@ -21,7 +21,7 @@ public sealed class M4EcologyTests
         {
             GameRules scaled = rules.ForRoom(players);
             Assert.True(scaled.MapSize >= previousSize);
-            Assert.Equal(Math.Min(rules.MapSize, (float)Math.Round(720 * Math.Sqrt(players / 2.0))), scaled.MapSize);
+            Assert.Equal(Math.Min(rules.MapSize, (float)Math.Round(600 * Math.Sqrt(players / 2.0))), scaled.MapSize);
             Assert.Equal(rules.DataHash, scaled.DataHash);
             var room = new NetworkWorld(scaled, settings);
             int groups = OpeningRouteTests.Snapshot(room.World)["Ecology"]!["Groups"]!.Count();

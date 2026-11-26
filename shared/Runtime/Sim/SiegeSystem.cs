@@ -43,6 +43,8 @@ namespace ElementalLegion.Shared.Sim
         internal static void Attack(WorldState world, UnitState source, BuildingState target, float damage)
         {
             if (IsProtected(world, target.OwnerId)) return;
+            if (damage > 0 && target.Health > 0 && source.OwnerId != target.OwnerId)
+                SquadSystem.RecordCombat(world, source);
             BreakProtection(world, source.OwnerId, target.OwnerId);
             PlayerState defender = world.PlayerById[target.OwnerId];
             float remaining = damage;

@@ -74,8 +74,7 @@ namespace ElementalLegion.Shared.Sim
                     Element = command.Element, BuildingKind = command.BuildingKind, CellX = command.CellX,
                     CellZ = command.CellZ, TowerElement = command.TowerElement, TrainingOrderId = command.TrainingOrderId,
                     SquadMask = command.SquadMask, FromSquad = command.FromSquad, TargetSquad = command.TargetSquad, Count = command.Count,
-                    BuildingId = command.BuildingId, UpgradeBranch = command.UpgradeBranch, TargetRank = command.TargetRank,
-                    EvacuationSiteId = command.EvacuationSiteId
+                    BuildingId = command.BuildingId, UpgradeBranch = command.UpgradeBranch, TargetRank = command.TargetRank
                 };
             }
             return result;
@@ -181,16 +180,24 @@ namespace ElementalLegion.Shared.Sim
                 PlayerState player = state.PlayerById[saved.Player];
                 previous.TryGetValue(saved.Player, out ulong last);
                 WorldCheckpoint.Check(player.GhostEndTick == 0 && saved.Sequence > last && saved.Sequence <= player.LastSequence &&
-                    saved.Kind >= CommandKind.MoveDir && saved.Kind <= CommandKind.Evacuate, "승계 명령 순번");
+                    saved.Kind >= CommandKind.MoveDir && saved.Kind <= CommandKind.CancelEvacuation, "승계 명령 순번");
                 SimCommand command = saved.Command();
                 WorldCheckpoint.Check(SquadSystem.ValidIntent(state, command), "승계 분대 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.MoveDir || Finite(saved.Direction), "승계 이동 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.Train || state.Rules.TryElementIndex(saved.Element, out _), "승계 양성 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.Build || ConstructionSystem.ValidIntent(state.Rules, command), "승계 건설 명령");
-                WorldCheckpoint.Check(saved.Kind == CommandKind.UpgradeFacility ? ConstructionSystem.ValidUpgradeIntent(command) :
-                    saved.BuildingId == 0 && saved.UpgradeBranch == FacilityUpgradeBranch.None && saved.TargetRank == 0, "승계 시설 업그레이드 명령");
-                WorldCheckpoint.Check(saved.Kind == CommandKind.Evacuate ? EvacuationSystem.ValidIntent(state, command) :
-                    saved.EvacuationSiteId == 0, "승계 양자 철수 명령");
+                bool noUpgradeOptions = saved.UpgradeBranch == FacilityUpgradeBranch.None && saved.TargetRank == 0;
+                bool validFacilityCommand = saved.Kind switch
+                {
+                    CommandKind.UpgradeFacility => ConstructionSystem.ValidUpgradeIntent(command),
+                    CommandKind.Demolish => noUpgradeOptions && saved.HasDefaultUnrelatedFields() &&
+                        ConstructionSystem.ValidDemolitionIntent(command),
+                    _ => saved.BuildingId == 0 && noUpgradeOptions
+                };
+                WorldCheckpoint.Check(validFacilityCommand, "승계 시설 명령");
+                WorldCheckpoint.Check(saved.EvacuationSiteId == 0 &&
+                    (saved.Kind is not (CommandKind.Evacuate or CommandKind.CancelEvacuation) || EvacuationSystem.ValidIntent(state, command)) &&
+                    (saved.Kind != CommandKind.CancelEvacuation || saved.HasDefaultUnrelatedFields()), "승계 양자 철수 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.CancelTraining ||
                     saved.TrainingOrderId > 0, "승계 취소 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.QuickTransfer || saved.Count == 0, "승계 빠른 전송 수량");
@@ -227,7 +234,9 @@ namespace ElementalLegion.Shared.Sim
         [JsonObject(ItemRequired = Required.Always)]
         private sealed class PendingCommand
         {
-            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int EvacuationSiteId;
+            // 이전 철수 목적지가 승계 요청에 섞이면 새 명령으로 해석하지 않는다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public int EvacuationSiteId { get; private set; }
             public int Player, CellX, CellZ, TowerElement, Count, BuildingId;
             public byte SquadMask, FromSquad, TargetSquad, TargetRank;
             public CommandKind Kind;
@@ -236,6 +245,10 @@ namespace ElementalLegion.Shared.Sim
             public ulong Sequence, TrainingOrderId;
             public Vector2 Direction;
             [JsonProperty(Required = Required.AllowNull)] public string Element;
+
+            internal bool HasDefaultUnrelatedFields() => BuildingKind == default && CellX == 0 && CellZ == 0 &&
+                TowerElement == -1 && Direction == Vector2.Zero && Element == null && TrainingOrderId == 0 &&
+                SquadMask == 0 && FromSquad == 0 && TargetSquad == 0 && Count == 0;
 
             internal SimCommand Command()
             {
@@ -247,13 +260,15 @@ namespace ElementalLegion.Shared.Sim
                     case CommandKind.QuickTransfer: return SimCommand.QuickTransfer(Sequence, FromSquad, TargetSquad);
                     case CommandKind.Focus: return SimCommand.Focus(Sequence, TargetSquad);
                     case CommandKind.Recall: return SimCommand.Recall(Sequence, TargetSquad);
-                    case CommandKind.Evacuate: return SimCommand.Evacuate(Sequence, EvacuationSiteId);
+                    case CommandKind.Evacuate: return SimCommand.Evacuate(Sequence);
+                    case CommandKind.CancelEvacuation: return SimCommand.CancelEvacuation(Sequence);
                     case CommandKind.AcknowledgeJourney: return SimCommand.AcknowledgeJourney(Sequence);
                     case CommandKind.Train: return SimCommand.Train(Sequence, Element, Count, TargetSquad);
                     case CommandKind.Rally: return SimCommand.Rally(Sequence, TargetSquad, Count);
                     case CommandKind.Build: return SimCommand.Build(Sequence, BuildingKind, CellX, CellZ, TowerElement);
                     case CommandKind.UpgradeBase: return SimCommand.UpgradeBase(Sequence);
                     case CommandKind.UpgradeFacility: return SimCommand.UpgradeFacility(Sequence, BuildingId, UpgradeBranch, TargetRank);
+                    case CommandKind.Demolish: return SimCommand.Demolish(Sequence, BuildingId);
                     case CommandKind.CancelTraining: return SimCommand.CancelTraining(Sequence, TrainingOrderId);
                     default: throw new ArgumentException("승계 명령 종류가 잘못됐습니다.");
                 }

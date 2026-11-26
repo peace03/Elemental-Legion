@@ -195,12 +195,13 @@ namespace ElementalLegion.Client.UI
 
         internal WorldInfoCards(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names,
             System.Action upgradeBase = null, System.Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null,
-            SolarFlareWindowEffect flarePrefab = null)
+            SolarFlareWindowEffect flarePrefab = null, System.Action<int> demolishFacility = null,
+            System.Action reportInsufficientCores = null)
         {
             this.rules = rules;
             flare = SolarFlareWindowEffect.Create(flarePrefab, parent, ui.ReduceMotion);
             buildings = new BuildingTooltip(ui, parent, rules, names);
-            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility, flare);
+            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility, flare, demolishFacility, reportInsufficientCores);
             elements = new ElementTooltip(ui, parent, rules, names, () => Close(), flare);
         }
 
@@ -243,16 +244,27 @@ namespace ElementalLegion.Client.UI
             elements.Hide();
         }
 
-        internal bool ShowClickedBuilding(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, Ray ray)
+        internal bool ShowClickedBuilding(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, BuildingView building)
         {
-            if (!observation.SpatialReady || !visuals.TryHoverBuilding(observation.Buildings, ray, out BuildingView building))
-                return false;
+            if (building.Id == 0) return false;
             dismissed = default;
             ShowBuilding(visuals, observation, cursor, building, default, pin: true, clicked: true);
             return true;
         }
 
-        internal void TickPointer(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, Ray? ray, Transform uiTarget,
+        internal static CombatCursorIcon PickVisibleTarget(ElementalVisuals visuals, GameplayFrame observation, Ray ray,
+            out BuildingView building, out NetworkUnit unit)
+        {
+            building = default;
+            unit = default;
+            if (!observation.SpatialReady) return CombatCursorIcon.Default;
+            bool hasBuilding = visuals.TryHoverBuilding(observation.Buildings, ray, out building);
+            if ((!hasBuilding || building.Kind == BuildingKind.Dome) && visuals.TryHoverElement(ray, out unit))
+                return CombatCursorStyle.ForOwner(unit.OwnerId, observation.PlayerId);
+            return hasBuilding ? CombatCursorStyle.ForOwner(building.OwnerId, observation.PlayerId) : CombatCursorIcon.Default;
+        }
+
+        internal CombatCursorIcon TickPointer(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor, Ray? ray, Transform uiTarget,
             bool click)
         {
             var current = observation.SpatialReady ? observation.Buildings : default;
@@ -260,18 +272,25 @@ namespace ElementalLegion.Client.UI
             RememberedBuilding remembered = default;
             int element = -1;
             ObservedEntityId candidate = default;
+            CombatCursorIcon hovered = CombatCursorIcon.Default;
             bool insideCard = (!click || pinned && flare != null) && buildings.ContainsPointer(cursor);
             bool overCard = buildings.Contains(uiTarget) || insideCard || elements.Contains(uiTarget);
-            if (!overCard && ray.HasValue && (!pinned || click))
+            if (!overCard && ray.HasValue)
             {
-                bool hasBuilding = visuals.TryHoverBuilding(current, ray.Value, out building);
-                if (observation.SpatialReady && (!hasBuilding || building.Kind == BuildingKind.Dome) &&
-                    visuals.TryHoverElement(ray.Value, out int unitId, out element))
-                    candidate = new ObservedEntityId(ObservedEntityKind.Unit, unitId);
-                else if (hasBuilding)
-                    candidate = new ObservedEntityId(ObservedEntityKind.Building, building.Id);
-                else if (visuals.TryHoverRememberedBuilding(ray.Value, out remembered))
-                    candidate = new ObservedEntityId(ObservedEntityKind.Building, remembered.Building.Id);
+                hovered = PickVisibleTarget(visuals, observation, ray.Value, out BuildingView hoveredBuilding, out NetworkUnit unit);
+                if (!pinned || click)
+                {
+                    building = hoveredBuilding;
+                    if (unit.Id != 0)
+                    {
+                        element = unit.Element;
+                        candidate = new ObservedEntityId(ObservedEntityKind.Unit, unit.Id);
+                    }
+                    else if (building.Id != 0)
+                        candidate = new ObservedEntityId(ObservedEntityKind.Building, building.Id);
+                    else if (visuals.TryHoverRememberedBuilding(ray.Value, out remembered))
+                        candidate = new ObservedEntityId(ObservedEntityKind.Building, remembered.Building.Id);
+                }
             }
             bool clicked = click && candidate.Id != 0;
             if (candidate.Id == 0 && (pinned || overCard))
@@ -281,12 +300,12 @@ namespace ElementalLegion.Client.UI
                 {
                     foreach (BuildingView item in current)
                         if (item.Id == target.Id) { building = item; break; }
-                    if (building.Id == 0 && !visuals.TryGetRememberedBuilding(target.Id, out remembered)) { Hide(); return; }
+                    if (building.Id == 0 && !visuals.TryGetRememberedBuilding(target.Id, out remembered)) { Hide(); return hovered; }
                 }
-                else if (!observation.SpatialReady || !visuals.TryGetRenderedElement(target.Id, out element)) { Hide(); return; }
+                else if (!observation.SpatialReady || !visuals.TryGetRenderedElement(target.Id, out element)) { Hide(); return hovered; }
             }
-            if (candidate.Id == 0) { Hide(); return; }
-            if (candidate.Equals(dismissed)) return;
+            if (candidate.Id == 0) { Hide(); return hovered; }
+            if (candidate.Equals(dismissed)) return hovered;
             dismissed = default;
             if (candidate.Kind == ObservedEntityKind.Building)
             {
@@ -302,6 +321,7 @@ namespace ElementalLegion.Client.UI
                 elements.Show(element, observation.MainElement, observation);
                 if (changed && flare != null) flare.ShowStatic(elements.Window, compact: true);
             }
+            return hovered;
         }
 
         private void ShowBuilding(ElementalVisuals visuals, GameplayFrame observation, Vector2 cursor,
@@ -317,8 +337,7 @@ namespace ElementalLegion.Client.UI
             if (remembered.Building.Id != 0) buildings.ShowLastSeen(remembered.Building, remembered.LastSeenTick);
             else buildings.ShowWorld(building, observation.Tick, cursor, observation, pinned);
             buildings.SetPinned(pinned);
-            bool projected = buildings.Project(visuals.TargetCamera, new Vector3(displayed.Position.X,
-                visuals.VisualBuildingHeight(displayed), displayed.Position.Y));
+            bool projected = buildings.Project(visuals.TargetCamera, visuals.VisualBuildingTop(displayed));
             if (flare != null)
             {
                 if (open && projected)

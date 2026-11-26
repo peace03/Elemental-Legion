@@ -61,11 +61,11 @@ namespace ElementalLegion.Client.Input
                 InputSystem.onEvent += ObserveSquadInput;
                 listening = true;
             }
-            if (!squadInputAllowed || squadKeyboard != Keyboard.current)
+            // 마지막 키를 보낸 Keyboard.current가 바뀌어도 번호 키의 출처는 유지한다.
+            if (!squadInputAllowed || squadKeyboard != null && (!squadKeyboard.added || !squadKeyboard.enabled))
             {
                 squadInputAllowed = true;
                 squadKeyboard = Keyboard.current;
-                squadActions.Clear();
                 squadShortcut.Reset();
                 byte held = 0;
                 for (int slot = ControlBindings.Squad1; slot <= ControlBindings.AllField; slot++)
@@ -102,8 +102,8 @@ namespace ElementalLegion.Client.Input
             if (before == after) return;
             if (keyboard != squadKeyboard)
             {
+                // 이동 키가 다른 키보드를 활성화해도 이미 받은 분대 조작은 소비할 때까지 보관한다.
                 squadKeyboard = keyboard;
-                squadActions.Clear();
                 squadShortcut.Reset();
                 squadShortcut.Update(before, 0, 0, true);
             }

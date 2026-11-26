@@ -17,7 +17,8 @@ namespace ElementalLegion.Client.UI
             "위로 이동", "아래로 이동", "왼쪽 이동", "오른쪽 이동",
             "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "수비대 → 1번 집결", "게임 메뉴", "현황 (누르고 있기)",
             "분대 1 선택·이동", "분대 2 선택·이동", "분대 3 선택·이동", "분대 4 선택·이동",
-            "야전 병력 전체 선택", "본진으로 화면 이동", "선택 병력 귀환"
+            "야전 병력 전체 선택", "본진으로 화면 이동", "선택 병력 귀환", "기지 전체 양자 철수",
+            "양성 창 열기·닫기", "건설 창 열기·닫기"
         };
         private const string ShortcutHint = "분대 키를 눌렀다 떼면 선택합니다. 출발 분대 키를 누른 채 목적 분대 키를 누르면 병력을 보냅니다.";
         private ObservatoryUi ui;
@@ -31,8 +32,7 @@ namespace ElementalLegion.Client.UI
         private CanvasGroup pageGroup;
         private RawImage backdropArt;
         private TMP_Text status, keyStatus, displayTimer;
-        private TMP_Dropdown resolution, mode, vsync, limit, scale, motion, guidance;
-        private bool candidateGuidance;
+        private TMP_Dropdown resolution, mode, vsync, limit, scale, motion;
         private List<Vector2Int> sizes;
         private readonly TMP_Text[] keyLabels = new TMP_Text[ControlBindings.Count];
         private int capturing = -1, capturedAt = -1;
@@ -106,17 +106,18 @@ namespace ElementalLegion.Client.UI
         {
             display = ObservatoryUi.Rect(page, "Audio and display", Menu ? 250 : 202, Menu ? 108 : 112, 918, 508);
             RectTransform audio = audioPage = Section(display, "Audio", 0, 0, 430);
-            string[] labels = { "전체 음량", "효과음", "UI" };
-            for (int index = 0; index < labels.Length; index++)
+            string[] labels = { "전체 음량", "효과음", "UI", "BGM", "환경음" };
+            int[] channels = { 0, 3, 4, 1, 2 };
+            for (int index = 0; index < channels.Length; index++)
             {
-                int channel = index;
-                int y = Menu ? 22 + index * 128 : 66 + index * 104;
+                int channel = channels[index];
+                int y = 23 + index * 76;
                 ui.Label(audio, "Channel", labels[channel], 22, 26, y, 140, 44);
-                var level = ui.Label(audio, "Volume label", "", 20, Menu ? 790 : 586, y, 84, 44);
+                var level = ui.Label(audio, "Volume label", "", 20, 586, y, 84, 44);
                 level.alignment = TextAlignmentOptions.Center;
                 void ShowLevel(float value) => level.text = value.ToString("P0");
                 ShowLevel(preferences.Volume[channel]);
-                var slider = ui.Slider(audio, preferences.Volume[channel], 174, y + (Menu ? 10 : 6), Menu ? 596 : 400);
+                var slider = ui.Slider(audio, preferences.Volume[channel], 174, y + (Menu ? 10 : 6), 400);
                 if (Menu) StyleVolumeSlider(slider);
                 slider.onValueChanged.AddListener(value =>
                 {
@@ -125,8 +126,8 @@ namespace ElementalLegion.Client.UI
                     applyPreferences();
                     preferences.Save();
                 });
-                int actionsY = Menu ? y + 51 : y;
-                var mute = ui.Button(audio, preferences.Muted[channel] ? "음소거 해제" : "음소거", Menu ? 582 : 679, actionsY, 116, Menu ? 36 : 44, null);
+                int actionsY = y;
+                var mute = ui.Button(audio, preferences.Muted[channel] ? "음소거 해제" : "음소거", 679, actionsY, 116, Menu ? 36 : 44, null);
                 var muteLabel = mute.GetComponentInChildren<TMP_Text>();
                 mute.onClick.AddListener(() =>
                 {
@@ -135,7 +136,8 @@ namespace ElementalLegion.Client.UI
                     applyPreferences();
                     preferences.Save();
                 });
-                ui.Button(audio, "미리 듣기", Menu ? 708 : 804, actionsY, 100, Menu ? 36 : 44, () => previewAudio(channel), cue: null);
+                if (previewAudio != null)
+                    ui.Button(audio, "미리 듣기", 804, actionsY, 100, Menu ? 36 : 44, () => previewAudio(channel), cue: null);
             }
 
             RectTransform video = videoPage = Section(display, "Display", 0, 0, 430);
@@ -150,9 +152,8 @@ namespace ElementalLegion.Client.UI
             ui.Label(accessibilityPage, "Accessibility title", "표현과 가독성", 25, 26, 18, 840, 37, ObservatoryUi.Gold);
             scale = Setting(accessibilityPage, "UI 크기", new[] { "90%", "95%", "100%", "105%", "110%" }, 85);
             motion = Setting(accessibilityPage, "UI 동작 줄이기", new[] { "끄기", "켜기" }, 149);
-            guidance = Setting(accessibilityPage, "조작 안내", new[] { "끄기", "켜기" }, 213);
             ui.Label(accessibilityPage, "Accessibility hint", "원소와 소속은 색뿐 아니라 아이콘·형태·이름으로도 구분합니다.",
-                17, 26, 296, 864, 68, ObservatoryUi.Muted);
+                17, 26, 232, 864, 68, ObservatoryUi.Muted);
             vsync.onValueChanged.AddListener(value =>
             {
                 limit.interactable = value == 0;
@@ -213,15 +214,17 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < ControlBindings.Count; index++)
             {
                 int slot = index;
-                int column = index < 8 ? index / 4 : (index - 8) % 2;
-                int row = index < 8 ? index % 4 : 4 + (index - 8) / 2;
+                // 양성과 건설은 같은 줄에 배치한다.
+                int cell = index < ControlBindings.Training ? index : index + 1;
+                int column = cell < ControlBindings.Rally ? cell / 4 : (cell - ControlBindings.Rally) % 2;
+                int row = cell < ControlBindings.Rally ? cell % 4 : 4 + (cell - ControlBindings.Rally) / 2;
                 int x = 22 + column * 445;
-                int y = 48 + row * 38;
-                ui.Label(bindings, KeyNames[index], KeyNames[index], 17, x, y, 193, 35);
-                keyLabels[index] = ui.Button(bindings, "", x + 195, y, 218, 35,
+                int y = 48 + row * 33;
+                ui.Label(bindings, KeyNames[index], KeyNames[index], 17, x, y, 193, 32);
+                keyLabels[index] = ui.Button(bindings, "", x + 195, y, 218, 32,
                     () => Capture(slot)).GetComponentInChildren<TMP_Text>();
             }
-            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, 397, 874, 35, ObservatoryUi.Gold);
+            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, 412, 874, 27, ObservatoryUi.Gold);
             ui.Button(bindings, "입력 취소", 22, 443, 154, 42, EndCapture);
             ui.Button(bindings, "기본값 복원", 185, 443, 173, 42, () =>
             {
@@ -334,13 +337,11 @@ namespace ElementalLegion.Client.UI
             limit.interactable = !value.VSync;
             scale.SetValueWithoutNotify((value.UiPercent - 90) / 5);
             motion.SetValueWithoutNotify(value.ReduceMotion ? 1 : 0);
-            guidance.SetValueWithoutNotify(preferences.Guidance ? 1 : 0);
             status.text = value.VSync ? "수직 동기화가 켜져 프레임 제한을 비활성화했습니다." : "현재 화면 설정";
         }
 
         private void Apply()
         {
-            candidateGuidance = guidance.value == 1;
             candidate = new ClientPreferences.DisplayOptions
             {
                 Resolution = sizes[resolution.value], Fullscreen = mode.value == 1, VSync = vsync.value == 1,
@@ -408,7 +409,6 @@ namespace ElementalLegion.Client.UI
         {
             CloseConfirmation();
             preferences.Display = candidate;
-            preferences.Guidance = candidateGuidance;
             preferences.Save();
             applyPreferences();
             status.text = "화면 설정을 저장했습니다.";

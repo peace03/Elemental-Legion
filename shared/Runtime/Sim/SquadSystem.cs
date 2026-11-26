@@ -159,6 +159,12 @@ namespace ElementalLegion.Shared.Sim
         internal static byte DamageSquad(UnitState unit) => FormalMember(unit) ? unit.SquadId :
             unit.OwnerId >= 0 && unit.IsReinforcing && unit.DestinationSquadId >= 1 && unit.DestinationSquadId <= 4 ? unit.DestinationSquadId : (byte)0;
 
+        internal static void RecordCombat(WorldState world, UnitState unit)
+        {
+            byte squadId = DamageSquad(unit);
+            if (squadId != 0) world.PlayerById[unit.OwnerId].Squads[squadId - 1].LastCombatTick = world.Tick;
+        }
+
         internal static Vector2 ClampGuardPosition(WorldState world, PlayerState player, Vector2 point)
         {
             point = Vector2.Clamp(point, Vector2.Zero, new Vector2(world.Rules.MapSize));

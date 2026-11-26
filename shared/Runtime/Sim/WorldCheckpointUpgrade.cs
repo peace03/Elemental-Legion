@@ -154,7 +154,8 @@ namespace ElementalLegion.Shared.Sim
             { building["FreeOrigin"] = false; building["KillerSquad"] = (int)building["KillerOwner"] < 0 ? 0 : 1; }
             foreach (JObject area in json["Areas"]) area["SourceSquad"] = 1;
             if (source.Ecology != null) MapEcology(json, source, sourceRules, target, geometry);
-            AddFacilityState(json, target);
+            ClampNeutralRespawnWait(json, sourceRules.Root, target);
+            AddFacilityState(json, target, sourceRules.Root);
             WorldCheckpoint result = json.ToObject<WorldCheckpoint>(Serializer());
             SimulationWorld.RestoreCheckpoint(target, result);
             return result;
@@ -171,11 +172,37 @@ namespace ElementalLegion.Shared.Sim
             float worldSize = (float)sourceRules.Root.SelectToken("world.mapSize");
             float mapSize = roomPlayers == 0 ? worldSize : Math.Min(worldSize,
                 (float)Math.Round((float)sourceRules.Root.SelectToken("world.roomMapSizeAtTwoPlayers") * Math.Sqrt(roomPlayers / 2.0)));
-            AddFacilityState(result, targetRules.ForRoom(roomPlayers, mapSize));
+            AddFacilityState(result, targetRules.ForRoom(roomPlayers, mapSize), sourceRules.Root);
             return result;
         }
 
-        private static void AddFacilityState(JObject world, GameRules rules)
+        /// <summary>재생성 주기가 짧아졌을 때 원본에서 유효했던 대기 시간만 새 상한에 맞춘다.</summary>
+        public static void ClampNeutralRespawnWait(JObject world, JObject sourceRules, GameRules targetRules)
+        {
+            if (!(world["Ecology"] is JObject ecology)) return;
+            JToken setting = sourceRules.SelectToken("neutral.respawnSeconds");
+            Check(setting?.Type == JTokenType.Integer || setting?.Type == JTokenType.Float, "원본 중립 재생성 시간");
+            double sourceSeconds = (double)setting;
+            Check(!double.IsNaN(sourceSeconds) && sourceSeconds >= 0 && sourceSeconds * targetRules.TickRate < long.MaxValue,
+                "원본 중립 재생성 시간 범위");
+            if (sourceSeconds <= targetRules.NeutralRespawnSeconds) return;
+
+            long tick = (long)world["Tick"];
+            Check(tick >= 0 && tick < long.MaxValue / 2, "중립 재생성 이관 틱");
+            long oldLimit = Math.Max(targetRules.TickRate, checked((long)Math.Ceiling(sourceSeconds * targetRules.TickRate)));
+            long newLimit = checked((long)Math.Ceiling(targetRules.NeutralRespawnSeconds * targetRules.TickRate));
+            foreach (JObject group in RequiredArray(ecology, "Groups"))
+                foreach (JObject slot in RequiredArray(group, "Slots"))
+                {
+                    JToken ready = slot["ReadyTick"];
+                    Check(ready?.Type == JTokenType.Integer, "원본 중립 재생성 시각");
+                    long readyTick = (long)ready;
+                    Check(readyTick >= 0 && readyTick - tick <= oldLimit, "원본 중립 재생성 시각 범위");
+                    if (readyTick - tick > newLimit) slot["ReadyTick"] = tick + newLimit;
+                }
+        }
+
+        private static void AddFacilityState(JObject world, GameRules rules, JObject sourceRules)
         {
             world["SchemaVersion"] = WorldCheckpoint.CurrentSchema;
             world["DataHash"] = rules.DataHash;
@@ -190,13 +217,32 @@ namespace ElementalLegion.Shared.Sim
             }
             foreach (JObject unit in RequiredArray(world, "Units")) unit.Add("TrainingAttackBonus", 0f);
             foreach (JObject candidate in RequiredArray(world, "Candidates")) candidate.Add("TrainingAttackBonus", 0f);
-            foreach (JObject building in RequiredArray(world, "Buildings"))
+            JArray buildings = RequiredArray(world, "Buildings");
+            var bases = buildings.Where(building => (BuildingKind)(int)building["Kind"] == BuildingKind.Base)
+                .ToDictionary(building => (int)building["Owner"]);
+            bool couldHaveOpeningForges = world["Ecology"]?.Type == JTokenType.Null;
+            float forgeSpacing = (float)sourceRules.SelectToken("buildings.base.radius") +
+                (float)sourceRules.SelectToken("legion.formation.slotSpacing");
+            foreach (JObject building in buildings)
             {
-                bool producer = (int)building["Kind"] == (int)BuildingKind.Collector && (long)building["ConstructionEndTick"] == 0;
+                var kind = (BuildingKind)(int)building["Kind"];
+                bool complete = (long)building["ConstructionEndTick"] == 0;
+                bool producer = kind == BuildingKind.Collector && complete;
                 building.Add("UpgradeBranch", (int)FacilityUpgradeBranch.None);
                 building.Add("UpgradeRank", 0);
                 building.Add("NextProductionTick", producer ? checked(tick + rules.CollectorIntervalTicks) : 0);
                 building.Add("ProductionPausedAtTick", producer && ghosts.Contains((int)building["Owner"]) ? tick : -1);
+                if (kind == BuildingKind.Base) continue;
+
+                string key = BuildingKey(kind);
+                string path = key == "towers" ? key : "buildings." + key;
+                bool free = (bool?)building["FreeOrigin"] == true;
+                if (couldHaveOpeningForges && complete && (kind == BuildingKind.NatureForge || kind == BuildingKind.EnergyForge) &&
+                    bases.TryGetValue((int)building["Owner"], out JToken home))
+                    free |= WorldCheckpoint.IsLegacyOpeningForge(kind, (int)building["Id"] - (int)home["Id"],
+                        building["Position"].ToObject<Vector2>(), home["Position"].ToObject<Vector2>(), rules.MapSize,
+                        forgeSpacing + (float)sourceRules.SelectToken(path + ".radius"));
+                building.Add("PaidCores", free ? 0 : (int)sourceRules.SelectToken(path + ".cost"));
             }
         }
 

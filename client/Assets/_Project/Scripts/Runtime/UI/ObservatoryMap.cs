@@ -50,6 +50,7 @@ namespace ElementalLegion.Client.UI
         private GameplayFrame observation;
         private WorldMapLayout publicLayout;
         private BuildingMemory buildingMemory;
+        private MinimapCameraOutline cameraOutline;
         [SerializeField, Range(1, 6), Tooltip("현재 관측 중인 후보 표식의 반경(화면 픽셀)입니다.")]
         private float candidateMarkerRadius = 3;
         [SerializeField, Range(4, 12), Tooltip("적 시설 미니맵 표식의 너비(Canvas 픽셀)입니다.")]
@@ -100,6 +101,21 @@ namespace ElementalLegion.Client.UI
             terrain = backdrop;
             raycastTarget = true;
             ConfigureWorld(rules);
+        }
+
+        internal void ConfigureCameraOutline(Color tint, float width)
+        {
+            RectTransform rect = ObservatoryUi.Rect(transform, "Camera view outline", 0, 0, 0, 0);
+            ObservatoryUi.Fill(rect);
+            cameraOutline = rect.gameObject.AddComponent<MinimapCameraOutline>();
+            cameraOutline.Configure(tint, width);
+        }
+
+        internal void ObserveCamera(UnityEngine.Camera camera)
+        {
+            if (cameraOutline == null || !isActiveAndEnabled) return;
+            if (observation?.SpatialReady == true) cameraOutline.Observe(camera, mapSize);
+            else cameraOutline.Clear();
         }
 
         internal void ConfigureMarkers(ObservatoryUi skin, float numberSize, float motionThreshold, float motionPeriod)
@@ -415,6 +431,7 @@ namespace ElementalLegion.Client.UI
             fog = null;
             timeline = null;
             observation = null;
+            if (cameraOutline != null) cameraOutline.Clear();
             ClearUnits();
             ownerColors.Clear();
             hasBase = hasLegion = rallying = baseAlert = false;
@@ -575,14 +592,6 @@ namespace ElementalLegion.Client.UI
                 foreach (MapObstacle obstacle in publicLayout.Obstacles)
                     Polygon(mesh, ToLocalPoint(obstacle.Position, rect), Mathf.Max(2, obstacle.Radius * rect.width / mapSize),
                         12, new Color32(85, 99, 111, 230));
-                if (observation != null)
-                    foreach (var site in publicLayout.RetreatSites)
-                    {
-                        if ((observation.Evacuation.ScoutedSites & (1UL << (site.Id - 1))) == 0) continue;
-                        Vector2 point = ToLocalPoint(site.Position, rect);
-                        Polygon(mesh, point, 5, 4, CurrentlyVisible(site.Position) ? ObservatoryUi.Accent : ObservatoryUi.Muted);
-                        Polygon(mesh, point, 2.5f, 4, Unknown);
-                    }
             }
 
             if (observation != null) DrawMoveRoutes(mesh, rect);

@@ -15,18 +15,15 @@ public sealed class EvacuationBattleTests(ITestOutputHelper output)
         var held = Assault(Response.Defend);
         var moved = Assault(Response.Evacuate);
         var ignored = Assault(Response.Ignore);
-        var occupied = Assault(Response.EvacuateBlocked);
 
         Assert.True(held.Survived);
         Assert.True(held.OldSiteFacilities > 0);
         Assert.True(moved.Survived && moved.Evacuated);
-        Assert.True(moved.OldSiteRuins > 0);
+        Assert.Equal(0, moved.OldSiteRuins);
+        Assert.True(moved.OldSiteFacilities > 0);
         Assert.Equal(moved.CastTicks, moved.ResolutionTick - moved.CastStartTick);
         Assert.False(ignored.Survived);
-        Assert.False(occupied.Survived);
-        Assert.Equal(CommandFailure.InvalidPlacement, occupied.Failure);
         Assert.Equal(1, ignored.SiegeWins);
-        Assert.Equal(1, occupied.SiegeWins);
         Assert.Equal(0, moved.SiegeWins);
         Assert.Equal(ignored.FirstAlarmTick, moved.FirstAlarmTick);
         Assert.Equal(ignored.FirstHullWarningTick, moved.FirstHullWarningTick);
@@ -36,25 +33,17 @@ public sealed class EvacuationBattleTests(ITestOutputHelper output)
 
     private Result Assault(Response response)
     {
-        bool blocked = response == Response.EvacuateBlocked;
-        GameRules rules = GameRulesTests.Rules().ForRoom(blocked ? 3 : 2);
+        GameRules rules = GameRulesTests.Rules().ForRoom(2);
         var layout = WorldMapLayout.Create(rules);
         var start = layout.SettlementSites[0];
         var other = layout.SettlementSites[2];
-        var retreat = layout.RetreatSites[0];
         var setup = new WorldSetup { MapLayoutVersion = WorldMapLayout.CurrentVersion };
         Vector2 attackerStage = start.Position + new Vector2(53, 0);
-        Vector2 defenderStage = retreat.Position + new Vector2(19, 0);
+        Vector2 defenderStage = start.LegionPosition;
         setup.Players.Add(new PlayerSpawn(1, "water", start.Position, defenderStage, baseLevel: 4, cores: 250, natureForge: true));
         setup.Players.Add(new PlayerSpawn(2, "fire", other.Position, attackerStage, baseLevel: 4));
         AddUnits(setup, 1, "lightning", defenderStage, 12);
         AddUnits(setup, 2, "fire", attackerStage, 24);
-        if (blocked)
-        {
-            Vector2 blockingPosition = retreat.Position - new Vector2(14, 0);
-            setup.Players.Add(new PlayerSpawn(3, "earth", layout.SettlementSites[4].Position, blockingPosition));
-            setup.Units.Add(new UnitSpawn(3, "earth", blockingPosition));
-        }
 
         var world = new SimulationWorld(rules, setup, 6341);
         var defender = world.GetView(1);
@@ -74,7 +63,6 @@ public sealed class EvacuationBattleTests(ITestOutputHelper output)
         long constructionEnd = defender.Tick + rules.BuildingConstructionTicks(BuildingKind.NatureTower);
         while (defender.Tick < constructionEnd) world.Step();
         Assert.Equal(3, defender.Buildings.Count(building => building.Kind == BuildingKind.NatureTower && !building.IsUnderConstruction));
-        Assert.True((defender.Evacuation.ScoutedSites & EvacuationSystem.SiteMask(retreat.Id)) != 0);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.MoveTo(1, 1, start.Position)));
 
         long began = defender.Tick;
@@ -101,8 +89,8 @@ public sealed class EvacuationBattleTests(ITestOutputHelper output)
             {
                 if (response == Response.Defend)
                     Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(++sequence, 1)));
-                if (response == Response.Evacuate || blocked)
-                    Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Evacuate(++sequence, retreat.Id)));
+                if (response == Response.Evacuate)
+                    Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Evacuate(++sequence)));
                 ordered = true;
             }
             if (response == Response.Defend && ordered && !counterattacked && defender.RecallSquad == 0 && defender.RecallReadyTick != 0)
@@ -134,7 +122,7 @@ public sealed class EvacuationBattleTests(ITestOutputHelper output)
         }
     }
 
-    private enum Response { Defend, Evacuate, Ignore, EvacuateBlocked }
+    private enum Response { Defend, Evacuate, Ignore }
 
     private readonly record struct Result(bool Survived, bool Evacuated, int OldSiteFacilities, int OldSiteRuins,
         long SiegeWins, CommandFailure Failure, long FirstAlarmTick, long FirstHullWarningTick, long WarningEndTick,

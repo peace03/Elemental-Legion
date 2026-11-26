@@ -117,11 +117,12 @@ namespace ElementalLegion.Shared.Sim
         public CommandAdmission TryEnqueue(int playerId, SimCommand command)
         {
             if (!state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0) return CommandAdmission.UnknownPlayer;
-            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.Evacuate || !SquadSystem.ValidIntent(state, command) ||
+            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.CancelEvacuation || !SquadSystem.ValidIntent(state, command) ||
                 command.Kind == CommandKind.MoveDir && (!Finite(command.Direction.X) || !Finite(command.Direction.Y)) ||
                 command.Kind == CommandKind.Build && !ConstructionSystem.ValidIntent(state.Rules, command) ||
                 command.Kind == CommandKind.UpgradeFacility && !ConstructionSystem.ValidUpgradeIntent(command) ||
-                command.Kind == CommandKind.Evacuate && !EvacuationSystem.ValidIntent(state, command) ||
+                (command.Kind is CommandKind.Evacuate or CommandKind.CancelEvacuation) && !EvacuationSystem.ValidIntent(state, command) ||
+                command.Kind == CommandKind.Demolish && !ConstructionSystem.ValidDemolitionIntent(command) ||
                 command.Kind == CommandKind.Train && !state.Rules.TryElementIndex(command.Element, out _) ||
                 command.Kind == CommandKind.CancelTraining && command.TrainingOrderId == 0)
                 return CommandAdmission.InvalidInput;
@@ -164,7 +165,7 @@ namespace ElementalLegion.Shared.Sim
             ecology?.ReserveVacancies();
             TrainingSystem.Tick(state); ecology?.Tick(state);
             MovementSystem.ResolveGuardCenters(state);
-            state.Grid.Rebuild(state.Units); EvacuationSystem.Scout(state);
+            state.Grid.Rebuild(state.Units);
             economy.TickCores(state); EconomySystem.ProduceCores(state); MarkStage(6, ref start);
             VisibilitySystem.Refresh(state); MarkStage(7, ref start);
         }
@@ -232,7 +233,8 @@ namespace ElementalLegion.Shared.Sim
                 if (candidate.SecureOwner == spawn.Id || candidate.PreviousOwner == spawn.Id) return false;
             ValidatePosition(state.Rules, spawn.BasePosition); ValidatePosition(state.Rules, spawn.LegionPosition);
             SettlementSite settlement = SettlementAt(spawn.BasePosition);
-            if (ecology != null && (state.MapLayout == null ? !ecology.ContainsSite(spawn.BasePosition) :
+            int settlementRegion = settlement.RegionId;
+            if (ecology != null && (state.MapLayout == null ? !ecology.TryGetLegacySettlement(spawn.BasePosition, out settlementRegion) :
                 !ecology.TryGetSettlement(settlement.Id, out _) || settlement.LegionPosition != spawn.LegionPosition)) return false;
             int element = state.Rules.ElementIndex(spawn.MainElement);
             int cap = state.Rules.PopulationCap(spawn.BaseLevel);
@@ -255,7 +257,7 @@ namespace ElementalLegion.Shared.Sim
                 Id = spawn.Id, Nickname = spawn.Nickname, ColorId = colorId, Slot = slot, MainElement = element, BaseLevel = spawn.BaseLevel,
                 Vision = new VisionGrid(state.Rules.MapSize, state.Rules.CellSize),
                 BasePosition = spawn.BasePosition, LegionPosition = spawn.LegionPosition, Cores = spawn.Cores,
-                SettlementRegionId = settlement.RegionId,
+                SettlementRegionId = settlementRegion,
                 JourneyTotal = new JourneyTotals(0, 0, 0, spawn.Cores, 0, 0, 0),
                 PopulationCap = cap, NatureForge = spawn.NatureForge, EnergyForge = spawn.EnergyForge,
                 RecallArrivalSlots = Array.AsReadOnly(slots),
@@ -384,9 +386,11 @@ namespace ElementalLegion.Shared.Sim
                         CommandKind.Build => ConstructionSystem.Build(state, player, command),
                         CommandKind.UpgradeBase => ConstructionSystem.Upgrade(state, player),
                         CommandKind.UpgradeFacility => ConstructionSystem.UpgradeFacility(state, player, command),
+                        CommandKind.Demolish => ConstructionSystem.Demolish(state, player, command),
                         CommandKind.CancelTraining => TrainingSystem.CancelWaiting(state, player, command.TrainingOrderId),
                         CommandKind.Recall => RecallSystem.Start(state, player, command),
                         CommandKind.Evacuate => EvacuationSystem.Start(state, player, command),
+                        CommandKind.CancelEvacuation => EvacuationSystem.CancelRequestedCast(player),
                         _ => TrainingSystem.Start(state, player, state.Rules.ElementIndex(command.Element), command.Count, command.TargetSquad)
                     };
                     if (failure != CommandFailure.None) Reject(player, command, failure);

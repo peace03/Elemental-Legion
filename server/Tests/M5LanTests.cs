@@ -216,7 +216,7 @@ public sealed class M5LanTests(ITestOutputHelper output)
             Assert.True(Vector2.Distance(guestBase, thirdBase) >= rules.RoomMinBaseDistance);
             Assert.Equal(fire, guest.Gameplay.State.MainElement);
             Assert.Equal(12, guest.Gameplay.State.Standings.Single(item => item.PlayerId == guest.PlayerId).ColorId);
-            Assert.Equal(720, server.Simulation.Rules.MapSize);
+            Assert.Equal(600, server.Simulation.Rules.MapSize);
             Assert.Equal(server.Simulation.Rules.MapSize, guest.WorldRules.MapSize);
             Assert.Equal((int)Math.Ceiling(server.Simulation.Rules.MapSize / rules.CellSize), third.Fog.Width);
             int owner = guest.PlayerId;
@@ -259,7 +259,7 @@ public sealed class M5LanTests(ITestOutputHelper output)
             Pump(() => guest.Fog.Ready && guest.State == ConnectionState.Connected);
             Assert.True(guest.Resumed);
             Assert.Equal(owner, guest.PlayerId);
-            Assert.Equal(720, guest.WorldRules.MapSize);
+            Assert.Equal(600, guest.WorldRules.MapSize);
             Assert.Equal(originalBase, restarted.Simulation.World.GetView(owner).BasePosition);
             Assert.Equal(12, restarted.Simulation.World.GetView(owner).Standings.Single(item => item.PlayerId == owner).ColorId);
         }

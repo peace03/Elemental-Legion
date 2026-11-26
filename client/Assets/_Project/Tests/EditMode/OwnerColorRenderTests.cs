@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Reflection;
 using ElementalLegion.Client.Editor;
 using ElementalLegion.Client.Legion;
@@ -9,6 +10,7 @@ using ElementalLegion.Shared.Sim;
 using LiteNetLib.Utils;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
@@ -146,7 +148,8 @@ namespace ElementalLegion.Client.Tests
                 visuals.Observe(Frame(Rules(), out _, out _));
                 var ghost = new BuildingView(501, 62, BuildingKind.Collector, new Point(30, 40), 3, 1, 1, -1, 100);
                 Invoke(visuals, "RenderBuilding", ghost, 21, 0f);
-                AssertBatchContains(visuals, 9, "OwnerGhostRing", new Vector3(30, .08f, 40));
+                AssertBatchContains(visuals, PlayerPalette.Count, "OwnerGhostRing", new Vector3(30, .08f, 40));
+                AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerGhostRing"), PlayerColors.Neutral);
                 AssertTint(Properties(visuals, 9, "OwnerGhostBuilding"), Palette(9));
                 var unfinished = new BuildingView(502, 21, BuildingKind.Collector, new Point(35, 40), 3, 1, 1, -1, 0, 100);
                 Invoke(visuals, "RenderBuilding", unfinished, 21, 0f);
@@ -154,7 +157,7 @@ namespace ElementalLegion.Client.Tests
                 var settings = new SerializedObject(visuals);
                 float ghostOpacity = settings.FindProperty("ghostOpacity").floatValue;
                 Assert.That(Properties(visuals, 9, "OwnerGhostBuilding").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
-                Assert.That(Properties(visuals, 9, "OwnerGhostRing").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
+                Assert.That(Properties(visuals, PlayerPalette.Count, "OwnerGhostRing").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
                 Invoke(visuals, "AddUnitOwnership", 62, true, Matrix4x4.TRS(new Vector3(30, .12f, 40), Quaternion.identity, Vector3.one * .6f));
                 AssertBatchContains(visuals, 9, "OwnerGhostUnitRing", new Vector3(30, .12f, 40));
                 AssertTint(Properties(visuals, 9, "OwnerGhostUnitRing"), Palette(9));
@@ -177,17 +180,54 @@ namespace ElementalLegion.Client.Tests
                 GameRules rules = Rules();
                 visuals.Observe(Frame(rules, out _, out _));
                 using (var empty = new GameplayReplica(rules)) visuals.Observe(empty.State);
-                var building = new BuildingView(503, 62, BuildingKind.Collector, new Point(40, 40), 3);
-                Invoke(visuals, "RenderBuilding", building, 21, 0f);
-                AssertBatchContains(visuals, 9, "OwnerRing", new Vector3(40, .08f, 40));
+                Vector3 position = new Vector3(40, .12f, 40);
+                Matrix4x4 footprint = Matrix4x4.TRS(position, Quaternion.identity, Vector3.one);
+                Invoke(visuals, "AddUnitOwnership", 62, false, footprint);
+                AssertBatchContains(visuals, 9, "OwnerUnitRing", position);
                 visuals.Clear();
-                Invoke(visuals, "RenderBuilding", building, 21, 0f);
+                Invoke(visuals, "AddUnitOwnership", 62, false, footprint);
+                AssertBatchContains(visuals, PlayerPalette.Count, "OwnerUnitRing", position);
+                AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerUnitRing"), PlayerColors.Neutral);
+                Invoke(visuals, "RenderBuilding", new BuildingView(503, 62, BuildingKind.Collector, new Point(40, 40), 3), 21, 0f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerRing", new Vector3(40, .08f, 40));
-                AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerRing"), new Color32(164, 174, 183, 255));
                 Invoke(visuals, "RenderBuilding", new BuildingView(504, -1, BuildingKind.Collector, new Point(50, 40), 3), 21, 0f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerRing", new Vector3(50, .08f, 40));
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void SpaceFacilityBodyGetsTheObservedOwnersColorInEveryConstructionState()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            try
+            {
+                var visuals = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<ElementalVisuals>(true)).Single();
+                visuals.Initialize();
+                visuals.Observe(Frame(Rules(), out _, out _));
+                var properties = (MaterialPropertyBlock)typeof(ElementalVisuals).GetField("spaceFacilityMeshProperties", Private).GetValue(visuals);
+                Assert.That(properties, Is.Not.Null);
+                var settings = new SerializedObject(visuals);
+                float brightness = settings.FindProperty("facilityTeamBrightness").floatValue;
+                var expectedProperties = new MaterialPropertyBlock();
+
+                AssertBody(21, 2, 0, 0, 1);
+                AssertBody(62, 9, 0, 0, 1);
+                AssertBody(62, 9, 100, 0, settings.FindProperty("ghostOpacity").floatValue);
+                AssertBody(21, 2, 0, 100, settings.FindProperty("unfinishedOpacity").floatValue);
+
+                void AssertBody(int owner, int slot, long ghostTick, long constructionTick, float opacity)
+                {
+                    var facility = new BuildingView(505, owner, BuildingKind.Collector, new Point(40, 40), 3, 100, 100, -1, ghostTick, constructionTick);
+                    Invoke(visuals, "RenderBuilding", facility, 21, 0f);
+                    Color expected = Palette(slot) * brightness;
+                    expected.a = 1;
+                    expectedProperties.SetColor("_FacilityBodyColor", expected);
+                    Assert.That(properties.GetColor("_FacilityBodyColor"), Is.EqualTo(expectedProperties.GetColor("_FacilityBodyColor")));
+                    Assert.That(properties.GetFloat("_Opacity"), Is.EqualTo(opacity));
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
         [Test]

@@ -75,10 +75,14 @@ namespace ElementalLegion.Shared.Sim
         public int MemberCount => JoinedCount + ReinforcingCount;
         public int ReservedPopulation { get; }
         public uint MovementRevision { get; }
-        public SquadView(byte id, Vector2 position, Vector2 direction, Vector2 heading, Vector2 destination, SquadOrderKind order, ulong appliedSequence, int joinedCount, int reinforcingCount, int reservedPopulation, uint movementRevision = 0)
+        public long LastCombatTick { get; }
+        public SquadView(byte id, Vector2 position, Vector2 direction, Vector2 heading, Vector2 destination, SquadOrderKind order,
+            ulong appliedSequence, int joinedCount, int reinforcingCount, int reservedPopulation, uint movementRevision = 0,
+            long lastCombatTick = 0)
         {
             Id = id; Position = position; Direction = direction; Heading = heading; Destination = destination; Order = order;
             AppliedSequence = appliedSequence; JoinedCount = joinedCount; ReinforcingCount = reinforcingCount; ReservedPopulation = reservedPopulation; MovementRevision = movementRevision;
+            LastCombatTick = lastCombatTick;
         }
     }
 
@@ -147,22 +151,19 @@ namespace ElementalLegion.Shared.Sim
                 own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0, state.Abandoned) { }
     }
 
-    /// <summary>소유자가 확보한 후방지와 공성·철수의 진행 상태다.</summary>
+    /// <summary>소유자에게만 전달하는 공성 및 기지 철수 진행 상태다.</summary>
     public readonly struct EvacuationView
     {
-        public ulong ScoutedSites { get; }
         public long WarningEndTick { get; }
         public long SiegeEndTick { get; }
-        public int TargetSiteId { get; }
         public long EndTick { get; }
         public bool Used { get; }
+        public bool IsCasting => EndTick != 0;
 
-        public EvacuationView(ulong scoutedSites, long warningEndTick, long siegeEndTick, int targetSiteId, long endTick, bool used)
+        public EvacuationView(long warningEndTick, long siegeEndTick, long endTick, bool used)
         {
-            ScoutedSites = scoutedSites;
             WarningEndTick = warningEndTick;
             SiegeEndTick = siegeEndTick;
-            TargetSiteId = targetSiteId;
             EndTick = endTick;
             Used = used;
         }

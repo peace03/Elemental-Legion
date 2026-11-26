@@ -54,7 +54,7 @@ public sealed class RecallProtocolTests
         for(int part=0;part<sender.ChunkCount;part++)
         {
             sender.WriteChunk(writer,part);byte[] bytes=writer.CopyData();
-            if(part==0)BitConverter.GetBytes(float.NaN).CopyTo(bytes,GameplayCodec.HeaderBytes+352);
+            if(part==0)BitConverter.GetBytes(float.NaN).CopyTo(bytes,GameplayCodec.HeaderBytes+384);
             receiver.TryAccept(new NetDataReader(bytes),0);
         }
         Assert.True(receiver.Overflowed);Assert.Equal(-1,receiver.State.Tick);
