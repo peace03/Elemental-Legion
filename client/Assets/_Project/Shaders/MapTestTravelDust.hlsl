@@ -9,7 +9,7 @@ float4 _MapTestDustColor;
 // 빅뱅의 월드 위치와 전장 수평 도달 거리 제곱의 역수입니다. 0이면 산란을 끕니다.
 float4 _MapTestDustLight;
 float4 _MapTestDustLightColor;
-// 성운으로 이어지는 산란의 강도, 공통 빛결의 위상과 진폭입니다.
+// 성운으로 이어지는 산란의 강도, 공통 빛결의 위상과 진폭, 오프닝 산란광의 배율입니다.
 float4 _MapTestBurstPropagation;
 
 float MapTestBurstLightWave(float distanceFromCore, float coreDepth)

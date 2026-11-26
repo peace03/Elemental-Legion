@@ -5107,6 +5107,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.LegionPresentation
   markers: {fileID: 1344094822035478497}
+  openingCamera: {fileID: 9018478051954386186}
   visuals: {fileID: 7684103125291953257}
   showGrid: 0
   grid: {fileID: 8648933137509308153}

@@ -167,7 +167,7 @@ namespace ElementalLegion.Client.Legion
 
         private void DrawSpaceFacility(BuildingKind kind, Vector3 center, float radius, float seconds,
             Color team, float opacity, bool active, int element, float pulse = 0, bool placementPreview = false,
-            QuantumTransform warp = default)
+            QuantumTransform warp = default, float nucleusCrystalScale = 1)
         {
             if (radius <= 0 || opacity <= 0) return;
             radius = warp.TransformSize(SpaceFacilityVisualRadius(kind, radius));
@@ -225,12 +225,14 @@ namespace ElementalLegion.Client.Legion
                 activity.w = 0;
             }
             properties.SetVector(SpaceActivity, activity);
-            if (!modeled || kind == BuildingKind.Base)
+            if (!modeled || kind == BuildingKind.Base && nucleusCrystalScale > 0)
             {
                 if (modeled)
                 {
                     activity.w = 2;
                     properties.SetVector(SpaceActivity, activity);
+                    if (nucleusCrystalScale < 1)
+                        properties.SetVector(SpaceCenterRadius, new Vector4(center.x, center.y, center.z, radius * nucleusCrystalScale));
                 }
                 SubmitSpaceFacility(render);
             }

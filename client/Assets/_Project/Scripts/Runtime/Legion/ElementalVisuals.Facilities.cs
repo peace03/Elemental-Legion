@@ -235,10 +235,15 @@ namespace ElementalLegion.Client.Legion
         {
             if (facilityGroundGlowStrength <= 0) return;
             center.y = GroundHeight(center.x, center.z) + .012f;
+            QueueGlowDisc(Matrix4x4.TRS(warp.TransformPoint(center), warp.TransformRotation(Quaternion.identity),
+                Vector3.one * (visualRadius * facilityGroundGlowRange)), radiance * facilityGroundGlowStrength);
+        }
+
+        private void QueueGlowDisc(Matrix4x4 pose, Color radiance)
+        {
             int index = facilityGroundCount++;
-            facilityGroundMatrices[index] = Matrix4x4.TRS(warp.TransformPoint(center), warp.TransformRotation(Quaternion.identity),
-                Vector3.one * (visualRadius * facilityGroundGlowRange));
-            facilityGroundColors[index] = radiance * facilityGroundGlowStrength;
+            facilityGroundMatrices[index] = pose;
+            facilityGroundColors[index] = radiance;
             if (facilityGroundCount == GroundGlowBatchSize) DrawFacilityGroundGlows();
         }
 

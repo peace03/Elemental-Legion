@@ -16,6 +16,7 @@ namespace ElementalLegion.Client.Legion
         private static readonly int WorldSizeId = Shader.PropertyToID("_MapTestSpaceWorldSize");
         private static readonly int BurstId = Shader.PropertyToID("_BurstLayer");
         private static readonly int TimeId = Shader.PropertyToID("_SpaceTime");
+        private static readonly int OpeningId = Shader.PropertyToID("_SpaceOpening");
         private static readonly int DepthId = Shader.PropertyToID("_MapTestDustDepth");
         private static readonly int DustFlowId = Shader.PropertyToID("_MapTestDustFlow");
         private static readonly int DustDensityId = Shader.PropertyToID("_MapTestDustDensity");
@@ -52,7 +53,7 @@ namespace ElementalLegion.Client.Legion
             Material material = preview.SpaceMaterial;
             var frame = preview.CaptureFrame(camera);
             float time = preview.AnimationSeconds;
-            var dust = new DustFrame(material, time, frame.Burst);
+            var dust = new DustFrame(material, time, frame.Burst, frame.Opening);
             bool useVolumetric = volumetricLighting != null && volumetricLighting.TrySetup(material, frame, time, dust);
             pass.Preview = preview;
             pass.Frame = frame;
@@ -79,7 +80,7 @@ namespace ElementalLegion.Client.Legion
             internal readonly Vector4 Flow, Density, Color, Light, LightColor, BurstPropagation;
             internal bool Enabled => Density.w > 0;
 
-            internal DustFrame(Material material, float time, Vector4 burst)
+            internal DustFrame(Material material, float time, Vector4 burst, Vector4 opening)
             {
                 GeometryPass = material.FindPass("TravelDustGeometry");
                 Flow = Density = Color = LightColor = Vector4.zero;
@@ -88,8 +89,11 @@ namespace ElementalLegion.Client.Legion
                 float pulseOffset = material.GetFloat("_BurstPulseOffset") * (2 * Mathf.PI);
                 float pulsePhase = Mathf.Repeat(time * material.GetFloat("_BurstPulseSpeed") * 1.75f + pulseOffset,
                     2 * Mathf.PI);
+                // 원점의 순간 섬광보다 성운 전체에 퍼지는 빛을 낮춰 먼지 가닥 사이의 어둠을 남긴다.
+                float scatterGain = Mathf.Min(1f, opening.y) + .16f * Mathf.Max(0f, opening.y - 1f);
+                float pulseStrength = Mathf.Lerp(.2f, 1f, MapTestSpacePreview.SettledLightBlend(opening.x));
                 BurstPropagation = new Vector4(material.GetFloat("_BurstPropagationStrength"), pulsePhase,
-                    material.GetFloat("_BurstPulseStrength"), 0);
+                    material.GetFloat("_BurstPulseStrength") * pulseStrength, scatterGain);
                 if (GeometryPass < 0) return;
 
                 float baseDensity = Mathf.Max(0, material.GetFloat("_TravelDustBase"));
@@ -105,8 +109,10 @@ namespace ElementalLegion.Client.Legion
                 Color color = material.GetColor("_TravelDustColor");
                 bool linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
                 Color = linear ? color.linear : color;
+                if (opening.x >= 0)
+                    Color *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.7f, 2.5f, opening.x));
 
-                float lightStrength = material.GetFloat("_TravelDustBurstStrength") * material.GetFloat("_BurstIntensity");
+                float lightStrength = material.GetFloat("_TravelDustBurstStrength") * material.GetFloat("_BurstIntensity") * scatterGain;
                 if (lightStrength <= 0) return;
 
                 Color lightColor = material.GetColor("_BurstFogColor");
@@ -118,6 +124,9 @@ namespace ElementalLegion.Client.Legion
         private sealed class SpacePass : ScriptableRenderPass
         {
             private static readonly int StarsId = Shader.PropertyToID("_StarLayer");
+            private static readonly int BurstImageOffsetId = Shader.PropertyToID("_BurstImageOffset");
+            private static readonly int OpeningNucleusId = Shader.PropertyToID("_OpeningNucleus");
+            private static readonly int OpeningNucleusVortexId = Shader.PropertyToID("_OpeningNucleusVortex");
             private static readonly int StepsId = Shader.PropertyToID("_FogSteps");
             private static readonly int FogId = Shader.PropertyToID("_MapTestFog");
             private static readonly int VolumetricActiveId = Shader.PropertyToID("_MapTestVolumetricActive");
@@ -195,6 +204,8 @@ namespace ElementalLegion.Client.Legion
                     block.SetFloat(WorldSizeId, draw.Frame.WorldSize);
                     block.SetVector(StarsId, draw.Frame.Stars);
                     block.SetVector(BurstId, draw.Frame.Burst);
+                    block.SetVector(BurstImageOffsetId, draw.Frame.BurstImageOffset);
+                    block.SetVector(OpeningId, draw.Frame.Opening);
                     block.SetFloat(StepsId, draw.Frame.FogSteps);
                     block.SetFloat(TimeId, draw.Time);
                     block.SetVector(DustFlowId, draw.Dust.Flow);
@@ -204,7 +215,12 @@ namespace ElementalLegion.Client.Legion
                     block.SetVector(DustLightColorId, draw.Dust.LightColor);
                     block.SetVector(BurstPropagationId, draw.Dust.BurstPropagation);
                     block.SetFloat(VolumetricActiveId, draw.UseVolumetricLighting ? 1f : 0f);
-                    if (draw.Fog.IsValid()) block.SetTexture(FogId, (Texture)draw.Fog);
+                    if (draw.Fog.IsValid())
+                    {
+                        block.SetTexture(FogId, (Texture)draw.Fog);
+                        block.SetVector(OpeningNucleusId, draw.Frame.OpeningNucleus);
+                        block.SetVector(OpeningNucleusVortexId, draw.Frame.OpeningNucleusVortex);
+                    }
                     context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material,
                         draw.ShaderPass, MeshTopology.Triangles, 3, 1, block);
                 });
@@ -372,6 +388,7 @@ namespace ElementalLegion.Client.Legion
                         BindDepth(block, draw.Depth, draw.Target, context);
                         block.SetVector(SphereId, draw.Frame.Sphere);
                         block.SetVector(BurstId, draw.Frame.Burst);
+                        block.SetVector(OpeningId, draw.Frame.Opening);
                         block.SetFloat(TimeId, draw.Time);
                         block.SetVector(DustFlowId, draw.Dust.Flow);
                         block.SetVector(DustDensityId, draw.Dust.Density);

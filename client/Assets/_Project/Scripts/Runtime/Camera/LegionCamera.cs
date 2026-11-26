@@ -6,6 +6,10 @@ namespace ElementalLegion.Client.Camera
     /// <summary>군단을 따라가거나 플레이어가 살펴보는 전장 위치를 비춘다.</summary>
     public sealed class LegionCamera : MonoBehaviour
     {
+        private const float OpeningApproachStart = 6f;
+        private const float OpeningOverviewReady = 9.6f;
+        private static readonly Vector3 OpeningViewDirection = new Vector3(0, .89f, -.456f).normalized;
+
         [SerializeField, Tooltip("따라갈 실제 카메라 참조입니다.")] private UnityEngine.Camera view;
         [SerializeField, Tooltip("원근 투영과 실제 카메라 이동으로 확대합니다. 화각은 Camera 컴포넌트에서 설정합니다.")]
         private bool usePerspective;
@@ -24,7 +28,32 @@ namespace ElementalLegion.Client.Camera
         private float requestedViewSize;
         private bool initialized;
         private bool waitForEdgeExit;
+        [Header("경기 시작 카메라")]
+        [SerializeField, Tooltip("빅뱅 원점을 바라보는 공통 카메라의 시작·최종 거리(m)입니다.")]
+        private Vector2 openingDistance = new(840, 1210);
+        [SerializeField, Tooltip("공통 카메라의 시작·최종 수직 화각입니다.")]
+        private Vector2 openingFieldOfView = new(48, 55);
+        [SerializeField, Min(1), Tooltip("개인 원시핵을 가까이서 볼 때의 화면 반높이(m)입니다.")]
+        private float nucleusViewSize = 11;
+        [SerializeField, Tooltip("빅뱅 이후 카메라가 물러나는 속도입니다.")]
+        private AnimationCurve openingRetreat = AnimationCurve.EaseInOut(0, 0, 1, 1);
+        [SerializeField, Range(.6f, 1.75f), Tooltip("공통 우주 구도에서 자기 원시핵으로 이동하는 데 걸리는 시간(초)입니다.")]
+        private float openingApproachSeconds = 1.55f;
+        [SerializeField, Range(.5f, 1), Tooltip("이동 구간에서 카메라 시선이 원시핵을 향하기까지의 비율입니다.")]
+        private float openingLookFraction = .72f;
+        [SerializeField, Tooltip("개인 원시핵에서 전장 추종 구도로 이어지는 속도입니다.")]
+        private AnimationCurve openingHandoff = AnimationCurve.EaseInOut(0, 0, 1, 1);
+        [SerializeField, Min(.1f), Tooltip("배치가 끝난 뒤 조작과 동시에 현재 선택 분대를 향해 카메라가 이동하는 시간(초)입니다.")]
+        private float openingFollowSeconds = .75f;
+        private bool opening;
+        private Pose beforeOpening;
+        private float gameplayFov, gameplayOrthoSize;
+        private Vector3 formationCenter;
+        private float formationSize, followBlendAt = -1;
+        private bool showingFormation;
         internal UnityEngine.Camera View => view;
+        internal float OpeningApproachEnd => OpeningApproachStart + Mathf.Clamp(openingApproachSeconds, .6f, 1.75f);
+        internal float OpeningApproachProgress(float seconds) => Mathf.InverseLerp(OpeningApproachStart, OpeningApproachEnd, seconds);
 
         internal void ConfigureVision(GameRules rules)
         {
@@ -37,19 +66,21 @@ namespace ElementalLegion.Client.Camera
         {
             target = new Vector3(position.X, 0, position.Y);
             confirmed = new Vector3(confirmedPosition.X, 0, confirmedPosition.Y);
-            if (!initialized) { initialized = true; Place(target); }
+            if (!initialized) { initialized = true; if (!opening) Place(target); }
         }
 
         internal void SnapFollow(System.Numerics.Vector2 position, System.Numerics.Vector2 confirmedPosition)
         {
+            followBlendAt = -1;
             waitForEdgeExit = initialized;
             inspectionCenter = null;
             Follow(position, confirmedPosition);
-            Place(ClampToVision(target));
+            if (!opening) Place(ClampToVision(target));
         }
 
         public void ResetFollow()
         {
+            followBlendAt = -1;
             initialized = false;
             requestedViewSize = 0;
             inspectionCenter = null;
@@ -59,6 +90,7 @@ namespace ElementalLegion.Client.Camera
         internal void Inspect(System.Numerics.Vector2 position)
         {
             if (!initialized || !float.IsFinite(position.X) || !float.IsFinite(position.Y)) return;
+            followBlendAt = -1;
             var center = ClampToMap(new Vector3(position.X, 0, position.Y));
             inspectionCenter = center;
             Place(center);
@@ -66,6 +98,7 @@ namespace ElementalLegion.Client.Camera
 
         internal void CenterOnLegion()
         {
+            followBlendAt = -1;
             waitForEdgeExit = initialized;
             if (!inspectionCenter.HasValue) return;
             inspectionCenter = null;
@@ -89,6 +122,7 @@ namespace ElementalLegion.Client.Camera
                 return;
             }
             if (overUi || waitForEdgeExit || seconds <= 0) return;
+            followBlendAt = -1;
 
             // 미니맵으로 화면을 옮길 때와 같은 보기 위치를 사용해 커서를 떼도 그 위치를 유지한다.
             Vector2 movement = direction.normalized * (edgeScrollSpeed * seconds);
@@ -108,6 +142,7 @@ namespace ElementalLegion.Client.Camera
         internal void ZoomByWheel(float scroll)
         {
             if (!initialized || scroll == 0 || !float.IsFinite(scroll)) return;
+            followBlendAt = -1;
             float maximum = MaximumViewSize();
             float minimum = Mathf.Min(minimumViewSize, maximum);
             float current = requestedViewSize > 0 ? Mathf.Clamp(requestedViewSize, minimum, maximum) : maximum;
@@ -129,10 +164,95 @@ namespace ElementalLegion.Client.Camera
 
         private void LateUpdate()
         {
-            if (!initialized) return;
+            if (!initialized || opening) return;
+            if (followBlendAt >= 0)
+            {
+                float progress = Mathf.Clamp01((Time.unscaledTime - followBlendAt) / Mathf.Max(.1f, openingFollowSeconds));
+                float blend = Mathf.SmoothStep(0, 1, progress);
+                Place(Vector3.Lerp(formationCenter, ClampToVision(target), blend), Mathf.Lerp(formationSize, MaximumViewSize(), blend));
+                if (progress >= 1) followBlendAt = -1;
+                return;
+            }
             Vector3 center = inspectionCenter ?? ClampToVision(
                 Vector3.Lerp(transform.position - placedOffset, target, 1 - Mathf.Exp(-Time.unscaledDeltaTime / followSeconds)));
             Place(center);
+        }
+
+        internal void FrameOpening(Vector3 origin, Vector3 nucleus, Bounds formation, System.Numerics.Vector2 playCenter,
+            float seconds, float unitStart)
+        {
+            if (!opening)
+            {
+                beforeOpening = new Pose(transform.position, transform.rotation);
+                gameplayFov = view.fieldOfView;
+                gameplayOrthoSize = view.orthographicSize;
+                followBlendAt = -1;
+                opening = true;
+            }
+            float retreat = openingRetreat.Evaluate(Mathf.InverseLerp(.7f, OpeningApproachStart, seconds));
+            Vector3 wideOffset = OpeningViewDirection * Mathf.Lerp(openingDistance.x, openingDistance.y, retreat);
+            float wideFov = Mathf.Lerp(openingFieldOfView.x, openingFieldOfView.y, retreat);
+            Quaternion wideRotation = Quaternion.LookRotation(-OpeningViewDirection, Vector3.up);
+            if (seconds < OpeningApproachStart)
+            {
+                showingFormation = false;
+                view.orthographic = false;
+                view.fieldOfView = wideFov;
+                transform.SetPositionAndRotation(origin + wideOffset, wideRotation);
+                return;
+            }
+            view.fieldOfView = gameplayFov;
+            view.orthographic = !usePerspective;
+            Follow(playCenter, playCenter);
+            float maximum = MaximumViewSize();
+            float closeSize = Mathf.Min(nucleusViewSize, maximum);
+            float travel = OpeningApproachProgress(seconds);
+            if (travel < 1)
+            {
+                Vector3 closeOffset = PlacementOffset(closeSize);
+                float closeFov = usePerspective ? gameplayFov : 2 * Mathf.Atan(closeSize / closeOffset.magnitude) * Mathf.Rad2Deg;
+                float approach = Mathf.SmoothStep(0, 1, travel);
+                Vector3 widePosition = origin + wideOffset;
+                Vector3 closePosition = nucleus + closeOffset;
+                // 기지 위쪽을 거쳐 고도를 서서히 낮춘 뒤 원시핵의 위치를 바라본다.
+                Vector3 overhead = new Vector3(closePosition.x, widePosition.y, closePosition.z);
+                Vector3 position = Vector3.Lerp(Vector3.Lerp(widePosition, overhead, approach),
+                    Vector3.Lerp(overhead, closePosition, approach), approach);
+                Vector3 towardNucleus = nucleus - position;
+                Quaternion nucleusRotation = Quaternion.LookRotation(
+                    towardNucleus.sqrMagnitude > .0001f ? towardNucleus : -closeOffset, Vector3.up);
+                float look = Mathf.SmoothStep(0, 1, travel / Mathf.Clamp(openingLookFraction, .5f, 1));
+                view.orthographic = false;
+                view.fieldOfView = Mathf.Lerp(wideFov, closeFov, approach);
+                transform.SetPositionAndRotation(position, Quaternion.Slerp(wideRotation, nucleusRotation, look));
+                return;
+            }
+
+            showingFormation = seconds >= unitStart;
+            float blend = showingFormation ? openingHandoff.Evaluate(Mathf.InverseLerp(unitStart, OpeningOverviewReady, seconds)) : 0f;
+            Vector3 overview = formation.center;
+            // 내려다보는 원근 카메라는 화면 위쪽이 더 넓다. 가까운 원시핵을 아래 프레임 안에 남긴다.
+            if (usePerspective) overview.z -= formation.extents.z * (backward / height) * PerspectiveSlope();
+            formationCenter = Vector3.Lerp(nucleus, overview, blend);
+            formationSize = Mathf.Lerp(closeSize, maximum, blend);
+            Place(formationCenter, formationSize);
+        }
+
+        internal void EndOpening()
+        {
+            if (!opening) return;
+            opening = false;
+            view.orthographic = !usePerspective;
+            view.fieldOfView = gameplayFov;
+            view.orthographicSize = gameplayOrthoSize;
+            if (initialized && showingFormation)
+            {
+                Place(formationCenter, formationSize);
+                followBlendAt = Time.unscaledTime;
+            }
+            else if (initialized) Place(inspectionCenter ?? ClampToVision(target));
+            else transform.SetPositionAndRotation(beforeOpening.position, beforeOpening.rotation);
+            showingFormation = false;
         }
 
         private Vector3 ClampToVision(Vector3 center)
@@ -153,10 +273,15 @@ namespace ElementalLegion.Client.Camera
 
         private void Place(Vector3 center, float size)
         {
-            Vector3 offset = new Vector3(0, height, -backward);
-            placedOffset = usePerspective ? offset.normalized * (size / PerspectiveSlope()) : offset;
+            placedOffset = PlacementOffset(size);
             if (!usePerspective && view.orthographicSize != size) view.orthographicSize = size;
-            transform.SetPositionAndRotation(center + placedOffset, Quaternion.LookRotation(-offset, Vector3.up));
+            transform.SetPositionAndRotation(center + placedOffset, Quaternion.LookRotation(-placedOffset, Vector3.up));
+        }
+
+        private Vector3 PlacementOffset(float size)
+        {
+            Vector3 offset = new Vector3(0, height, -backward);
+            return usePerspective ? offset.normalized * (size / PerspectiveSlope()) : offset;
         }
 
         private float PerspectiveSlope() => Mathf.Tan(view.fieldOfView * .5f * Mathf.Deg2Rad);
