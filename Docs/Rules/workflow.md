@@ -41,7 +41,8 @@ dotnet test server/ElementalLegion.sln -m:1 -nodeReuse:false
 dotnet run --project server/Server
 
 # UDP 서버와 플레이어별 종료 시 네트워크·게임플레이 요약
-# Windows에서는 Start-Server.cmd를 더블클릭해 일반, M3, M4, M5 데모를 선택한다.
+# Start-Server.cmd의 5번은 인터넷 친구 테스트, 10번은 Unity MapTest(UDP 27946), 0번은 종료다.
+# 일반 서버와 데모를 따로 실행하려면 아래 명령을 사용한다.
 dotnet run --project server/Server -- --listen --report-network --report-gameplay
 dotnet run --project server/Server -- --listen --scenario m3-demo --report-network --report-gameplay
 dotnet run --project server/Server -- --listen --scenario m4-demo --report-network --report-gameplay

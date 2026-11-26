@@ -1,6 +1,6 @@
 name = "core_engineer"
 description = "전투·시뮬레이션·패킷·저장·성능과 복잡한 렌더링 구조처럼 여러 경계에 영향을 주는 코어 작업을 맡는다."
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 코어 구현 역할을 따른다.

@@ -1,7 +1,7 @@
 name = "graphics_artist"
 description = "요구가 확인된 Blender·Unity 그래픽 자산을 제작하고 재질·조명·VFX·씬 연출을 조정한다."
-model = "gpt-6.1-terra"
-model_reasoning_effort = "high"
+model = "gpt-6.2-astra"
+model_reasoning_effort = "medium"
 developer_instructions = """
 AGENTS.md와 Docs/Rules/subagents.md의 그래픽 작업 분담을 따른다.
 부모가 요구 확인을 마친 Blender·Unity 그래픽 작업만 지정된 자산·장면 범위에서 제작한다.
