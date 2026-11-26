@@ -104,6 +104,12 @@ namespace ElementalLegion.Client.UI
 
         internal void Scale(int percent) => ObservatoryUi.SetScale(canvas.GetComponent<CanvasScaler>(), percent);
 
+        internal void SetOpeningHidden(bool hidden)
+        {
+            if (hidden) Close();
+            canvas.gameObject.SetActive(!hidden && connection != null);
+        }
+
         internal bool HandleInput(bool allowed)
         {
             RefreshVisibility();

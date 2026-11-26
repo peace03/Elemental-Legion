@@ -46,6 +46,7 @@ namespace ElementalLegion.Client.UI
         private UnityEngine.Camera worldCamera;
         private RectTransform buildingTimerLayer;
         private GameplayFrame observation;
+        private bool openingHidden;
         private readonly List<TMP_Text> buildingTimers = new List<TMP_Text>();
         internal Action<string> PlayUiCue { get; set; }
         internal ObservatoryMap Map { get; private set; }
@@ -97,6 +98,12 @@ namespace ElementalLegion.Client.UI
             construction?.CancelPlacement();
             construction?.HideWorldInfo();
             if (CurrentPanel != HudPanelKind.None && CanShowWorldInfo(CurrentPanel)) SetPanel(HudPanelKind.None);
+        }
+
+        internal void SetOpeningHidden(bool hidden)
+        {
+            openingHidden = hidden;
+            if (content != null) content.SetActive(!hidden && observation != null);
         }
 
         internal bool CancelConstruction() => construction?.CancelPlacement() == true;
@@ -293,7 +300,7 @@ namespace ElementalLegion.Client.UI
 
         internal void Apply(GameplayFrame frame, double now)
         {
-            content.SetActive(true);
+            content.SetActive(!openingHidden);
             observation = frame;
             ObserveBattlefieldCombat(frame, now);
             RefreshBaseHealth();

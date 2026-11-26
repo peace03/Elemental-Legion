@@ -22,7 +22,9 @@ namespace ElementalLegion.Client.UI
         private TMP_Dropdown lobbyElement;
         private TMP_Dropdown[] aiDifficultyChoices;
         private Action<int, AiDifficulty> setLobbyAiDifficulty;
-        private Button readyButton, startButton;
+        private Button readyButton, startButton, openingButton;
+        private TMP_Text openingCaption;
+        internal Action<bool> LobbyOpeningRequested { get; set; }
         private LobbyState visibleLobby;
         private UnityEngine.UI.Image[] memberIcons;
         private Button[] elementChoices;
@@ -451,6 +453,15 @@ namespace ElementalLegion.Client.UI
             addAiButton = ui.Button(page, "AI 추가", 24, 552, 168, 43, () => setAiCount(visibleLobby.AiCount + 1));
             removeAiButton = ui.Button(page, "AI 제거", 203, 552, 168, 43, () => setAiCount(visibleLobby.AiCount - 1));
             readyButton = ui.Button(page, "준비", 389, 552, 307, 43, () => setReady(lobbyElement.value, !visibleLobby.Members[visibleLobby.SelfIndex].Ready), true);
+            openingButton = ui.Button(page, "게임 시작 연출", 728, 510, 363, 34, () =>
+            {
+                if (openingButton.interactable && visibleLobby.SelfIndex == 0)
+                    LobbyOpeningRequested?.Invoke(!visibleLobby.OpeningEnabled);
+            }, cue: "menu_selection_changed");
+            openingButton.name = "Game opening setting";
+            openingButton.interactable = false;
+            openingCaption = openingButton.GetComponentInChildren<TMP_Text>(true);
+            openingCaption.fontSize = 16;
             startButton = ui.Button(page, "게임 시작", 728, 549, 363, 48, start, true);
             MenuUiArt.Style(addAiButton);
             MenuUiArt.Style(removeAiButton);
@@ -462,6 +473,9 @@ namespace ElementalLegion.Client.UI
             RefreshLobbyElement();
             first = readyButton;
         }
+
+        internal void SetLobbyStarting(bool opening) => lobbyStatus.text = opening
+            ? "전장과 시작 연출을 준비하는 중…" : "전장에 입장하는 중…";
 
         private void RefreshLobbyElement()
         {
@@ -556,10 +570,13 @@ namespace ElementalLegion.Client.UI
             addAiButton.interactable = !recovering && occupied < lobby.Capacity;
             removeAiButton.interactable = !recovering && lobby.AiCount > 0;
             startButton.interactable = !recovering && allReady;
+            openingButton.interactable = host && !recovering && LobbyOpeningRequested != null;
+            openingCaption.text = lobby.OpeningEnabled ? "게임 시작 연출  켜짐" : "게임 시작 연출  꺼짐";
+            MenuUiArt.Style(openingButton, selected: lobby.OpeningEnabled);
             string summary = $"플레이어 {lobby.Members.Length}명 · AI {lobby.AiCount}명 · 시작 최소 {lobby.MinimumPlayers}명 · 모두 준비하면 시작할 수 있습니다. AI에는 남은 색이 자동 배정됩니다.";
             lobbyStatus.text = recovering ? "연결 복구 중…" : error switch
             {
-                LobbyError.NotHost => "방장만 AI를 조정하거나 게임을 시작할 수 있습니다.",
+                LobbyError.NotHost => "방장만 대기실 설정을 변경하거나 게임을 시작할 수 있습니다.",
                 LobbyError.NotReady => "최소 인원과 준비 상태를 확인하세요.",
                 LobbyError.SpawnFailed => "모두가 시작할 자리를 확보하지 못했습니다.",
                 LobbyError.InvalidState => "대기실 상태가 바뀌었습니다.",

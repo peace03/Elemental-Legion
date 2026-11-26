@@ -47,13 +47,13 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void PlayBattleUiCue(string cue)
         {
-            if (connection?.State == ConnectionState.Connected && !connection.IsMigrating)
+            if (connection?.State == ConnectionState.Connected && !connection.IsMigrating && !OpeningHidesBattlefieldUi)
                 audioPool.PlayUi(cue);
         }
 
         private void BeginBattleAudio(bool firstConnection)
         {
-            if (!BattlefieldAudioEnabled) return;
+            if (!BattlefieldAudioEnabled || OpeningHidesBattlefieldUi) return;
             audioPool.SetAmbience(FindFirstObjectByType<MapTestTerrain>() is { isActiveAndEnabled: true }
                 ? "volcanic_map_lava_and_geothermal_loop" : "nebula_battlefield_background_loop");
             if (firstConnection) audioPool.PlayUi("battlefield_entered");
@@ -81,7 +81,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ObserveAudioUnits(UnitSnapshotAssembler snapshot)
         {
-            if (!BattlefieldAudioEnabled || connection.IsMigrating || snapshot.Tick <= audioUnitTick || audioPool.Catalog == null) return;
+            if (!BattlefieldAudioEnabled || connection.IsMigrating || OpeningHidesBattlefieldUi || snapshot.Tick <= audioUnitTick || audioPool.Catalog == null) return;
             Vector3 listener = legionCamera.View.transform.position;
             Span<int> nearest = stackalloc int[StatusAudio.Length];
             Span<float> distances = stackalloc float[StatusAudio.Length];
@@ -119,7 +119,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ObserveAudioFrame(GameplayFrame frame)
         {
-            if (!frame.SpatialReady || connection.IsMigrating || frame.Tick <= audioFrameTick || audioPool.Catalog == null) return;
+            if (!frame.SpatialReady || connection.IsMigrating || OpeningHidesBattlefieldUi || frame.Tick <= audioFrameTick || audioPool.Catalog == null) return;
             bool afterBaseline = audioFrameTick >= 0;
             ObserveAudioOrders(frame, afterBaseline);
             ObserveAudioRecall(frame, afterBaseline);
