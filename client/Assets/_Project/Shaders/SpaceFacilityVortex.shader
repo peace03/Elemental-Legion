@@ -2,6 +2,7 @@ Shader "ElementalLegion/SpaceFacilityVortex"
 {
     Properties
     {
+        [HideInInspector] _FacilityRotation("시설의 월드 회전", Vector) = (0,0,0,1)
         [HideInInspector] _FacilityCenterRadius("시설 중심과 반경", Vector) = (0,0,0,1)
         [HideInInspector] _FacilitySettings("시간·부유폭·주기·불투명도", Vector) = (0,0.2,7,1)
         [HideInInspector] _FacilityActivity("시설 가동 상태", Vector) = (1,0,0,0)
@@ -56,7 +57,7 @@ Shader "ElementalLegion/SpaceFacilityVortex"
                 sceneDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, sceneDepth);
                 #endif
                 float3 opaquePosition = ComputeWorldSpacePosition(uv, sceneDepth, UNITY_MATRIX_I_VP);
-                float3 localPoint = (opaquePosition - FacilityCenter()) / max(0.001, _FacilityCenterRadius.w);
+                float3 localPoint = FacilityWorldToLocal(opaquePosition);
                 float obstruction = dot(localPoint - origin, direction);
                 return obstruction > 0.0 ? min(farDistance, obstruction) : farDistance;
             }
@@ -160,9 +161,9 @@ Shader "ElementalLegion/SpaceFacilityVortex"
                 output.depth = FacilityDepth(origin + direction * interval.x);
                 float alpha = coverage * opacity * 0.58;
                 float3 center = origin + direction * ((interval.x + interval.y) * 0.5);
-                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + center * _FacilityCenterRadius.w);
+                float2 travelDust = MapTestDustAtSurface(FacilityLocalToWorld(center));
                 float3 radiance = emission * (_VortexIntensity * opacity);
-                output.color = float4(MapTestDustPremultiplied(radiance, alpha, dustOpacity), alpha);
+                output.color = float4(MapTestDustPremultiplied(radiance, alpha, travelDust), alpha);
                 return output;
             }
             ENDHLSL

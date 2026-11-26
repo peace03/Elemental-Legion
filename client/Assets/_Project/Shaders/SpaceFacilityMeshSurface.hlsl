@@ -18,17 +18,20 @@ half3 ShadeSpaceFacilityMesh(float2 uv, half3 source, half rough, half metal, In
     half3 steel = _SpaceSteelTint.rgb * (.35h + .90h * sourceDetail);
     half3 brass = _SpaceBrassTint.rgb * (.44h + .96h * sourceDetail);
     half3 core = max(_SpaceCoreTint.rgb, 0.0h);
-    half3 teamColor = max(_TeamColor.rgb, 0.0h);
     half active = saturate(_SpaceSurfaceState.y);
-    half3 inlay = lerp(max(_SpaceInlayTint.rgb, 0.0h), teamColor, .12h * active);
+    half3 inlay = max(_SpaceInlayTint.rgb, 0.0h);
     half3 flow = max(_SpaceFlowTint.rgb, 0.0h);
     half3 energyColor = core * weights.b + inlay * weights.a;
+    half3 steelPanel = lerp(source, steel, .76h);
+    half3 paint = _FacilityBodyColor.rgb * (.13h + .82h * sourceDetail);
+    // 마스크 경계의 황동·보석·홈에 칠이 번지지 않도록 강철 비중이 큰 면만 도색한다.
+    steelPanel = lerp(steelPanel, paint, .90h * saturate(_FacilityBodyColor.a) * smoothstep(.50h, .90h, weights.r));
     surface.albedo = source * (1.0h - metalArea)
-        + lerp(source, steel, .76h) * weights.r + lerp(source, brass, .80h) * weights.g;
+        + steelPanel * weights.r + lerp(source, brass, .80h) * weights.g;
     surface.albedo = lerp(surface.albedo, source * .67h + saturate(energyColor) * .19h, energized * .52h);
-    // 건설 미리보기에 쓰는 소유 색과 배치 가능 여부를 금속에서도 읽을 수 있게 한다.
-    half preview = saturate(_TeamColor.a) * (1.0h - active);
-    half3 previewColor = teamColor * (.45h + .65h * luma);
+    // 배치 전에는 가능 여부를 시설 전체에 표시한다.
+    half preview = .62h * saturate(_FacilityPreviewColor.a);
+    half3 previewColor = _FacilityPreviewColor.rgb * (.45h + .65h * luma);
     surface.albedo = lerp(surface.albedo, previewColor, preview * lerp(.77h, .65h, saturate(_UseSourceColor)));
     surface.metallic = saturate(lerp(metal, .89h, metalArea) - energized * .52h);
     rough = lerp(rough, lerp(.32h, .235h, weights.g), metalArea * .76h);
@@ -42,7 +45,8 @@ half3 ShadeSpaceFacilityMesh(float2 uv, half3 source, half rough, half metal, In
     float rim = 1.0 - saturate(dot(normal, view));
     float fresnel = rim * rim * rim * rim * rim;
     float radiusInverse = max(0.0, _SpaceSurfaceAnchor.w);
-    float3 local = (lighting.positionWS - _SpaceSurfaceAnchor.xyz) * radiusInverse;
+    float3 worldOffset = (lighting.positionWS - _SpaceSurfaceAnchor.xyz) * radiusInverse;
+    float3 local = FacilityMeshLocalOffset(worldOffset);
     float activity = lerp(.13, 1.0, active);
     float phase = _SpaceSurfaceState.x * max(_SpaceSurfaceFx.y, 0.0) * .54 + _SpaceSurfaceState.z * 6.2831853;
     float3 flowAxes = float3(2.75, 5.35, -2.24);
@@ -82,7 +86,7 @@ half3 ShadeSpaceFacilityMesh(float2 uv, half3 source, half rough, half metal, In
 
     // 핵과 마주 보는 금속에만 가까운 빛을 더하고 어두운 이음새는 유지한다.
     float distanceSquared = dot(local, local);
-    float inward = saturate(dot(normal, -local * rsqrt(max(.002, distanceSquared))));
+    float inward = saturate(dot(normal, -worldOffset * rsqrt(max(.002, distanceSquared))));
     float nearCore = saturate(1.0 - distanceSquared * 1.18);
     float bounce = inward * nearCore * nearCore * min(1.0, radiusInverse * 64.0);
     color += core * (bounce * metalArea * activity * surface.occlusion * max(_SpaceSurfaceFx.w, 0.0) * .52);

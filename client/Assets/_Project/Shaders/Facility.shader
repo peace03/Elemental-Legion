@@ -2,13 +2,15 @@ Shader "ElementalLegion/Facility"
 {
     Properties
     {
+        [HideInInspector] _FacilityRotation("시설의 월드 회전", Vector) = (0,0,0,1)
         _BaseMap("원본 표면 색",2D)="white"{}
         [Normal] _NormalMap("표면 노멀",2D)="bump"{}
         _RoughnessMap("표면 거칠기",2D)="white"{}
         _MetallicMap("금속성",2D)="white"{}
         _TeamMask("원본 팀 마스크",2D)="black"{}
         _ReflectionCube("기존 HDR 환경 반사",Cube)=""{}
-        _TeamColor("소유 색상",Color)=(.15,.8,1,1)
+        [HideInInspector] _FacilityBodyColor("시설 본체의 소유 색",Color)=(0,0,0,0)
+        [HideInInspector] _FacilityPreviewColor("배치 가능 여부 색",Color)=(0,0,0,0)
         _NormalStrength("노멀 강도",Range(0,2))=.7
         _Roughness("기본 거칠기",Range(.05,1))=.5
         _Metallic("기본 금속성",Range(0,1))=.35
@@ -55,16 +57,20 @@ Shader "ElementalLegion/Facility"
         TEXTURE2D(_SpaceSurfaceMask); SAMPLER(sampler_SpaceSurfaceMask);
         TEXTURECUBE(_ReflectionCube); SAMPLER(sampler_ReflectionCube);
         CBUFFER_START(UnityPerMaterial)
-            float4 _BaseMap_ST, _TeamColor;
+            float4 _BaseMap_ST, _FacilityBodyColor, _FacilityPreviewColor;
             float4 _FacilityEmission, _FacilityEmissionCenter;
             float4 _FacilityLightSource, _FacilityLightColor;
             float _FacilityInlayGlow, _FacilityCrystal;
             float _NormalStrength, _Roughness, _Metallic, _HasRoughnessMap, _HasMetallicMap, _HasTeamMask;
             float _EmissionStrength, _AmbientFill, _ReflectionStrength, _ReflectionMipCount, _Opacity, _PanelTintStrength, _UseSourceColor;
             float4 _SpaceSteelTint, _SpaceBrassTint, _SpaceCoreTint, _SpaceInlayTint, _SpaceFlowTint;
-            float4 _SpaceSurfaceFx, _SpaceSurfaceState, _SpaceSurfaceAnchor;
+            float4 _SpaceSurfaceFx, _SpaceSurfaceState, _SpaceSurfaceAnchor, _FacilityRotation;
             float _SpaceSurfaceEnabled;
         CBUFFER_END
+        float3 FacilityMeshLocalOffset(float3 worldOffset)
+        {
+            return RotateVectorByQuat(float4(-_FacilityRotation.xyz, _FacilityRotation.w), worldOffset);
+        }
         struct Attributes
         {
             float4 positionOS:POSITION;
@@ -126,12 +132,18 @@ Shader "ElementalLegion/Facility"
                 Coverage(input.positionCS.xy);
                 half3 base=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,input.uv).rgb;
                 half3 mask=SAMPLE_TEXTURE2D(_TeamMask,sampler_TeamMask,input.uv).rgb;
-                // 원본 마스크가 없는 시설은 청록 인셋만 고르고 금색·보라색은 보존한다.
+                // 마스크가 없는 지상 모델은 청록 홈과 금장, 보라색 결정을 원본 색에서 구분한다.
                 half cyan=smoothstep(.02,.14,base.g-base.r)*smoothstep(.02,.14,base.b-base.r)*smoothstep(.18,.45,base.g);
-                half team=lerp(cyan,mask.r*_PanelTintStrength,saturate(_HasTeamMask));
                 half lightMask=lerp(cyan,mask.g,saturate(_HasTeamMask));
-                half3 teamSurface=_TeamColor.rgb*(.45+dot(base,half3(.2126,.7152,.0722))*.65);
-                half3 albedo=_UseSourceColor>.5 ? lerp(base,teamSurface,_TeamColor.a*.62) : lerp(base,teamSurface,team);
+                half luminance=dot(base,half3(.2126,.7152,.0722));
+                half peak=max(.001h,max(base.r,max(base.g,base.b)));
+                half trim=smoothstep(.03h,.20h,(base.r-base.b)/peak);
+                half violet=smoothstep(.04h,.23h,(min(base.r,base.b)-base.g)/peak);
+                half body=lerp(1-max(trim,max(cyan,violet)),mask.r*(1-max(mask.g,mask.b)),saturate(_HasTeamMask));
+                body*=1-saturate(_FacilityCrystal);
+                half3 albedo=lerp(base,_FacilityBodyColor.rgb*(.06h+1.32h*luminance),
+                    saturate(_FacilityBodyColor.a*body*_PanelTintStrength*1.8h));
+                albedo=lerp(albedo,_FacilityPreviewColor.rgb*(.45h+.65h*luminance),_FacilityPreviewColor.a*.62h);
                 half3 normal=normalize(input.normal);
                 half3 tangent=normalize(input.tangent.xyz);
                 half3 normalTS=UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap,sampler_NormalMap,input.uv),_NormalStrength);
@@ -157,9 +169,8 @@ Shader "ElementalLegion/Facility"
                     half3 spaceColor=ShadeSpaceFacilityMesh(input.uv,base,rough,metal,lighting,surface);
                     return half4(MixFog(spaceColor,input.fog),1);
                 }
-                half3 sourceGlow=_UseSourceColor>.5 ? base : _TeamColor.rgb;
+                half3 sourceGlow=base;
                 surface.emission=(sourceGlow*lightMask+half3(.08,.65,.85)*mask.b*_HasTeamMask)*_EmissionStrength;
-                half luminance=dot(base,half3(.2126,.7152,.0722));
                 half rim=1-saturate(dot(normal,lighting.viewDirectionWS));
                 if (_FacilityInlayGlow > 0)
                 {
@@ -169,7 +180,7 @@ Shader "ElementalLegion/Facility"
                 if (_FacilityCrystal > 0)
                 {
                     // 원본 결정의 밝은 면은 내부 광원을 더 많이 통과시키고 비스듬한 면은 윤곽을 반사한다.
-                    float height=input.world.y-_FacilityLightSource.y;
+                    float height=FacilityMeshLocalOffset(input.world-_FacilityLightSource.xyz).y;
                     half core=exp2(-height*height*_FacilityLightSource.w*10);
                     half facets=smoothstep(.13h,.55h,luminance);
                     half edge=smoothstep(.48h,.98h,rim);

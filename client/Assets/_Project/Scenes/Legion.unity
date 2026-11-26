@@ -450,13 +450,13 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.MapTestSpacePreview
   spaceMaterial: {fileID: 2100000, guid: e9ea0e5536df68d47bf8df3b4f5cf381, type: 2}
-  sphereCenter: {x: 840, y: -1050, z: 840}
+  sphereCenter: {x: 840, y: -320, z: 840}
   centerOnWorld: 1
-  sphereRadius: 2350
+  sphereRadius: 1320
   fogSteps: 24
-  burstOffset: {x: 860, y: 1400}
-  burstDepth: 2550
-  burstExtent: 1180
+  burstOffset: {x: 0, y: 0}
+  burstDepth: 850
+  burstExtent: 470
   burstFollow: 0.36
   starDepth: 4400
   starTileSize: 6600

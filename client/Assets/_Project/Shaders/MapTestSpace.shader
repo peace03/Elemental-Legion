@@ -4,6 +4,7 @@ Shader "Elemental Legion/MapTest Space"
     {
         [NoScaleOffset] _StarTex ("별밭", 2D) = "black" {}
         [ToggleUI] _DistantStars ("먼 하늘에 별 고정", Float) = 0
+        [ToggleUI] _ClipSpaceToWorld ("전장 경계 밖 배경을 검게 표시", Float) = 0
         _StarTint ("별빛 색", Color) = (1, 1, 1, 1)
         _StarIntensity ("별빛 밝기", Range(0, 4)) = 1
         _FarGroupIntensity ("먼 별무리의 밝기", Range(0, 3)) = 0
@@ -16,6 +17,8 @@ Shader "Elemental Legion/MapTest Space"
         _BurstIntensity ("빅뱅 밝기", Range(0, 8)) = 1.45
         _BurstPulseStrength ("빅뱅 빛결의 강도", Range(0, 0.95)) = 0.52
         _BurstPulseSpeed ("빅뱅 빛결이 퍼지는 속도", Range(0, 3)) = 1
+        _BurstPulseOffset ("빅뱅 빛결의 시작 위상 (한 주기)", Range(0, 1)) = 0
+        _BurstPropagationStrength ("빅뱅 핵에서 전장까지 이어지는 산란광의 강도", Range(0, 4)) = 0
         _BurstFogColor ("빅뱅이 비추는 성운의 색", Color) = (0.38, 0.60, 0.86, 1)
         _BurstScatter ("성운에 번지는 빅뱅 빛의 강도", Range(0, 2)) = 0.68
         _BurstScatterReach ("빅뱅 빛이 닿는 거리 (발광 반폭 배수)", Range(0.2, 2)) = 0.9
@@ -25,6 +28,8 @@ Shader "Elemental Legion/MapTest Space"
         _FogLight ("성운의 밝은 색", Color) = (0.28, 0.46, 0.49, 1)
         _FogDensity ("성운 밀도", Range(0, 4)) = 0.78
         _VolumeFill ("성운 사이에 넓게 깔리는 안개의 밀도", Range(0, 1)) = 0.22
+        _DeepDustBase ("빅뱅과 전장 사이를 채우는 기본 먼지 밀도", Range(0, 0.5)) = 0
+        _DeepDustLayers ("중간중간 뭉친 먼지층의 추가 밀도", Range(0, 1)) = 0
         _VeilCenter ("전경 안개 중심 (XYZ, 구 반지름 단위)", Vector) = (0.087, 0.45, -0.211, 0)
         _VeilRadii ("전경 안개 반폭·반높이·반길이 (구 반지름 단위)", Vector) = (0.047, 0.22, 0.19, 0)
         _VeilDensity ("빅뱅 앞을 지나는 안개의 밀도", Range(0, 7)) = 5.6
@@ -41,7 +46,16 @@ Shader "Elemental Legion/MapTest Space"
         _TravelDustSpeed ("바람 속도 (m/s)", Range(0, 20)) = 5.3
         _TravelDustAngle ("바람 방향 (도, +X에서 +Z로)", Range(-180, 180)) = 23
         _TravelDustMaxOpacity ("전장 먼지의 최대 불투명도", Range(0, 1)) = 0.76
-        _TravelDustColor ("전장 먼지가 산란시키는 빛의 색", Color) = (0.19, 0.32, 0.35, 1)
+        _TravelDustColor ("빛이 닿지 않는 전장 먼지의 색", Color) = (0.19, 0.32, 0.35, 1)
+        _TravelDustBurstStrength ("전장 먼지에 번지는 빅뱅 빛의 세기", Range(0, 3)) = 0
+        _TravelDustBurstReach ("전장 먼지에 빅뱅 빛이 퍼지는 수평 반경 (m)", Range(100, 1500)) = 275
+        [Header(URP Volumetric Lighting)]
+        [ToggleUI] _VolumetricLighting ("깊이를 사용해 빅뱅 산란광 합성", Float) = 0
+        _VolumetricLightStrength ("화면에 합성하는 산란광 세기", Range(0, 4)) = 1
+        [IntRange] _VolumetricLightSteps ("시선의 산란 표본 수", Range(12, 32)) = 20
+        [IntRange] _VolumetricLightDownsample ("산란 해상도 축소 배수", Range(2, 4)) = 3
+        _VolumetricLightAnisotropy ("빛이 진행 방향으로 더 강하게 보이는 정도", Range(0, 0.65)) = 0.26
+        _VolumetricLightDustShadows ("광원 앞의 먼지가 빛을 약하게 만드는 정도", Range(0, 3)) = 1
     }
 
     SubShader
@@ -58,6 +72,7 @@ Shader "Elemental Legion/MapTest Space"
         TEXTURE3D(_NoiseTex); SAMPLER(sampler_NoiseTex);
         TEXTURE2D(_MapTestFog);
         TEXTURE2D_X_FLOAT(_MapTestDustDepth);
+        TEXTURE2D(_MapTestVolumetricLight);
 
         CBUFFER_START(UnityPerMaterial)
             float4 _StarTint, _SpaceColor, _FogShadow, _FogLight, _BurstFogColor;
@@ -67,10 +82,14 @@ Shader "Elemental Legion/MapTest Space"
             float _TwinkleStrength, _TwinkleSpeed, _BurstPulseStrength, _BurstPulseSpeed;
             float _VolumeFill, _BurstScatter, _BurstScatterReach, _VeilDensity;
             float _HaloStrength, _DustIntensity, _DustSize, _FarGroupIntensity;
-            float _DistantStars;
+            float _DistantStars, _ClipSpaceToWorld;
+            float _DeepDustBase, _DeepDustLayers, _TravelDustHalfHeight;
+            float _VolumetricLightStrength, _VolumetricLightSteps, _VolumetricLightAnisotropy, _VolumetricLightDustShadows;
         CBUFFER_END
         float4 _MapSphere, _StarLayer, _BurstLayer;
-        float _FogSteps, _SpaceTime;
+        float _FogSteps, _SpaceTime, _MapTestSpaceWorldSize;
+        float _MapTestVolumetricActive;
+        float4 _MapTestVolumetricDepthScale, _MapTestVolumetricSize;
 
         struct Varyings
         {
@@ -104,8 +123,52 @@ Shader "Elemental Legion/MapTest Space"
             return abs(direction.y) > 0.00001 ? (height - origin.y) / direction.y : -1.0;
         }
 
+        bool HasSpaceWorldBounds()
+        {
+            return _ClipSpaceToWorld > 0.5 && _MapTestSpaceWorldSize > 0.0;
+        }
+
+        bool IsOutsideSpaceWorld(float3 origin, float3 direction)
+        {
+            // 먼 별의 깊이와 무관하게 유닛 이동면의 실제 전장 모서리에 맞춥니다.
+            float distance = PlaneDistance(origin, direction, 0.0);
+            float2 ground = origin.xz + distance * direction.xz;
+            return distance < 0.0 || any(ground < 0.0) || any(ground > _MapTestSpaceWorldSize);
+        }
+
+        float2 NebulaRayRange(float3 toCenter, float3 direction, float radius)
+        {
+            float along = dot(toCenter, direction);
+            float3 perpendicular = toCenter - along * direction;
+            float halfChordSquared = radius * radius - dot(perpendicular, perpendicular);
+            if (halfChordSquared <= 0.0)
+                return 0.0;
+
+            float halfChord = sqrt(halfChordSquared);
+            return float2(max(0.0, along - halfChord), along + halfChord);
+        }
+
+        struct NebulaField
+        {
+            float3 bendDrift, broadDrift, detailDrift, inverseVeilRadii;
+            float nearBlendWidth;
+        };
+
+        NebulaField CaptureNebulaField(float coreDepth)
+        {
+            // 큰 안개와 가는 결은 서로 다른 속도로 움직입니다.
+            float flowTime = _SpaceTime * _DriftSpeed;
+            NebulaField field;
+            field.bendDrift = float3(0.011, -0.003, 0.007) * flowTime;
+            field.broadDrift = float3(0.020, 0.004, -0.014) * flowTime;
+            field.detailDrift = float3(-0.031, 0.009, 0.042) * flowTime;
+            field.inverseVeilRadii = rcp(max(_VeilRadii.xyz, 0.001));
+            field.nearBlendWidth = saturate(max(1.0, _TravelDustHalfHeight) / coreDepth);
+            return field;
+        }
+
         // 구 중심 기준 좌표를 반지름 단위로 받아 크기를 조절해도 같은 무늬를 유지한다.
-        float2 SampleWisp(float3 local, float3 bendDrift, float3 broadDrift, float3 detailDrift, float3 inverseVeilRadii)
+        float4 SampleWisp(float3 local, float3 bendDrift, float3 broadDrift, float3 detailDrift, float3 inverseVeilRadii)
         {
             float2 flow = float2(dot(local.xz, float2(0.84, 0.54)),
                                  dot(local.xz, float2(-0.54, 0.84)));
@@ -138,7 +201,29 @@ Shader "Elemental Legion/MapTest Space"
             float veilDensity = _VeilDensity * envelope * envelope * lerp(0.64, 1.25, filament);
             float density = haze + strands + veilDensity;
             float veilLight = 0.05 + 0.58 * smoothstep(-0.3, 0.68, veil.x) + 0.22 * filament;
-            return float2(density * edge, lerp(lit, veilLight, veilDensity / max(density, 0.0001)));
+            return float4(density * edge, lerp(lit, veilLight, veilDensity / max(density, 0.0001)),
+                lerp(bend, detail, 0.38), edge);
+        }
+
+        float DeepDustDensity(float rise, float grain, float edge, float nearBlendWidth)
+        {
+            // 옅은 먼지는 높이 전체에 남고, 기존 성운 노이즈로 두 짙은 층의 높이와 밀도를 흔듭니다.
+            float filledDepth = smoothstep(-0.08, 0.0, rise) * (1.0 - smoothstep(1.0 - nearBlendWidth, 1.0, rise));
+            float unevenHeight = rise + (grain - 0.5) * 0.22;
+            float farLayer = 1.0 - smoothstep(0.03, 0.18, abs(unevenHeight - 0.31));
+            float nearLayer = 1.0 - smoothstep(0.035, 0.20, abs(unevenHeight - 0.72));
+            float clumps = smoothstep(0.30, 0.72, grain);
+            float layers = (0.72 * farLayer + nearLayer) * lerp(0.20, 1.0, clumps);
+            return filledDepth * edge * (_DeepDustBase + layers * _DeepDustLayers);
+        }
+
+        float2 SampleNebula(float3 local, float rise, NebulaField field)
+        {
+            float4 wisp = SampleWisp(local, field.bendDrift, field.broadDrift, field.detailDrift, field.inverseVeilRadii);
+            // 광원이 어두워지거나 꺼져도 먼지 밀도는 그대로입니다.
+            [branch] if (_DeepDustBase + _DeepDustLayers > 0.0)
+                wisp.x += DeepDustDensity(rise, wisp.z, wisp.w, field.nearBlendWidth);
+            return wisp.xy;
         }
 
         float4 IntegrateFog(Varyings input) : SV_Target
@@ -146,16 +231,13 @@ Shader "Elemental Legion/MapTest Space"
             float3 origin, direction;
             WorldRay(input.uv, origin, direction);
             float radius = _MapSphere.w;
-            float3 toCenter = _MapSphere.xyz - origin;
-            float along = dot(toCenter, direction);
-            float3 perpendicular = toCenter - along * direction;
-            float halfChordSquared = radius * radius - dot(perpendicular, perpendicular);
-            if (halfChordSquared <= 0.0 || radius <= 0.0 || _FogDensity <= 0.0)
-                return 0;
+            if (radius <= 0.0 || _FogDensity <= 0.0)
+                return 0.0;
 
-            float halfChord = sqrt(halfChordSquared);
-            float start = max(0.0, along - halfChord);
-            float end = along + halfChord;
+            float3 toCenter = _MapSphere.xyz - origin;
+            float2 range = NebulaRayRange(toCenter, direction, radius);
+            float start = range.x;
+            float end = range.y;
             float starDistance = PlaneDistance(origin, direction, _StarLayer.z);
             if (starDistance >= 0.0)
                 end = min(end, starDistance);
@@ -166,15 +248,12 @@ Shader "Elemental Legion/MapTest Space"
             int count = clamp((int)_FogSteps, 1, 96);
             float stepSize = (end - start) / count;
             float stepDensity = stepSize / radius * _FogDensity;
-            // 큰 안개가 휘어지는 방향과 그 위를 지나는 가는 결의 방향을 따로 정한다.
-            float flowTime = _SpaceTime * _DriftSpeed;
-            float3 bendDrift = float3(0.011, -0.003, 0.007) * flowTime;
-            float3 broadDrift = float3(0.020, 0.004, -0.014) * flowTime;
-            float3 detailDrift = float3(-0.031, 0.009, 0.042) * flowTime;
             float3 burstCenter = (_BurstLayer.xzy - _MapSphere.xyz) / radius;
+            float coreDepth = max(abs(_BurstLayer.z), 1.0);
+            float riseScale = radius / coreDepth;
+            NebulaField field = CaptureNebulaField(coreDepth);
             float scatterRadius = max(_BurstLayer.w * _BurstScatterReach / radius, 0.001);
             float inverseScatterRadiusSq = rcp(scatterRadius * scatterRadius);
-            float3 inverseVeilRadii = rcp(max(_VeilRadii.xyz, 0.001));
             float depth = 0.0;
             float frontDepth = 0.0;
             float litScatter = 0.0;
@@ -184,20 +263,32 @@ Shader "Elemental Legion/MapTest Space"
             {
                 float sampleStart = start + i * stepSize;
                 float3 local = (direction * (sampleStart + stepSize * 0.5) - toCenter) / radius;
-                float2 wisp = SampleWisp(local, bendDrift, broadDrift, detailDrift, inverseVeilRadii);
+                float3 fromBurst = local - burstCenter;
+                float2 wisp = SampleNebula(local, fromBurst.y * riseScale, field);
                 float sampleDepth = wisp.x * stepDensity;
                 float stepTransmission = exp(-sampleDepth);
                 float visibleScatter = transmission * (1.0 - stepTransmission);
                 litScatter += visibleScatter * wisp.y;
-                // 빅뱅에 가까운 입자만 푸른빛을 받는다. 그 빛도 앞쪽 안개를 지나 카메라에 닿는다.
-                float3 fromBurst = local - burstCenter;
-                float proximity = saturate(1.0 - dot(fromBurst, fromBurst) * inverseScatterRadiusSq);
-                // 더 멀리 번지는 빛은 성운의 결을 드러낸다. 빛 자체가 새 안개를 더하지는 않는다.
-                float3 haloOffset = float3(fromBurst.x - 0.24 * fromBurst.y, fromBurst.y, fromBurst.z)
-                                  * float3(0.69, 0.48, 0.77);
-                float halo = saturate(1.0 - dot(haloOffset, haloOffset) * inverseScatterRadiusSq);
-                burstScatter += visibleScatter * (proximity * proximity
-                    + _HaloStrength * halo * halo * lerp(0.19, 0.8, wisp.y));
+                [branch] if (_MapTestVolumetricActive < 0.5)
+                {
+                    float distanceFactor = dot(fromBurst, fromBurst) * inverseScatterRadiusSq;
+                    float proximity = saturate(1.0 - distanceFactor);
+                    float3 haloOffset = float3(fromBurst.x - 0.24 * fromBurst.y, fromBurst.y, fromBurst.z)
+                                      * float3(0.69, 0.48, 0.77);
+                    float halo = saturate(1.0 - dot(haloOffset, haloOffset) * inverseScatterRadiusSq);
+                    float illumination = proximity * proximity + _HaloStrength * halo * halo * lerp(0.19, 0.8, wisp.y);
+                    if (_MapTestBurstPropagation.x > 0.0)
+                    {
+                        float3 fromCore = fromBurst * radius;
+                        float distanceSquared = dot(fromCore, fromCore);
+                        float nearCore = saturate(1.0 - distanceSquared * _MapTestDustLight.w * 2.4);
+                        float spread = rcp(1.0 + 4.0 * distanceFactor);
+                        float light = nearCore * nearCore * 1.8 + spread * lerp(0.44, 0.92, wisp.y);
+                        float wave = MapTestBurstLightWave(sqrt(distanceSquared), coreDepth);
+                        illumination = illumination * 0.5 + light * wave * _MapTestBurstPropagation.x;
+                    }
+                    burstScatter += visibleScatter * illumination;
+                }
                 transmission *= stepTransmission;
                 depth += sampleDepth;
                 // 빅뱅 평면을 가로지르는 구간은 앞쪽 길이만 감쇠에 포함한다.
@@ -262,8 +353,11 @@ Shader "Elemental Legion/MapTest Space"
 
         float BurstPulse(float2 burstLocal)
         {
-            float time = _SpaceTime * _BurstPulseSpeed;
             float radius = length(burstLocal);
+            if (_MapTestBurstPropagation.x > 0.0)
+                return MapTestBurstLightWave(radius * _BurstLayer.w, abs(_BurstLayer.z));
+
+            float time = _SpaceTime * _BurstPulseSpeed;
             float core = 1.0 - smoothstep(0.055, 0.27, radius);
             // 중심을 고정하고 가닥의 방향에 따라 빛이 도착하는 시점을 조금씩 달리한다.
             float2 heading = burstLocal * rsqrt(dot(burstLocal, burstLocal) + 0.012);
@@ -321,6 +415,9 @@ Shader "Elemental Legion/MapTest Space"
         {
             float3 origin, direction;
             WorldRay(input.uv, origin, direction);
+            [branch] if (HasSpaceWorldBounds() && IsOutsideSpaceWorld(origin, direction))
+                return float4(0.0, 0.0, 0.0, 1.0);
+
             float4 fog = SAMPLE_TEXTURE2D_LOD(_MapTestFog, sampler_LinearClamp, input.uv, 0);
 
             float3 stars;
@@ -349,10 +446,10 @@ Shader "Elemental Legion/MapTest Space"
             float transmission = exp(-fog.x);
             float3 scatter = _FogShadow.rgb * (1.0 - transmission) + (_FogLight.rgb - _FogShadow.rgb) * fog.z;
             scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w);
-            float3 dust = MidDepthDust(origin, direction, burstDistance, fog.y);
-            float3 space = background * transmission + burst * exp(-fog.y) + scatter + dust;
-            float dustOpacity = MapTestDustOpacity(origin, direction, 1e6);
-            return float4(lerp(space, _MapTestDustColor.rgb, dustOpacity), 1.0);
+            float3 midDust = MidDepthDust(origin, direction, burstDistance, fog.y);
+            float3 space = background * transmission + burst * exp(-fog.y) + scatter + midDust;
+            float2 travelDust = MapTestDustAlongRay(origin, direction, 1e6);
+            return float4(MapTestDustPremultiplied(space, 1.0, travelDust), 1.0);
         }
 
         float4 CompositeDustGeometry(Varyings input) : SV_Target
@@ -368,8 +465,139 @@ Shader "Elemental Legion/MapTest Space"
             float clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
             #endif
             float3 positionWS = ComputeWorldSpacePosition(input.uv, clipDepth, UNITY_MATRIX_I_VP);
-            float dustOpacity = MapTestDustAtSurface(positionWS);
-            return float4(_MapTestDustColor.rgb * dustOpacity, dustOpacity);
+            float2 dust = MapTestDustAtSurface(positionWS);
+            return float4(MapTestDustScatter(dust), dust.x);
+        }
+
+        float VolumetricSceneDepth(float2 uv)
+        {
+            float2 depthUV = uv * _MapTestVolumetricDepthScale.xy + _MapTestVolumetricDepthScale.zw;
+            float raw = SAMPLE_TEXTURE2D_X_LOD(_MapTestDustDepth, sampler_PointClamp, depthUV, 0).r;
+            // 깊이 버퍼가 비어 있으면 별밭까지 볼 수 있는 픽셀입니다.
+            #if UNITY_REVERSED_Z
+            if (raw <= 0.0)
+                return 0.0;
+            #else
+            if (raw >= 1.0)
+                return 0.0;
+            #endif
+            return IsPerspectiveProjection() ? LinearEyeDepth(raw, _ZBufferParams) : LinearDepthToEyeDepth(raw);
+        }
+
+        float VolumetricLightTransmission(float3 burstCenter, float3 fromBurst, float lightDistance,
+            float rise, NebulaField field)
+        {
+            // 시선에서 보이는 밀도와 같은 성운을 두 번 표본화해 광원 쪽에서 가려지는 빛을 근사합니다.
+            float nearDensity = SampleNebula(burstCenter + fromBurst * 0.25, rise * 0.25, field).x;
+            float farDensity = SampleNebula(burstCenter + fromBurst * 0.75, rise * 0.75, field).x;
+            float opticalDepth = (nearDensity + farDensity) * (0.5 * lightDistance * _FogDensity);
+            return exp(-opticalDepth * _VolumetricLightDustShadows);
+        }
+
+        float4 IntegrateVolumetricLighting(Varyings input) : SV_Target
+        {
+            float sceneDepth = VolumetricSceneDepth(input.uv);
+            float radius = _MapSphere.w;
+            if (radius <= 0.0 || _FogDensity <= 0.0)
+                return float4(0.0, 0.0, 0.0, sceneDepth);
+
+            float3 origin, direction;
+            WorldRay(input.uv, origin, direction);
+            float3 toCenter = _MapSphere.xyz - origin;
+            float2 range = NebulaRayRange(toCenter, direction, radius);
+            if (sceneDepth > 0.0)
+            {
+                float originDepth = -TransformWorldToView(origin).z;
+                float forward = max(dot(direction, GetViewForwardDir()), 0.0001);
+                range.y = min(range.y, (sceneDepth - originDepth) / forward);
+            }
+            if (range.y <= range.x)
+                return float4(0.0, 0.0, 0.0, sceneDepth);
+
+            float3 burstCenter = (_BurstLayer.xzy - _MapSphere.xyz) / radius;
+            float coreDepth = max(abs(_BurstLayer.z), 1.0);
+            float riseScale = radius / coreDepth;
+            float scatterRadius = max(_BurstLayer.w * _BurstScatterReach / radius, 0.001);
+            float inverseScatterRadiusSq = rcp(scatterRadius * scatterRadius);
+            NebulaField field = CaptureNebulaField(coreDepth);
+            int count = clamp((int)_VolumetricLightSteps, 12, 32);
+            float stepSize = (range.y - range.x) / count;
+            float stepDensity = stepSize / radius * _FogDensity;
+            float g = clamp(_VolumetricLightAnisotropy, 0.0, 0.65);
+            float scatter = 0.0;
+            float transmission = 1.0;
+            [loop] for (int i = 0; i < count; i++)
+            {
+                float distance = range.x + (i + 0.5) * stepSize;
+                float3 local = (direction * distance - toCenter) / radius;
+                float3 fromBurst = local - burstCenter;
+                float rise = fromBurst.y * riseScale;
+                float density = SampleNebula(local, rise, field).x;
+                float nextTransmission = transmission * exp(-density * stepDensity);
+                float visible = transmission - nextTransmission;
+                transmission = nextTransmission;
+
+                float lightDistanceSq = max(dot(fromBurst, fromBurst), 0.000001);
+                float distanceFactor = lightDistanceSq * inverseScatterRadiusSq;
+                if (visible > 0.00001 && distanceFactor < 4.0)
+                {
+                    float lightDistance = sqrt(lightDistanceSq);
+                    float core = saturate(1.0 - lightDistanceSq * radius * radius * _MapTestDustLight.w * 2.4);
+                    float edge = 1.0 - smoothstep(1.1, 4.0, distanceFactor);
+                    float strength = (1.45 * core * core + rcp(1.0 + 4.0 * distanceFactor)) * edge;
+                    // 빛과 카메라가 같은 방향에 가까울수록 산란광이 더 또렷하게 보입니다.
+                    float angleCosine = dot(fromBurst, -direction) / lightDistance;
+                    float phaseDenominator = 1.0 + g * g - 2.0 * g * angleCosine;
+                    float phase = (1.0 - g * g) * rsqrt(phaseDenominator) / phaseDenominator;
+                    float incoming = 1.0;
+                    [branch] if (_VolumetricLightDustShadows > 0.0)
+                        incoming = VolumetricLightTransmission(burstCenter, fromBurst, lightDistance, rise, field);
+                    float wave = MapTestBurstLightWave(lightDistance * radius, coreDepth);
+                    scatter += visible * strength * phase * incoming * wave;
+                }
+            }
+
+            // 배경에 이미 합성된 가까운 먼지를 반영합니다. 불투명 표면의 먼지는 이후 패스에서 그립니다.
+            float travelTransmission = sceneDepth == 0.0 ? 1.0 - MapTestDustAlongRay(origin, direction, range.y).x : 1.0;
+            float3 light = scatter * travelTransmission * _BurstFogColor.rgb
+                         * (_BurstIntensity * _BurstScatter * _VolumetricLightStrength);
+            return float4(light, sceneDepth);
+        }
+
+        float4 CompositeVolumetricLighting(Varyings input) : SV_Target
+        {
+            float depth = VolumetricSceneDepth(input.uv);
+            [branch] if (depth == 0.0 && HasSpaceWorldBounds())
+            {
+                float3 origin, direction;
+                WorldRay(input.uv, origin, direction);
+                if (IsOutsideSpaceWorld(origin, direction))
+                    return 0.0;
+            }
+
+            float2 texel = input.uv * _MapTestVolumetricSize.xy - 0.5;
+            int2 first = int2(floor(texel));
+            int2 last = int2(_MapTestVolumetricSize.xy) - 1;
+            float2 fraction = frac(texel);
+            float3 light = 0.0;
+            float weights = 0.0;
+            [unroll] for (int y = 0; y < 2; y++)
+            {
+                [unroll] for (int x = 0; x < 2; x++)
+                {
+                    float4 tap = LOAD_TEXTURE2D(_MapTestVolumetricLight, clamp(first + int2(x, y), int2(0, 0), last));
+                    float bilinear = (x == 0 ? 1.0 - fraction.x : fraction.x)
+                                   * (y == 0 ? 1.0 - fraction.y : fraction.y);
+                    // 먼 배경의 산란이 가까운 물체 윤곽 안으로 번지지 않게 같은 깊이의 표본만 씁니다.
+                    float delta = abs(tap.a - depth);
+                    float depthWeight = depth == 0.0 ? (tap.a == 0.0 ? 1.0 : 0.0)
+                        : (tap.a > 0.0 ? saturate(1.0 - delta / (0.35 + 0.025 * depth)) : 0.0);
+                    float weight = bilinear * depthWeight;
+                    light += tap.rgb * weight;
+                    weights += weight;
+                }
+            }
+            return float4(light / max(weights, 0.0001), 0.0);
         }
         ENDHLSL
 
@@ -401,6 +629,28 @@ Shader "Elemental Legion/MapTest Space"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment CompositeDustGeometry
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "VolumetricLightingScatter"
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment IntegrateVolumetricLighting
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "VolumetricLightingComposite"
+            Blend One One
+            ColorMask RGB
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment CompositeVolumetricLighting
             ENDHLSL
         }
     }

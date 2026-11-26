@@ -2,9 +2,10 @@ Shader "ElementalLegion/SpaceFacilityShield"
 {
     Properties
     {
+        [HideInInspector] _FacilityRotation("시설의 월드 회전", Vector) = (0,0,0,1)
         [HideInInspector] _FacilityCenterRadius("시설 중심과 반경", Vector) = (0,0,0,1)
         [HideInInspector] _FacilitySettings("시간·부유폭·주기·불투명도", Vector) = (0,0.2,7,1)
-        [HideInInspector] _FacilityTeam("소유자 색", Vector) = (0.04,0.78,1,1)
+        [HideInInspector] _FacilityPreviewColor("배치 가능 여부 색", Color) = (0,0,0,0)
         [HideInInspector] _FacilityActivity("가동 상태와 포집 섬광", Vector) = (1,0,0,0)
         [HideInInspector] _FacilityShapePreview("자기권 단색 검토", Float) = 0
         _ShieldColor("자기권의 이온 색", Color) = (0.21,0.78,0.91,1)
@@ -90,9 +91,9 @@ Shader "ElementalLegion/SpaceFacilityShield"
                 float wave = .5 + .5 * sin(phase * .76 + dot(normal, float3(1.8, -3.8, 2.4)));
                 float3 tint = lerp(_ShieldColor.rgb * float3(.88, .91, 1.10),
                     _ShieldColor.rgb * float3(.69, 1.15, .96), wave);
-                tint = lerp(tint, max(_FacilityTeam.rgb, 0.0), 0.11);
+                tint = lerp(tint, _FacilityPreviewColor.rgb, 0.11 * saturate(_FacilityPreviewColor.a));
                 float3 surface = origin + direction * distance;
-                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + surface * _FacilityCenterRadius.w);
+                float2 travelDust = MapTestDustAtSurface(FacilityLocalToWorld(surface));
                 FacilityOutput output;
                 if (back)
                 {
@@ -100,7 +101,7 @@ Shader "ElementalLegion/SpaceFacilityShield"
                     float rearAlpha = (0.23 * arcs.x + 0.07 * arcs.y + 0.14 * arcs.z) * strength;
                     float3 rearLight = tint * (rearAlpha * 1.25 + arcs.z * 0.43 * strength);
                     output.depth = FacilityDepth(surface);
-                    output.color = float4(MapTestDustPremultiplied(rearLight, rearAlpha, dustOpacity), rearAlpha);
+                    output.color = float4(MapTestDustPremultiplied(rearLight, rearAlpha, travelDust), rearAlpha);
                     return output;
                 }
 
@@ -120,7 +121,7 @@ Shader "ElementalLegion/SpaceFacilityShield"
 
                 output.depth = FacilityDepth(surface);
                 float3 radiance = light * alpha + (strandLight + ionGlint) * strength;
-                output.color = float4(MapTestDustPremultiplied(radiance, alpha, dustOpacity), alpha);
+                output.color = float4(MapTestDustPremultiplied(radiance, alpha, travelDust), alpha);
                 return output;
             }
             ENDHLSL

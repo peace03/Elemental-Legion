@@ -37,38 +37,41 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BurstIntensity: 1.08
-    - _BurstPulseSpeed: 1
-    - _BurstPulseStrength: 0.52
-    - _BurstScatter: 0.68
-    - _BurstScatterReach: 0.98
+    - _BurstIntensity: 1.15
+    - _BurstPulseSpeed: 1.33
+    - _BurstPulseStrength: 0.462
+    - _BurstScatter: 0.63
+    - _BurstScatterReach: 1.74
     - _DistantStars: 1
-    - _DriftSpeed: 0.4
+    - _DriftSpeed: 0.12
     - _DustIntensity: 0.27
     - _DustSize: 0.69
-    - _FogDensity: 0.87
-    - _HaloStrength: 0.65
-    - _StarIntensity: 0.84
-    - _TwinkleSpeed: 1
-    - _TwinkleStrength: 0.32
+    - _FarGroupIntensity: 0
+    - _FogDensity: 1.05
+    - _HaloStrength: 0.22
+    - _StarIntensity: 1.3
     - _TravelDustAngle: 23
-    - _TravelDustBase: 0.00198
+    - _TravelDustBase: 0.0024
     - _TravelDustHalfHeight: 64
-    - _TravelDustMaxOpacity: 0.76
-    - _TravelDustPatches: 0.0081
+    - _TravelDustMaxOpacity: 0.391
+    - _TravelDustPatches: 0.0108
     - _TravelDustSpeed: 5.3
     - _TravelDustWidth: 104
+    - _TwinkleSpeed: 1.56
+    - _TwinkleStrength: 0.193
     - _VeilDensity: 5.6
-    - _VolumeFill: 0.25
+    - _VolumeFill: 0.056
     - _WispScale: 1
     m_Colors:
-    - _BurstFogColor: {r: 0.38, g: 0.6, b: 0.86, a: 1}
+    - _BurstFogColor: {r: 0, g: 0.45901632, b: 1, a: 1}
     - _DustTint: {r: 0.56, g: 0.68, b: 0.67, a: 1}
+    - _FarGroupBounds: {r: -1500, g: 3300, b: 1150, a: 690}
+    - _FarGroupTint: {r: 0.78999996, g: 0.85, b: 0.94, a: 1}
     - _FogLight: {r: 0.22, g: 0.38, b: 0.42, a: 1}
     - _FogShadow: {r: 0.065, g: 0.18, b: 0.25, a: 1}
-    - _SpaceColor: {r: 0.005, g: 0.012, b: 0.022, a: 1}
+    - _SpaceColor: {r: 0, g: 0, b: 0, a: 1}
     - _StarTint: {r: 1, g: 1, b: 1, a: 1}
-    - _TravelDustColor: {r: 0.23, g: 0.39, b: 0.43, a: 1}
+    - _TravelDustColor: {r: 0.28235137, g: 0.36984485, b: 0.4245283, a: 1}
     - _VeilCenter: {r: 0.087, g: 0.45, b: -0.211, a: 0}
     - _VeilRadii: {r: 0.047, g: 0.22, b: 0.19, a: 0}
   m_BuildTextureStacks: []

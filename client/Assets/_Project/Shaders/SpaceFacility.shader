@@ -2,10 +2,12 @@ Shader "ElementalLegion/SpaceFacility"
 {
     Properties
     {
+        [HideInInspector] _FacilityRotation("시설의 월드 회전", Vector) = (0,0,0,1)
         [HideInInspector] _FacilityCenterRadius("시설 중심과 반경", Vector) = (0,0,0,1)
         [HideInInspector] _FacilitySettings("시간·부유폭·주기·불투명도", Vector) = (0,0.2,7,1)
         [HideInInspector] _FacilityKind("시설 구분", Float) = 0
-        [HideInInspector] _FacilityTeam("소유자 색", Vector) = (0.04,0.78,1,1)
+        [HideInInspector] _FacilityBodyColor("시설 본체의 소유 색", Color) = (0,0,0,0)
+        [HideInInspector] _FacilityPreviewColor("배치 가능 여부 색", Color) = (0,0,0,0)
         [HideInInspector] _FacilityElement("탑재 원소 색", Vector) = (0.5,0.14,1,1)
         [HideInInspector] _FacilityActivity("가동 상태와 포집 섬광", Vector) = (1,0,0,0)
         [HideInInspector] _FacilityShapePreview("시설 단색 검토", Float) = 0
@@ -229,11 +231,16 @@ Shader "ElementalLegion/SpaceFacility"
                 return energy * 0.025 + colorReflection + facetTint + luminosity * (deepLight + narrowSeams + focalLight);
             }
 
+            float3 FacilityHullColor()
+            {
+                return lerp(_SpaceAlloy.rgb, _FacilityBodyColor.rgb * 0.57, 0.90 * saturate(_FacilityBodyColor.a));
+            }
+
             float3 ShadeMetal(float3 p, float3 normal, float3 view, float3 energy, float surface, FacilityShape shape, float active, float footprint)
             {
                 bool heated = surface == HeatedBrassSurface;
                 bool brass = surface == BrassSurface || heated;
-                float3 metal = brass ? _SpaceBrass.rgb : _SpaceAlloy.rgb;
+                float3 metal = brass ? _SpaceBrass.rgb : FacilityHullColor();
                 float facing = saturate(dot(normal, view));
                 float fresnel = pow(1.0 - facing, 5.0);
                 float seamPosition = frac(dot(p, float3(5.4, 2.1, -3.2)));
@@ -289,7 +296,7 @@ Shader "ElementalLegion/SpaceFacility"
                         * (1.0 + 0.55 * saturate(_FacilityActivity.y)), footprint);
                 if (surface == InlaySurface)
                 {
-                    float3 tint = lerp(float3(0.055, 0.80, 1.0), max(_FacilityTeam.rgb, 0.0), 0.25);
+                    const float3 tint = float3(0.055, 0.80, 1.0);
                     float glint = 0.5 + 0.5 * cos(dot(p, float3(32.0, 5.0, -18.0)) - _FacilitySettings.x * 1.3);
                     return tint * (0.24 + active * (0.56 + 0.82 * pow(glint, 5.0)));
                 }
@@ -306,7 +313,9 @@ Shader "ElementalLegion/SpaceFacility"
                     color = ShadeNucleusSurface(p, normal, view, surface, shape, luminosity, active, footprint);
                 else
                     color = ShadeOtherFacility(p, normal, view, surface, shape, footprint, active, luminosity);
-                return color;
+                float luminance = dot(color, float3(0.2126, 0.7152, 0.0722));
+                return lerp(color, _FacilityPreviewColor.rgb * (0.45 + 0.65 * luminance),
+                    0.40 * saturate(_FacilityPreviewColor.a));
             }
 
             FacilityOutput FacilityFrag(FacilityVaryings input)

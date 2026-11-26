@@ -2,6 +2,7 @@ Shader "ElementalLegion/SpaceFacilityAccents"
 {
     Properties
     {
+        [HideInInspector] _FacilityRotation("시설의 월드 회전", Vector) = (0,0,0,1)
         [HideInInspector] _FacilityCenterRadius("시설 중심과 반경", Vector) = (0,0,0,1)
         [HideInInspector] _FacilitySettings("시간·부유폭·주기·불투명도", Vector) = (0,0.2,7,1)
         [HideInInspector] _FacilityKind("시설 종류", Float) = 0
@@ -59,7 +60,7 @@ Shader "ElementalLegion/SpaceFacilityAccents"
                 rawDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
                 #endif
                 float3 opaquePosition = ComputeWorldSpacePosition(uv, rawDepth, UNITY_MATRIX_I_VP);
-                float3 local = (opaquePosition - FacilityCenter()) / max(0.001, _FacilityCenterRadius.w);
+                float3 local = FacilityWorldToLocal(opaquePosition);
                 float distance = dot(local - origin, direction);
                 return distance > 0.0 ? distance : 1e10;
             }
@@ -176,7 +177,8 @@ Shader "ElementalLegion/SpaceFacilityAccents"
                 element /= max(.16,max(element.r,max(element.g,element.b)));
                 float3 tint = lerp(float3(.52,.17,1),element,.72);
                 AddGlow(light,ray,float3(0,.945,0),.019,.110,tint,.50 + .64 * flash,1.0);
-                if (flash < .025) return;
+                // 갈라지는 방전은 번개를 장착한 위성에서만 그린다.
+                if (_FacilityActivity.z <= .5 || flash < .025) return;
 
                 float turn = .25 * sin(floor(timing) * 2.61 + phase * 6.28);
                 float2 axis = float2(cos(turn),sin(turn));
@@ -224,7 +226,7 @@ Shader "ElementalLegion/SpaceFacilityAccents"
                 clip(max(emission.r,max(emission.g,emission.b)) - .002);
                 FacilityOutput output;
                 float3 surface = ray.origin + ray.direction * light.distance;
-                float dustOpacity = MapTestDustAtSurface(FacilityCenter() + surface * _FacilityCenterRadius.w);
+                float dustOpacity = MapTestDustAtSurface(FacilityLocalToWorld(surface)).x;
                 output.depth = FacilityDepth(surface);
                 output.color = float4(emission * (1.0 - dustOpacity), 0.0);
                 return output;
