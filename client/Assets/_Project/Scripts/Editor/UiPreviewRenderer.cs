@@ -239,14 +239,14 @@ namespace ElementalLegion.Client.Editor
                     {
                         case "Title": screen.BuildTitle("별의씨앗_01", _ => { }, Nothing, Nothing, Nothing, Nothing, Nothing); break;
                         case "Rooms":
-                            screen.BuildRoomIndex(0, new[]
+                            screen.BuildRoomIndex(new[]
                             {
                                 new ClientScreen.RoomCard("새벽의 은하", 4, 8, false, Nothing),
                                 new ClientScreen.RoomCard("별의 요람", 2, 6, false, Nothing),
                                 new ClientScreen.RoomCard("원소 연습장", 3, 8, true, Nothing),
                                 new ClientScreen.RoomCard("친구들의 우주", 2, 4, false, Nothing, false, true)
-                            }, starting, 0, _ => { }, _ => { }, Nothing, Nothing, Nothing); break;
-                        case "RoomCreate": screen.BuildRoomForm(rules.MaxPlayers, false, (_, __, ___, ____, _____) => { }, null, Nothing); break;
+                            }, Nothing, Nothing, Nothing); break;
+                        case "RoomCreate": screen.BuildRoomForm(rules.MaxPlayers, (_, __, ___, ____) => { }, Nothing); break;
                         case "Lobby":
                         case "LobbyPartial":
                             screen.BuildLobby(starting, rules, 0, rules.MaxPlayers, (_, __) => { }, _ => { }, (_, __) => { }, Nothing, Nothing, _ => { });

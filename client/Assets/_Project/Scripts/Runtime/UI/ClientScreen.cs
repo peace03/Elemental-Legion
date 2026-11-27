@@ -10,7 +10,7 @@ using UnityEngine.UI;
 
 namespace ElementalLegion.Client.UI
 {
-    /// <summary>타이틀·서버 선택·메뉴·현황을 구성하고 화면 조작만 전달한다.</summary>
+    /// <summary>타이틀·방 목록·메뉴·현황을 구성하고 화면 조작만 전달한다.</summary>
     internal sealed partial class ClientScreen : MonoBehaviour
     {
         private const int StandingRowHeight = 38;
@@ -26,16 +26,13 @@ namespace ElementalLegion.Client.UI
         private bool battlefieldDashboard;
         private bool celestialMenu;
         private RectTransform canvas, confirm, overview, matchups, standingsContent;
-        private TMP_InputField host, nicknameInput;
+        private TMP_InputField nicknameInput;
         private UnityEngine.UI.Image nicknameBorder;
         private TMP_Text nicknameFocusHint;
         private Action nicknameFocusSound;
-        private TMP_Dropdown element;
         private TMP_Text status, economy, progress, session, noStandings;
         private TMP_Text journeyTotal, journeySinceLast;
         private TMP_Text serverBack;
-        private UnityEngine.UI.Button join, save;
-        private RectTransform serverRows;
         private Selectable first, matchupEntry, matchupBack;
         private CanvasGroup group;
         private RawImage backdropArt;
@@ -45,10 +42,8 @@ namespace ElementalLegion.Client.UI
         private TMP_Text[] dashboardElements;
         private string[] dashboardElementFormats;
         private RectTransform journeyPanel;
-        private readonly List<GameObject> rows = new List<GameObject>();
         private readonly List<StandingRow> standingsRows = new List<StandingRow>();
         internal bool IsTyping => (nicknameInput != null && nicknameInput.isFocused) ||
-            (host != null && (host.isFocused || element.IsExpanded)) ||
             (EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null &&
                 EventSystem.current.currentSelectedGameObject.TryGetComponent(out TMP_InputField field) && field.isFocused);
         internal bool Confirming => confirm != null;
@@ -177,65 +172,8 @@ namespace ElementalLegion.Client.UI
             if (focused) nicknameFocusSound?.Invoke();
         }
 
-        internal void BuildServers(string[] names, string address, int chosen, Action<int> choose, Action<string, int> connect,
-            Action<string> saveAddress, Action back, Action<int> tab, Action create)
-        {
-            RectTransform page = roomPage = Center("Server browser", 1060, 600);
-            Header(page, "DEPLOYMENT", "방 찾기", back);
-            serverBack = first.GetComponentInChildren<TMP_Text>();
-            RoomTabs(page, 2, tab, create);
-            RectTransform list = ObservatoryUi.Rect(page, "Saved servers", 26, 160, 443, 375);
-            ui.Label(list, "List title", "저장된 서버", 21, 0, 0, 442, 39, MenuUiArt.Gold);
-            ObservatoryUi.Panel(list, "List rule", 0, 43, 442, 1, MenuUiArt.Rule);
-            serverRows = ObservatoryUi.Rect(list, "Server rows", 0, 56, 442, 306);
-            ObservatoryUi.Panel(page, "Column divider", 493, 164, 1, 362, MenuUiArt.Rule);
-            RectTransform form = ObservatoryUi.Rect(page, "Deployment", 523, 169, 510, 359);
-            ui.Label(form, "Address label", "서버 주소", 17, 0, 24, 122, 42, MenuUiArt.Text);
-            host = ui.Input(form, address, 124, 24, 385);
-            ObservatoryUi.Panel(form, "Address divider", 0, 85, 510, 1, MenuUiArt.Rule);
-            ui.Label(form, "Element label", "주력 원소", 17, 0, 105, 122, 42, MenuUiArt.Text);
-            element = ui.Dropdown(form, names, chosen, 124, 105, 385);
-            ShowElementInDropdown(element, names);
-            element.onValueChanged.AddListener(index => choose(index));
-            ObservatoryUi.Panel(page, "Status divider", 26, 535, 1008, 1, MenuUiArt.Rule);
-            status = ui.Label(page, "Connection status", "서버 주소를 입력하거나 저장된 서버를 선택하세요.", 16, 28, 542, 1004, 40, MenuUiArt.Muted);
-            status.alignment = TextAlignmentOptions.Center;
-            join = ui.Button(form, "서버 들어가기", 30, 199, 450, 53, () => connect(host.text, element.value), true);
-            save = ui.Button(form, "주소를 목록에 저장", 30, 269, 450, 45, () => saveAddress(host.text));
-            MenuUiArt.Style(join, primary: true);
-            MenuUiArt.Style(save);
-            host.onValueChanged.AddListener(RefreshSavedSelection);
-            first = join;
-        }
-
-        internal void SetServers(IReadOnlyList<string> addresses)
-        {
-            foreach (GameObject row in rows)
-            {
-                row.SetActive(false);
-                Destroy(row);
-            }
-            rows.Clear();
-            for (int index = 0; index < addresses.Count; index++)
-            {
-                string address = addresses[index];
-                string label = index == 0 ? "로컬 테스트 서버   ·   " + address : index == 1 ? "M5 데모   ·   " + address : address;
-                var row = ui.Button(serverRows, label, 0, index * 43, 442, 38, () => host.text = address);
-                row.gameObject.name = address;
-                ui.ButtonIcon(row, ui.Art.Building(BuildingKind.Base), 27);
-                row.GetComponentInChildren<TMP_Text>().overflowMode = TextOverflowModes.Ellipsis;
-                rows.Add(row.gameObject);
-            }
-            RefreshSavedSelection(host.text);
-        }
-
         internal void SetConnecting(bool connecting, string message)
         {
-            if (host != null)
-            {
-                host.interactable = element.interactable = join.interactable = save.interactable = !connecting;
-                foreach (GameObject row in rows) row.GetComponent<UnityEngine.UI.Button>().interactable = !connecting;
-            }
             foreach (Selectable control in roomControls) control.interactable = !connecting;
             serverBack.text = connecting ? "접속 취소" : "돌아가기";
             if (connecting && EventSystem.current != null)
@@ -274,7 +212,7 @@ namespace ElementalLegion.Client.UI
             ui.Label(panel, "Section", "FIELD REPORT", 15, 28, 20, 426, 25, ObservatoryUi.Gold);
             ui.Label(panel, "Heading", victory ? "전투 승리" : "원시핵이 붕괴했습니다", 29, 28, 52, 426, 51,
                 victory ? ObservatoryUi.Accent : ObservatoryUi.Danger);
-            string summary = victory ? "마지막까지 본진을 지켰습니다." : "서버와 시작 원소를 골라 새 군단을 배치하세요.";
+            string summary = victory ? "마지막까지 본진을 지켰습니다." : "방을 찾아 새 군단을 배치하세요.";
             ui.Label(panel, "Summary", summary, 16, 28, 108, 426, 33, ObservatoryUi.Muted);
             if (hasJourney)
             {

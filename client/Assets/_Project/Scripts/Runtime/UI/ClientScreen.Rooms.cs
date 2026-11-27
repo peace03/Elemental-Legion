@@ -55,50 +55,31 @@ namespace ElementalLegion.Client.UI
             }
         }
 
-        private void RoomTabs(RectTransform page, int active, Action<int> tab, Action create)
-        {
-            string[] labels = { "인터넷", "같은 네트워크", "직접 접속" };
-            for (int index = 0; index < labels.Length; index++)
-            {
-                int target = index;
-                Button button = ui.Button(page, labels[index], 26 + 161 * index, 100, 153, 39, () => tab(target));
-                MenuUiArt.Style(button, selected: active == index);
-                roomControls.Add(button);
-            }
-            Button createButton = ui.Button(page, "방 만들기", 870, 100, 162, 39, create);
-            MenuUiArt.Style(createButton, primary: true);
-            roomControls.Add(createButton);
-        }
-
-        internal void BuildRoomIndex(int active, IReadOnlyList<RoomCard> rooms, string[] starting, int selected, Action<int> choose,
-            Action<int> tab, Action create, Action refresh, Action back)
+        internal void BuildRoomIndex(IReadOnlyList<RoomCard> rooms, Action create, Action refresh, Action back)
         {
             RectTransform page = roomPage = Center("Room browser", 1060, 600);
             Header(page, "DEPLOYMENT", "방 찾기", back);
             serverBack = first.GetComponentInChildren<TMP_Text>();
-            RoomTabs(page, active, tab, create);
-            RectTransform list = ObservatoryUi.Rect(page, "Public rooms", 24, 148, 1012, 392);
+            ui.Label(page, "Internet rooms heading", "인터넷 방", 21, 26, 100, 360, 39, MenuUiArt.Gold);
             var refreshButton = ui.Button(page, "새로고침", 720, 100, 140, 39, refresh);
             MenuUiArt.Style(refreshButton);
-            roomControls.Add(refreshButton);
+            Button createButton = ui.Button(page, "방 만들기", 870, 100, 162, 39, create);
+            MenuUiArt.Style(createButton, primary: true);
+            roomControls.AddRange(new Selectable[] { refreshButton, createButton });
             first = refreshButton;
-            ui.Label(list, "Element label", "주력 원소", 17, 0, 3, 108, 40, MenuUiArt.Text);
-            TMP_Dropdown preferred = ui.Dropdown(list, starting, selected, 112, 2, 192);
-            ShowElementInDropdown(preferred, starting);
-            preferred.onValueChanged.AddListener(index => choose(index));
-            roomControls.Add(preferred);
 
-            ObservatoryUi.Panel(list, "Room header rule", 0, 53, 1012, 1, MenuUiArt.Rule);
-            ui.Label(list, "Room title heading", "방 제목", 16, 26, 57, 420, 29, MenuUiArt.Gold);
-            ui.Label(list, "Room count heading", "인원", 16, 552, 57, 112, 29, MenuUiArt.Gold);
-            ui.Label(list, "Room status heading", "상태", 16, 660, 57, 218, 29, MenuUiArt.Gold);
+            RectTransform list = ObservatoryUi.Rect(page, "Public rooms", 24, 148, 1012, 362);
+            ObservatoryUi.Panel(list, "Room header rule", 0, 0, 1012, 1, MenuUiArt.Rule);
+            ui.Label(list, "Room title heading", "방 제목", 16, 26, 4, 420, 29, MenuUiArt.Gold);
+            ui.Label(list, "Room count heading", "인원", 16, 552, 4, 112, 29, MenuUiArt.Gold);
+            ui.Label(list, "Room status heading", "상태", 16, 660, 4, 218, 29, MenuUiArt.Gold);
             var roomRows = new List<(Button Join, TMP_Text Title, TMP_Text Population, TMP_Text Details, TMP_Text Action)>();
             const int pageSize = 6;
             int pageIndex = 0;
-            TMP_Text pager = ui.Label(list, "Page number", "", 15, 803, 380, 60, 32, MenuUiArt.Muted);
+            TMP_Text pager = ui.Label(list, "Page number", "", 15, 803, 327, 60, 32, MenuUiArt.Muted);
             pager.alignment = TextAlignmentOptions.Center;
-            Button previous = ui.Button(list, "이전", 703, 380, 96, 32, null);
-            Button next = ui.Button(list, "다음", 869, 380, 96, 32, null);
+            Button previous = ui.Button(list, "이전", 703, 327, 96, 32, null);
+            Button next = ui.Button(list, "다음", 869, 327, 96, 32, null);
             MenuUiArt.Style(previous);
             MenuUiArt.Style(next);
             previous.onClick.AddListener(() => { pageIndex--; RenderPage(); });
@@ -108,7 +89,7 @@ namespace ElementalLegion.Client.UI
             for (int row = 0; row < pageSize; row++)
             {
                 int captured = row;
-                Button joinRoom = ui.Button(list, "입장", 0, 90 + 46 * row, 1012, 40, () => rooms[pageIndex * pageSize + captured].Join());
+                Button joinRoom = ui.Button(list, "입장", 0, 37 + 46 * row, 1012, 40, () => rooms[pageIndex * pageSize + captured].Join());
                 MenuUiArt.Style(joinRoom);
                 RectTransform line = (RectTransform)joinRoom.transform;
                 TMP_Text action = joinRoom.GetComponentInChildren<TMP_Text>();
@@ -157,7 +138,7 @@ namespace ElementalLegion.Client.UI
             }
         }
 
-        internal void BuildRoomForm(int capacity, bool preferLan, Action<string, int, int, bool, string> create, Action reopen, Action back)
+        internal void BuildRoomForm(int capacity, Action<string, int, int, string> create, Action back)
         {
             RectTransform page = roomPage = Center("Room creation", 1060, 600);
             Header(page, "DEPLOYMENT", "방 만들기", back);
@@ -179,48 +160,29 @@ namespace ElementalLegion.Client.UI
             TMP_InputField maximum = ui.Input(page, capacity.ToString(CultureInfo.InvariantCulture), 216, 246, 192);
             minimum.contentType = maximum.contentType = TMP_InputField.ContentType.IntegerNumber;
             minimum.characterLimit = maximum.characterLimit = 2;
-            ui.Label(page, "Network type", "방 공개 범위", 18, 30, 311, 184, 42, MenuUiArt.Text);
-            TMP_Dropdown scope = ui.Dropdown(page, new[] { "인터넷", "같은 네트워크" }, preferLan ? 1 : 0, 216, 311, 384);
-            RectTransform passwordArea = ObservatoryUi.Rect(page, "Room password", 30, 376, 570, 48);
+            RectTransform passwordArea = ObservatoryUi.Rect(page, "Room password", 30, 311, 570, 48);
             ui.Label(passwordArea, "Password label", "비밀번호 (선택)", 18, 0, 0, 184, 42, MenuUiArt.Text);
             TMP_InputField password = RoomPasswordInput(passwordArea, 186, 0, 384);
-            for (int row = 0; row < 5; row++)
+            for (int row = 0; row < 4; row++)
                 ObservatoryUi.Panel(page, "Form divider", 30, 169 + row * 65, 570, 1, MenuUiArt.Rule);
             bool requiresPasswordReentry = false;
-            passwordArea.gameObject.SetActive(!preferLan);
-            scope.onValueChanged.AddListener(value =>
-            {
-                if (value == 1)
-                {
-                    password.SetTextWithoutNotify("");
-                    requiresPasswordReentry = false;
-                }
-                passwordArea.gameObject.SetActive(value == 0);
-            });
-            status = ui.Label(page, "Creation status", "", 15, 30, 438, 570, 43, MenuUiArt.Muted);
-            Button submit = ui.Button(page, "방 만들기", reopen == null ? 30 : 322, 495, reopen == null ? 570 : 278, 52, () =>
+            status = ui.Label(page, "Creation status", "", 15, 30, 373, 570, 43, MenuUiArt.Muted);
+            Button submit = ui.Button(page, "방 만들기", 30, 430, 570, 52, () =>
             {
                 if (!M5Protocol.IsSafeText(title.text.Trim(), M5Protocol.TitleLimit) ||
                     !int.TryParse(minimum.text, out int min) || !int.TryParse(maximum.text, out int max) || min < 2 || min > max || max > capacity)
                 { status.text = $"방 제목과 인원을 확인하세요. 시작은 최소 2명, 정원은 최대 {capacity}명입니다."; return; }
-                bool lan = scope.value == 1;
-                string pin = lan ? "" : password.text;
-                if (!lan && requiresPasswordReentry && pin.Length == 0)
+                string pin = password.text;
+                if (requiresPasswordReentry && pin.Length == 0)
                 { status.text = "보호 방의 비밀번호를 다시 입력하세요."; return; }
                 if (pin.Length > 0 && !IsRoomPassword(pin))
                 { status.text = "비밀번호는 숫자 4~8자리여야 합니다."; return; }
                 requiresPasswordReentry = pin.Length > 0;
                 password.SetTextWithoutNotify("");
-                create(title.text.Trim(), min, max, lan, pin);
+                create(title.text.Trim(), min, max, pin);
             }, true);
             MenuUiArt.Style(submit, primary: true);
-            roomControls.AddRange(new Selectable[] { title, minimum, maximum, scope, password, submit });
-            if (reopen != null)
-            {
-                Button resume = ui.Button(page, "저장한 LAN 방 다시 열기", 30, 495, 280, 52, reopen);
-                MenuUiArt.Style(resume);
-                roomControls.Add(resume);
-            }
+            roomControls.AddRange(new Selectable[] { title, minimum, maximum, password, submit });
             first = title;
         }
 
@@ -284,21 +246,7 @@ namespace ElementalLegion.Client.UI
             return controls;
         }
 
-        private void RefreshSavedSelection(string selectedAddress)
-        {
-            foreach (GameObject row in rows)
-                MenuUiArt.Style(row.GetComponent<Button>(), selected: string.Equals(row.name, selectedAddress, StringComparison.OrdinalIgnoreCase));
-        }
-
-        private void ShowElementInDropdown(TMP_Dropdown dropdown, string[] names)
-        {
-            Image icon = ui.Icon(dropdown.transform, "Selected element", ui.Art.Element(names[dropdown.value]), 8, 4, 31, 31);
-            var offset = dropdown.captionText.rectTransform.offsetMin;
-            dropdown.captionText.rectTransform.offsetMin = new Vector2(48, offset.y);
-            dropdown.onValueChanged.AddListener(index => icon.sprite = ui.Art.Element(names[index]));
-        }
-
-        internal void ShowRoomFailure(string message, bool retryDirect = false)
+        internal void ShowRoomFailure(string message)
         {
             if (failureShade != null) return;
             SetConnecting(false, message);
@@ -314,20 +262,10 @@ namespace ElementalLegion.Client.UI
             detail.richText = detail.parseCtrlCharacters = false;
             detail.text = message;
             detail.alignment = TextAlignmentOptions.Center;
-            bool canRetry = retryDirect && join != null;
-            Button back = ui.Button(dialog, "돌아가기", canRetry ? 280 : 146, 211, canRetry ? 222 : 248, 46,
+            Button back = ui.Button(dialog, "돌아가기", 146, 211, 248, 46,
                 () => CloseRoomFailure(), cue: "menu_cancel_back");
             MenuUiArt.Style(back);
             first = back;
-            if (canRetry)
-            {
-                Button retry = ui.Button(dialog, "다시 접속", 38, 211, 222, 46, () =>
-                {
-                    if (CloseRoomFailure()) join.onClick.Invoke();
-                }, cue: null);
-                MenuUiArt.Style(retry, selected: true);
-                first = retry;
-            }
             Focus();
         }
 

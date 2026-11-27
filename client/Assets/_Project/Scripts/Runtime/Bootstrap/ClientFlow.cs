@@ -21,8 +21,6 @@ namespace ElementalLegion.Client.Bootstrap
     public sealed partial class ClientFlow : MonoBehaviour
     {
         private const string Scenes = "Assets/_Project/Scenes/";
-        private const string LocalAddress = "127.0.0.1";
-        private const string SavedAddresses = "ElementalLegion.Servers";
         private const int UiVolumeChannel = 2;
         private static bool startAtServerBrowser;
         [SerializeField, Tooltip("시작 원소 선택의 원본 데이터입니다.")] private TextAsset gameData;
@@ -31,7 +29,6 @@ namespace ElementalLegion.Client.Bootstrap
         [SerializeField, Tooltip("닉네임 입력과 음량 설정에 사용할 UI 효과음입니다.")] private AudioClip previewClip;
         [SerializeField, Tooltip("관측소의 VARCO 음원 목록입니다.")] private VarcoAudioCatalog varcoCatalog;
 
-        private readonly List<string> addresses = new List<string> { LocalAddress };
         private readonly List<InputActionReference> uiActions = new List<InputActionReference>();
         private Scene primary, overlay;
         private ClientScreen screen, pause, dashboard, defeat;
@@ -47,7 +44,6 @@ namespace ElementalLegion.Client.Bootstrap
         private GameRules rules;
         private string[] elementNames, startingNames;
         private GameDataDocument document;
-        private string address = LocalAddress;
         private int element;
         private long dashboardTick = -1;
         private long dashboardJourneyId;
@@ -102,7 +98,6 @@ namespace ElementalLegion.Client.Bootstrap
             rules = new GameRules(document);
             network = new NetworkSettings(document);
             if (!standalone && string.IsNullOrWhiteSpace(onlineServiceUrl)) onlineServiceUrl = ReadRelayTestUrl();
-            if (!string.IsNullOrWhiteSpace(onlineServiceUrl)) roomTab = RoomTab.Internet;
             elementNames = new string[rules.Elements.Count];
             for (int index = 0; index < elementNames.Length; index++)
                 elementNames[index] = (string)document.Root["elements"][index]["displayName"];
@@ -115,9 +110,6 @@ namespace ElementalLegion.Client.Bootstrap
             preview.playOnAwake = false;
             preview.spatialBlend = 0;
             InitializeMenuMusic();
-            addresses.Add(LocalAddress + ":" + network.DemoPort);
-            foreach (string saved in PlayerPrefs.GetString(SavedAddresses).Split('\n'))
-                if (TryEndpoint(saved, out _, out _) && !ContainsAddress(saved) && addresses.Count < 7) addresses.Add(saved);
         }
 
         private void BuildEventSystem()
@@ -189,7 +181,7 @@ namespace ElementalLegion.Client.Bootstrap
             else
                 ShowBrowser(detail);
             busy = false;
-            if (name == "ServerBrowser" && detail.Length == 0 && roomTab != RoomTab.Saved) RefreshRooms();
+            if (name == "ServerBrowser" && detail.Length == 0) RefreshRooms();
         }
 
         private void Navigate(string name)
@@ -201,30 +193,6 @@ namespace ElementalLegion.Client.Bootstrap
                 return;
             }
             StartCoroutine(OpenMain(name));
-        }
-
-        private bool ContainsAddress(string host) => addresses.Exists(entry => string.Equals(entry, host, StringComparison.OrdinalIgnoreCase));
-
-        private void SaveAddress(string host)
-        {
-            host = host.Trim();
-            if (!TryEndpoint(host, out _, out _))
-            {
-                screen.SetConnecting(false, "올바른 IP 또는 서버 이름을 입력하세요.");
-                return;
-            }
-            RememberAddress(host);
-            screen.SetServers(addresses);
-            screen.SetConnecting(false, "서버 주소를 저장했습니다.");
-        }
-
-        private void RememberAddress(string host)
-        {
-            if (ContainsAddress(host)) return;
-            if (addresses.Count == 7) addresses.RemoveAt(addresses.Count - 1);
-            addresses.Insert(2, host);
-            PlayerPrefs.SetString(SavedAddresses, string.Join("\n", addresses));
-            PlayerPrefs.Save();
         }
 
         private void ServerBack()
@@ -240,19 +208,6 @@ namespace ElementalLegion.Client.Bootstrap
             }
             else if (showingRoomForm && !busy) ShowBrowser();
             else Navigate("Title");
-        }
-
-        private void BeginJoin(string host, int selected)
-        {
-            if (busy) return;
-            address = host.Trim();
-            element = selected;
-            if (!TryEndpoint(address, out string target, out int port))
-            {
-                screen.SetConnecting(false, "올바른 IP 또는 서버 이름을 입력하세요.");
-                return;
-            }
-            BeginLanJoin(target, port, true);
         }
 
         private IEnumerator LoadField(ClientConnection transport)
