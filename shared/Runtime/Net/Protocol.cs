@@ -11,6 +11,7 @@ namespace ElementalLegion.Shared.Net
     public static class Protocol
     {
         public const ushort Version = 35;
+        public const string OnlineUserAgent = "ElementalLegion-Online/1.0";
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
         public const int UnitsPerChunk = (MaxDatagramBytes-UnitHeaderBytes)/UnitBytes;

@@ -87,6 +87,7 @@ namespace ElementalLegion.Client.Bootstrap
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
             timeout.CancelAfter(TimeSpan.FromSeconds(8));
             using var request = new HttpRequestMessage(method, new Uri(endpoint, path));
+            request.Headers.UserAgent.ParseAdd(Protocol.OnlineUserAgent);
             if (body != null) request.Content = new StringContent(JsonUtility.ToJson(body), Encoding.UTF8, "application/json");
             if (token != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             using HttpResponseMessage response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
@@ -133,7 +134,7 @@ namespace ElementalLegion.Client.Bootstrap
             "rateLimited" => "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
             "roomCreationDisabled" => "서버에서 새 방 만들기를 중단했습니다.",
             "roomLimit" => "서버의 방 개수가 한도에 도달했습니다.",
-            "alreadyInRoom" => "이미 방에 접속한 계정입니다.",
+            "alreadyInRoom" => "이 계정으로 방을 준비 중이거나 이미 접속해 있습니다.",
             "roomNotFound" => "방이 닫혔습니다. 목록을 새로 고치세요.",
             "roomFull" => "방의 정원이 찼습니다.",
             "versionMismatch" => "서버와 통신 버전이 다릅니다.",
