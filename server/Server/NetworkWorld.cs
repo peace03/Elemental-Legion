@@ -17,7 +17,8 @@ public sealed class NetworkWorld
     private readonly bool m4Demo;
     private readonly List<(int Owner, BotBrain Brain)> ai = new();
     private readonly bool aiMatch;
-    internal bool HasWinner => (aiMatch || ai.Count > 0) && World.PlayerCount == 1;
+    private readonly bool legacyRoom;
+    internal bool HasWinner => (rules.RoomPlayers > 0 || legacyRoom || aiMatch || ai.Count > 0) && World.PlayerCount == 1;
     internal int LivingAiCount => ai.Count(bot => World.TryGetView(bot.Owner, out _));
     public SimulationWorld World { get; }
     public GameRules Rules => rules;
@@ -57,6 +58,13 @@ public sealed class NetworkWorld
         if (m3Owners == null && !waitingRoom)
             World.EnableEcology(rules.RoomPlayers == 0 ? settings.MinBaseDistance : rules.RoomMinBaseDistance, legacyPlacement: m4Demo);
         ownerRemoved = owner => !World.TryGetView(owner, out _);
+    }
+
+    internal NetworkWorld(GameRules rules, NetworkSettings settings, WorldSave saved, string scenario = "normal")
+        : this(rules, settings, saved.World, saved.NextPlayerId, scenario, saved.AiOwners, saved.AiDifficulties)
+    {
+        // 구형 방의 전장 규칙과 크기는 그대로 복원하고, 저장에 남은 방 종류를 승리 판정에 사용한다.
+        legacyRoom = saved.IsRoom && saved.World.RoomPlayers == 0;
     }
 
     public NetworkWorld(GameRules rules, NetworkSettings settings, WorldCheckpoint checkpoint, int nextPlayerId,

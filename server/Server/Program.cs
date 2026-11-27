@@ -143,8 +143,7 @@ internal static class Program
                 CryptographicOperations.ZeroMemory(key);
             }
             IAccountStore? accounts = persistent ? new FileAccountStore(Path.Combine(directory, "accounts")) : null;
-            NetworkWorld? restored = saved == null ? null : new NetworkWorld(rules, settings, saved.World, saved.NextPlayerId,
-                options.Scenario, saved.AiOwners, saved.AiDifficulties);
+            NetworkWorld? restored = saved == null ? null : new NetworkWorld(rules, settings, saved, options.Scenario);
             using var trace = NetworkLoadTrace.Open(rules, "udp");
             using var server = new UdpGameServer(rules, settings, options.Scenario, restored, accounts, saved?.Players, room, mainMap: true) { LoadTrace = trace };
             server.Start(options.RestoreLanRoom != null ? saved!.LanPort : options.Port ??
