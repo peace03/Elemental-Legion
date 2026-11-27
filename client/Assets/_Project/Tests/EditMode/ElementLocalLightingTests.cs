@@ -39,22 +39,24 @@ namespace ElementalLegion.Client.Tests
             for (int index = 0; index < 8; index++) Display(index, index + 1, fire, false);
             Display(8, 99, fire, true);
             Display(9, 100, water, false);
-            Invoke("UpdateLocalLights", 10);
+            UpdateLocalLights(10);
             var lights = Read<Light[]>("localLights");
-            var ids = Read<int[]>("localLightSourceIds");
+            var sources = Read<ObservedEntityId[]>("localLightSources");
             int active = 0;
             for (int slot = 0; slot < lights.Length; slot++)
             {
                 if (lights[slot] == null || !lights[slot].enabled) continue;
                 active++;
-                Assert.That(ids[slot], Is.InRange(1, 8));
+                var source = sources[slot];
+                Assert.That(source.Kind, Is.EqualTo(ObservedEntityKind.Unit));
+                Assert.That(source.Id, Is.InRange(1, 8));
                 Assert.That(lights[slot].type, Is.EqualTo(LightType.Point));
                 Assert.That(lights[slot].shadows, Is.EqualTo(LightShadows.None));
-                Assert.That(lights[slot].transform.position.y, Is.EqualTo(Read<float>("bodyHeight")));
-                for (int other = 0; other < slot; other++) Assert.That(ids[other], Is.Not.EqualTo(ids[slot]));
+                Assert.That(lights[slot].transform.position, Is.EqualTo(new Vector3(source.Id - 1, Read<float>("bodyHeight"), 0)));
+                for (int other = 0; other < slot; other++) Assert.That(sources[other], Is.Not.EqualTo(source));
             }
             Assert.That(active, Is.EqualTo(4));
-            Invoke("UpdateLocalLights", 0);
+            UpdateLocalLights(0);
             AssertLightsOff();
         }
 
@@ -63,12 +65,12 @@ namespace ElementalLegion.Client.Tests
         {
             int fire = Array.FindIndex(Read<ElementArtProfile[]>("profiles"), profile => profile.ElementId == "fire");
             Display(0, 77, fire, false);
-            Invoke("UpdateLocalLights", 1);
+            UpdateLocalLights(1);
             visuals.Forget(new ObservedEntityId(ObservedEntityKind.Core, 77));
             Assert.That(Array.Exists(Read<Light[]>("localLights"), light => light != null && light.enabled), Is.True);
             visuals.Forget(new ObservedEntityId(ObservedEntityKind.Unit, 77));
             AssertLightsOff();
-            Invoke("UpdateLocalLights", 1);
+            UpdateLocalLights(1);
             visuals.Clear();
             AssertLightsOff();
             Invoke("InitializeLocalLights");
@@ -80,6 +82,9 @@ namespace ElementalLegion.Client.Tests
             Assert.That(Read<GameObject>("poolRoot").GetComponentsInChildren<Light>(true).Length, Is.EqualTo(4));
             AssertLightsOff();
         }
+
+        // 리플렉션에서 null을 전달하면 값 타입 QuantumPull의 기본값(철수 연출 없음)을 사용한다.
+        private void UpdateLocalLights(int displayCount) => Invoke("UpdateLocalLights", displayCount, 1, null);
 
         private void Display(int index, int id, int element, bool ghost)
         {
@@ -95,7 +100,7 @@ namespace ElementalLegion.Client.Tests
         private void AssertLightsOff()
         {
             foreach (var light in Read<Light[]>("localLights")) if (light != null) Assert.That(light.enabled, Is.False);
-            foreach (int id in Read<int[]>("localLightSourceIds")) Assert.That(id, Is.Zero);
+            foreach (var source in Read<ObservedEntityId[]>("localLightSources")) Assert.That(source, Is.EqualTo(default(ObservedEntityId)));
         }
 
         private T Read<T>(string field) => (T)typeof(ElementalVisuals).GetField(field, Hidden).GetValue(visuals);

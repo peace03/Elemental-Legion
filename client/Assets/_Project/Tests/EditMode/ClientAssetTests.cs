@@ -167,7 +167,19 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(sky.SpaceMaterial, Is.Not.Null);
                 Assert.That(sky.SpaceMaterial.parent, Is.SameAs(mapTestSpace));
                 Assert.That(sky.SpaceMaterial.GetFloat("_DistantStars"), Is.EqualTo(1f));
-                Assert.That(sky.SpaceMaterial.GetFloat("_StarIntensity"), Is.EqualTo(mapTestSpace.GetFloat("_StarIntensity")));
+                Assert.That(mapTestSpace.GetFloat("_StarIntensity"), Is.EqualTo(1.3f));
+                float battlefieldStarIntensity = sky.SpaceMaterial.GetFloat("_StarIntensity");
+                Assert.That(battlefieldStarIntensity, Is.EqualTo(2f));
+
+                var beforeOpening = sky.CaptureFrame(camera);
+                sky.SetOpeningSeconds(.81f);
+                Assert.That(sky.CaptureFrame(camera).Opening.y, Is.GreaterThan(beforeOpening.Opening.y));
+                sky.SetOpeningSeconds(null);
+                var afterOpening = sky.CaptureFrame(camera);
+                Assert.That(afterOpening.Opening.x, Is.GreaterThanOrEqualTo(10f));
+                Assert.That(afterOpening.Opening.y, Is.EqualTo(beforeOpening.Opening.y));
+                Assert.That(afterOpening.Stars, Is.EqualTo(beforeOpening.Stars));
+                Assert.That(sky.SpaceMaterial.GetFloat("_StarIntensity"), Is.EqualTo(battlefieldStarIntensity));
 
                 var presentation = new SerializedObject(client.GetComponent<LegionPresentation>());
                 Assert.That(presentation.FindProperty("groundMaterial").objectReferenceValue, Is.Null);

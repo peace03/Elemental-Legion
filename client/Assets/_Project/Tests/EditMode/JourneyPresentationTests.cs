@@ -343,14 +343,23 @@ namespace ElementalLegion.Client.Tests
             Assert.That(selected, Is.EqualTo(1));
         }
 
-        [Test]
-        public void MissingFinalJourneyUsesTheExistingResultWithoutInventedZeroHistory()
+        [TestCase(false, "방을 찾아 새 군단을 배치하세요.", "다시 시작")]
+        [TestCase(true, "원시핵이 붕괴했습니다", "방 목록으로")]
+        public void MissingFinalJourneyUsesTheResultAndStillReturnsToRooms(bool celestial, string summary, string backLabel)
         {
             var screen = screenRoot.AddComponent<ClientScreen>();
+            screen.UseCelestialMenu = celestial;
             screen.Initialize(ui, 70, false);
-            screen.BuildResult(false, () => { });
-            Assert.That(screen.GetComponentsInChildren<TMP_Text>(true).Any(label => label.name == "Journey total"), Is.False);
-            Assert.That(Text(screen, "Summary").text, Does.Contain("서버와 시작 원소"));
+            int returns = 0;
+            screen.BuildResult(false, () => returns++);
+            Assert.That(screen.GetComponentsInChildren<TMP_Text>(true)
+                .Any(label => label.name == "Journey total" || label.name == "Journey since last"), Is.False);
+            Assert.That(Text(screen, "Summary").text, Is.EqualTo(summary));
+
+            var buttons = screen.GetComponentsInChildren<Button>(true);
+            Assert.That(buttons.Any(button => button.name == "여정 기록"), Is.False);
+            buttons.Single(button => button.name == backLabel).onClick.Invoke();
+            Assert.That(returns, Is.EqualTo(1));
         }
 
         [Test]

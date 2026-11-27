@@ -320,11 +320,17 @@ namespace ElementalLegion.Client.Tests
             Assert.That(loop.clip, Is.SameAs(expected));
             Assert.That(loop.spatialBlend, Is.EqualTo(1f));
             Assert.That(loop.loop, Is.True);
+            var effects = loop.outputAudioMixerGroup;
+            Assert.That(effects, Is.Not.Null);
+            Assert.That(effects.name, Is.EqualTo("SFX"));
+            Assert.That(effects.audioMixer.GetFloat("SFXVolume", out _), Is.True);
+            Assert.That(loop.volume, Is.EqualTo(.2f).Within(.0001f));
             audio.SetLoop(entity, "collector_running_loop", Vector3.right);
             Assert.That(loop.transform.position, Is.EqualTo(Vector3.right));
             Assert.That(root.transform.Find("Battle Loop 1"), Is.Null);
             audio.Volumes(.5f, .4f, .6f, false, true, false);
-            Assert.That(loop.volume, Is.Zero);
+            Assert.That(loop.outputAudioMixerGroup, Is.SameAs(effects));
+            Assert.That(loop.volume, Is.EqualTo(.2f).Within(.0001f));
             audio.Forget(entity);
             Assert.That(loop.clip, Is.Null);
             Assert.That(loop.isPlaying, Is.False);

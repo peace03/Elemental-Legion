@@ -1,11 +1,15 @@
 using ElementalLegion.Client.Legion;
+using ElementalLegion.Client.UI;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using NUnit.Framework;
 using System;
+using System.Collections;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Audio;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace ElementalLegion.Client.Tests
@@ -47,9 +51,22 @@ namespace ElementalLegion.Client.Tests
             Assert.That(CombatAudio.CanReplaceForAlert(current, alert), Is.EqualTo(expected));
         }
 
-        [Test]
-        public void DefenseAlertClampsPriorityAboveCombatAndCoalescesWithinItsExistingPool()
+        [UnityTest]
+        public IEnumerator DefenseAlertClampsPriorityAboveCombatAndCoalescesWithinItsExistingPool()
         {
+            // EditMode에서는 공개 파라미터를 읽을 수 있어도 AudioMixer.SetFloat가 값을 적용하지 않는다.
+            yield return new EnterPlayMode();
+            yield return null;
+            Exception failure = null;
+            try { VerifyDefenseAlertMixer(); }
+            catch (Exception exception) { failure = exception; }
+            yield return new ExitPlayMode();
+            Assert.That(failure, Is.Null, failure?.ToString());
+        }
+
+        private static void VerifyDefenseAlertMixer()
+        {
+            using var mixer = new CombatAudioMixerScope();
             var go = new GameObject("defense pool test");
             AudioClip clip = AudioClip.Create("test defense", 44100 * 5, 1, 44100, false);
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -61,34 +78,42 @@ namespace ElementalLegion.Client.Tests
                 typeof(CombatAudio).GetField("defensePriority", hidden).SetValue(audio, 256);
                 typeof(CombatAudio).GetMethod("OnValidate", hidden).Invoke(audio, null);
                 audio.Initialize();
-                audio.Volumes(.5f, .4f, .6f, false, false, false);
+                mixer.Apply(audio);
                 audio.Play(ElementalLegion.Shared.Sim.SimEventKind.Attack, Vector3.one);
                 var sources = go.GetComponentsInChildren<AudioSource>();
                 Assert.That(sources.Length, Is.EqualTo(1));
                 Assert.That(sources[0].isPlaying, Is.True, "가득 찬 실제 음성 풀을 검사합니다.");
+                mixer.AssertOutput(sources[0], "SFX", 1f);
                 audio.DefenseAlert();
                 Assert.That(audio.DroppedVoices, Is.Zero);
                 Assert.That(sources[0].priority, Is.LessThan(128));
                 Assert.That(sources[0].spatialBlend, Is.Zero);
                 Assert.That(sources[0].transform.position, Is.EqualTo(Vector3.zero));
-                Assert.That(sources[0].volume, Is.EqualTo(.3f).Within(.0001f));
+                mixer.AssertOutput(sources[0], "UI", 1f);
+                mixer.AssertDecibels("MasterVolume", -6.02f);
+                mixer.AssertDecibels("UIVolume", -4.44f);
                 var deadline = typeof(CombatAudio).GetField("nextDefenseAlert", hidden);
                 double firstDeadline = (double)deadline.GetValue(audio);
                 audio.DefenseAlert();
                 Assert.That((double)deadline.GetValue(audio), Is.EqualTo(firstDeadline));
                 Assert.That(audio.DroppedVoices, Is.Zero);
                 Assert.That(go.GetComponentsInChildren<AudioSource>().Length, Is.EqualTo(1));
-                audio.Volumes(.5f, .4f, .6f, false, false, true);
-                Assert.That(sources[0].volume, Is.Zero);
+                mixer.Apply(audio, muteUi: true);
+                mixer.AssertDecibels("UIVolume", -80f);
+                mixer.AssertDecibels("SFXVolume", -7.96f);
+                mixer.AssertOutput(sources[0], "UI", 1f);
                 audio.Clear();
                 audio.DefenseAlert();
                 Assert.That((double)deadline.GetValue(audio), Is.Zero);
-                audio.Volumes(.5f, .4f, .6f, false, true, false);
+                mixer.Apply(audio, muteSfx: true);
                 audio.DefenseAlert();
                 Assert.That((double)deadline.GetValue(audio), Is.GreaterThan(0));
-                Assert.That(sources[0].volume, Is.EqualTo(.3f).Within(.0001f));
+                mixer.AssertDecibels("SFXVolume", -80f);
+                mixer.AssertDecibels("UIVolume", -4.44f);
+                mixer.AssertOutput(sources[0], "UI", 1f);
                 audio.Clear();
-                audio.Volumes(.5f, .4f, .6f, true, false, false);
+                mixer.Apply(audio, muteMaster: true);
+                mixer.AssertDecibels("MasterVolume", -80f);
                 audio.DefenseAlert();
                 Assert.That((double)deadline.GetValue(audio), Is.Zero);
             }
@@ -130,6 +155,54 @@ namespace ElementalLegion.Client.Tests
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.RecallSquad)).SetValue(frame, squad);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.RecallEndTick)).SetValue(frame, end);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.RecallReadyTick)).SetValue(frame, ready);
+        }
+    }
+
+    internal sealed class CombatAudioMixerScope : IDisposable
+    {
+        private static readonly string[] Parameters = { "MasterVolume", "SFXVolume", "UIVolume", "BGMVolume", "AmbienceVolume" };
+        private readonly AudioMixer mixer = Resources.Load<AudioMixer>("LegionAudio");
+        private readonly float[] originalDecibels = new float[Parameters.Length];
+        private readonly ClientPreferences preferences = new ClientPreferences();
+
+        internal CombatAudioMixerScope()
+        {
+            Assert.That(mixer, Is.Not.Null);
+            for (int index = 0; index < Parameters.Length; index++)
+                Assert.That(mixer.GetFloat(Parameters[index], out originalDecibels[index]), Is.True, Parameters[index]);
+            preferences.Volume[LegionAudioMixer.Master] = .5f;
+            preferences.Volume[LegionAudioMixer.Effects] = .4f;
+            preferences.Volume[LegionAudioMixer.Interface] = .6f;
+        }
+
+        internal void Apply(CombatAudio audio, bool muteMaster = false, bool muteSfx = false, bool muteUi = false)
+        {
+            preferences.Muted[LegionAudioMixer.Master] = muteMaster;
+            preferences.Muted[LegionAudioMixer.Effects] = muteSfx;
+            preferences.Muted[LegionAudioMixer.Interface] = muteUi;
+            LegionAudioMixer.Apply(preferences.Volume, preferences.Muted);
+            preferences.ApplyAudio(audio);
+        }
+
+        internal void AssertOutput(AudioSource source, string groupName, float sourceVolume)
+        {
+            var group = source.outputAudioMixerGroup;
+            Assert.That(group, Is.Not.Null);
+            Assert.That(group.audioMixer, Is.SameAs(mixer));
+            Assert.That(group.name, Is.EqualTo(groupName));
+            Assert.That(source.volume, Is.EqualTo(sourceVolume).Within(.0001f));
+        }
+
+        internal void AssertDecibels(string parameter, float expected)
+        {
+            Assert.That(mixer.GetFloat(parameter, out float volume), Is.True, parameter);
+            Assert.That(volume, Is.EqualTo(expected).Within(.01f), parameter);
+        }
+
+        public void Dispose()
+        {
+            for (int index = 0; index < Parameters.Length; index++)
+                mixer.SetFloat(Parameters[index], originalDecibels[index]);
         }
     }
 }

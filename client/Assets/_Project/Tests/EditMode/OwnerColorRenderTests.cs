@@ -147,12 +147,12 @@ namespace ElementalLegion.Client.Tests
                 visuals.Initialize();
                 visuals.Observe(Frame(Rules(), out _, out _));
                 var ghost = new BuildingView(501, 62, BuildingKind.Collector, new Point(30, 40), 3, 1, 1, -1, 100);
-                Invoke(visuals, "RenderBuilding", ghost, 21, 0f);
+                Invoke(visuals, "RenderBuilding", ghost, 0f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerGhostRing", new Vector3(30, .08f, 40));
                 AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerGhostRing"), PlayerColors.Neutral);
                 AssertTint(Properties(visuals, 9, "OwnerGhostBuilding"), Palette(9));
                 var unfinished = new BuildingView(502, 21, BuildingKind.Collector, new Point(35, 40), 3, 1, 1, -1, 0, 100);
-                Invoke(visuals, "RenderBuilding", unfinished, 21, 0f);
+                Invoke(visuals, "RenderBuilding", unfinished, 0f);
                 AssertTint(Properties(visuals, 2, "OwnerUnfinished"), Palette(2));
                 var settings = new SerializedObject(visuals);
                 float ghostOpacity = settings.FindProperty("ghostOpacity").floatValue;
@@ -188,9 +188,9 @@ namespace ElementalLegion.Client.Tests
                 Invoke(visuals, "AddUnitOwnership", 62, false, footprint);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerUnitRing", position);
                 AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerUnitRing"), PlayerColors.Neutral);
-                Invoke(visuals, "RenderBuilding", new BuildingView(503, 62, BuildingKind.Collector, new Point(40, 40), 3), 21, 0f);
+                Invoke(visuals, "RenderBuilding", new BuildingView(503, 62, BuildingKind.Collector, new Point(40, 40), 3), 0f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerRing", new Vector3(40, .08f, 40));
-                Invoke(visuals, "RenderBuilding", new BuildingView(504, -1, BuildingKind.Collector, new Point(50, 40), 3), 21, 0f);
+                Invoke(visuals, "RenderBuilding", new BuildingView(504, -1, BuildingKind.Collector, new Point(50, 40), 3), 0f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerRing", new Vector3(50, .08f, 40));
             }
             finally { Object.DestroyImmediate(root); }
@@ -219,7 +219,7 @@ namespace ElementalLegion.Client.Tests
                 void AssertBody(int owner, int slot, long ghostTick, long constructionTick, float opacity)
                 {
                     var facility = new BuildingView(505, owner, BuildingKind.Collector, new Point(40, 40), 3, 100, 100, -1, ghostTick, constructionTick);
-                    Invoke(visuals, "RenderBuilding", facility, 21, 0f);
+                    Invoke(visuals, "RenderBuilding", facility, 0f);
                     Color expected = Palette(slot) * brightness;
                     expected.a = 1;
                     expectedProperties.SetColor("_FacilityBodyColor", expected);
