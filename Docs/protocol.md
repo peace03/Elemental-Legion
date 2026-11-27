@@ -82,7 +82,7 @@ Build의 towerElement는 선택한 원소 인덱스다. 자연·에너지 타워
 
 Hello flags의 bit0은 기존 계정 키, bit1은 로컬 서버 프로세스에 비공개로 넘긴 방장 증명, bit2는 계정 사용 요청이다. bit0과 bit1에 대응하는 고정 길이 값은 그 순서대로 붙인다. 방장은 LobbyState의 첫 참가자다. LAN 검색 응답의 주소는 데이터가 들어온 소켓에서 얻는다. UDP 계정 키 교환과 LAN 방 입장은 신뢰하는 로컬 네트워크에서 사용한다.
 
-`LobbyState.count`와 `selfIndex`는 사람 참가자 목록 기준이다. 대기 중인 방의 검색 인원은 사람과 AI를 합산한다. 방장만 시작 전에 `LobbyAiCount`로 AI 수를 정할 수 있으며, 합이 정원을 넘으면 `LobbyError.RoomFull`(6)로 거절한다. 사람 참가자가 모두 준비하고 합이 최소 인원에 도달하면 시작할 수 있다. AI가 포함된 방에서 마지막까지 살아남은 플레이어에게 승리를 보낸다.
+`LobbyState.count`와 `selfIndex`는 사람 참가자 목록 기준이다. 대기 중인 방의 검색 인원은 사람과 AI를 합산한다. 방장만 시작 전에 `LobbyAiCount`로 AI 수를 정할 수 있으며, 합이 정원을 넘으면 `LobbyError.RoomFull`(6)로 거절한다. 사람 참가자가 모두 준비하고 합이 최소 인원에 도달하면 시작할 수 있다. 고정 인원 방에서 마지막까지 살아남은 플레이어에게 승리를 보낸다.
 
 `aiDifficulty`와 `difficulty`는 쉬움 0, 보통 1, 어려움 2다. `LobbyAiDifficulty.aiIndex`는 AI 목록 안의 0부터 시작하는 순번이며, 사람 참가자 수를 더하지 않는다. 방장만 대기 중인 AI의 난이도를 변경할 수 있다. 존재하지 않는 순번은 `InvalidState`, 0~2 밖 값이나 잘린 명령은 `InvalidPacket`, 다른 참가자의 변경은 `NotHost`로 거절한다. AI 추가 시 보통을 지정하고 마지막 AI부터 제거하며, 남은 AI의 선택은 유지한다. 난이도 목록과 AI별 판단 상태는 서버 승계에도 포함한다. v15 이하 클라이언트·서버와 혼용할 수 없다.
 
