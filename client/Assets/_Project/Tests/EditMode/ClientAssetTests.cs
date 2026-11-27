@@ -4,6 +4,8 @@ using ElementalLegion.Client.Bootstrap;
 using ElementalLegion.Client.Editor;
 using ElementalLegion.Client.Legion;
 using ElementalLegion.Shared.Data;
+using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
@@ -123,7 +125,7 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void MainLegionDoesNotCreateBattlefieldAudioSources()
+        public void MainLegionPlaysOnlyNewElementalAttackSounds()
         {
             var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
             try
@@ -131,15 +133,39 @@ namespace ElementalLegion.Client.Tests
                 var client = scene.GetRootGameObjects().Single(root => root.GetComponent<ClientBootstrap>() != null);
                 var audio = client.GetComponent<CombatAudio>();
                 Assert.That(client.GetComponent<ClientBootstrap>().BattlefieldAudioEnabled, Is.False);
+                Assert.That(audio.ElementalAttackSoundsEnabled, Is.True);
+                var settings = new SerializedObject(audio);
+                var catalog = (VarcoAudioCatalog)settings.FindProperty("elementalAttackCatalog").objectReferenceValue;
+                var clips = new SerializedObject(catalog).FindProperty("clips");
+                Assert.That(clips.arraySize, Is.EqualTo(20));
+                for (int index = 0; index < clips.arraySize; index++)
+                {
+                    var clip = clips.GetArrayElementAtIndex(index).objectReferenceValue as AudioClip;
+                    Assert.That(clip, Is.Not.Null, $"클립 {index}");
+                    Assert.That(AssetDatabase.GetAssetPath(clip), Does.StartWith("Assets/_Project/Audio/ElementAttacks/"));
+                    Assert.That(clip.channels, Is.EqualTo(1));
+                    Assert.That(clip.length, Is.InRange(.139f, .451f));
+                }
 
                 audio.Initialize();
                 audio.Click();
                 audio.DefenseAlert();
+                var unit = new ObservedEntityId(ObservedEntityKind.Unit, 4);
+                audio.Play(SimEventKind.Attack, Vector3.zero, unit);
                 audio.SetMusic("battlefield_exploration_music");
                 audio.SetAmbience("nebula_battlefield_background_loop");
 
                 Assert.That(audio.PlayUi("battlefield_entered"), Is.False);
-                Assert.That(client.GetComponentsInChildren<AudioSource>(true), Is.Empty);
+                Assert.That(audio.PlayWorld("unit_took_damage", Vector3.zero, unit), Is.False);
+                var sources = client.GetComponentsInChildren<AudioSource>(true);
+                Assert.That(sources, Is.Not.Empty);
+                Assert.That(sources.All(source => source.clip == null), Is.True);
+                Vector3 listener = client.GetComponentInChildren<AudioListener>(true).transform.position;
+                Assert.That(audio.PlayElementalAttack("earth_attack_heavy_impact", listener + Vector3.right * 1000f, unit), Is.False);
+                Assert.That(audio.PlayElementalAttack("earth_attack_heavy_impact", listener, unit), Is.True);
+                var voice = sources.Single(source => source.clip != null);
+                Assert.That(voice.clip, Is.SameAs(catalog.Find("earth_attack_heavy_impact")));
+                Assert.That(voice.outputAudioMixerGroup.name, Is.EqualTo("SFX"));
             }
             finally
             {

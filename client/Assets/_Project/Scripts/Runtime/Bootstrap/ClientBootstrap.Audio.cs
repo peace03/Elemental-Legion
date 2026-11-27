@@ -13,17 +13,18 @@ namespace ElementalLegion.Client.Bootstrap
         // 서버가 UnitView.StatusMask에 넣는 연기 사거리 감소와 결정 공격 속도 증가 비트다.
         private const ushort ObservedSmokeAuraMask = 1 << 6;
         private const ushort ObservedHasteAuraMask = 1 << 7;
+        private const ushort RadiationAudioMask = 1 << (int)StatusKind.Radiation;
         private static readonly (ushort Mask, string Cue)[] StatusAudio =
         {
             (1 << (int)StatusKind.Wet, "water_attack_wet_applied"),
             (1 << (int)StatusKind.Chill, "ice_attack_chill_applied"),
             (1 << (int)StatusKind.Burn, "fire_attack_burn_applied"),
-            (1 << (int)StatusKind.Radiation, "decay_radiation_damage_applied"),
+            (RadiationAudioMask, "decay_radiation_damage_applied"),
             (ObservedSmokeAuraMask, "smoke_range_aura_activated"),
             (ObservedHasteAuraMask, "crystal_attack_speed_aura_activated")
         };
         private const int ObservedAudioStatusMask = (1 << (int)StatusKind.Wet) | (1 << (int)StatusKind.Chill) |
-            (1 << (int)StatusKind.Burn) | (1 << (int)StatusKind.Radiation) | ObservedSmokeAuraMask | ObservedHasteAuraMask;
+            (1 << (int)StatusKind.Burn) | RadiationAudioMask | ObservedSmokeAuraMask | ObservedHasteAuraMask;
         private readonly HashSet<ObservedEntityId> activeAudioLoops = new();
         private readonly HashSet<ObservedEntityId> seenAudioLoops = new();
         private Dictionary<int, BuildingView> previousAudioBuildings = new();
@@ -81,7 +82,10 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ObserveAudioUnits(UnitSnapshotAssembler snapshot)
         {
-            if (!BattlefieldAudioEnabled || connection.IsMigrating || OpeningHidesBattlefieldUi || snapshot.Tick <= audioUnitTick || audioPool.Catalog == null) return;
+            bool playLegacy = BattlefieldAudioEnabled && audioPool.Catalog != null;
+            bool playElemental = audioPool.ElementalAttackSoundsEnabled;
+            if ((!playLegacy && !playElemental) || connection.IsMigrating || OpeningHidesBattlefieldUi || snapshot.Tick <= audioUnitTick) return;
+            int statusMask = playLegacy ? ObservedAudioStatusMask : RadiationAudioMask;
             Vector3 listener = legionCamera.View.transform.position;
             Span<int> nearest = stackalloc int[StatusAudio.Length];
             Span<float> distances = stackalloc float[StatusAudio.Length];
@@ -93,10 +97,13 @@ namespace ElementalLegion.Client.Bootstrap
                 currentAudioUnits[unit.Id] = unit;
                 if (!previousAudioUnits.TryGetValue(unit.Id, out NetworkUnit before) || unit.OwnerId != before.OwnerId ||
                     unit.Converted != before.Converted || unit.Ghost || before.Ghost) continue;
-                string cue = unit.Shield > 0 && before.Shield == 0 ? "unit_barrier_applied" :
-                    before.Shield <= unit.Shield ? null : unit.Shield == 0 ? "unit_barrier_broken" : "unit_barrier_absorbed_hit";
-                if (cue != null) audioPool.PlayWorld(cue, SoundPoint(unit.Position), new ObservedEntityId(ObservedEntityKind.Unit, unit.Id));
-                int appeared = unit.StatusMask & ~before.StatusMask & ObservedAudioStatusMask;
+                if (playLegacy)
+                {
+                    string cue = unit.Shield > 0 && before.Shield == 0 ? "unit_barrier_applied" :
+                        before.Shield <= unit.Shield ? null : unit.Shield == 0 ? "unit_barrier_broken" : "unit_barrier_absorbed_hit";
+                    if (cue != null) audioPool.PlayWorld(cue, SoundPoint(unit.Position), new ObservedEntityId(ObservedEntityKind.Unit, unit.Id));
+                }
+                int appeared = unit.StatusMask & ~before.StatusMask & statusMask;
                 if (appeared == 0) continue;
                 // 여러 원소에 같은 효과가 붙으면 현재 관측에서 가장 가까운 원소 한 기에서 재생한다.
                 float distance = (SoundPoint(unit.Position) - listener).sqrMagnitude;
@@ -108,14 +115,19 @@ namespace ElementalLegion.Client.Bootstrap
                 }
             }
             for (int status = 0; status < StatusAudio.Length; status++)
-                if (nearest[status] >= 0) PlayUnitStatusCue(StatusAudio[status].Cue, snapshot.Units[nearest[status]]);
+            {
+                if (nearest[status] < 0) continue;
+                NetworkUnit unit = snapshot.Units[nearest[status]];
+                Vector3 point = SoundPoint(unit.Position);
+                var entity = new ObservedEntityId(ObservedEntityKind.Unit, unit.Id);
+                (ushort mask, string cue) = StatusAudio[status];
+                if (playElemental && mask == RadiationAudioMask) audioPool.PlayElementalAttack(cue, point, entity);
+                else audioPool.PlayWorld(cue, point, entity);
+            }
             (previousAudioUnits, currentAudioUnits) = (currentAudioUnits, previousAudioUnits);
             currentAudioUnits.Clear();
             audioUnitTick = snapshot.Tick;
         }
-
-        private void PlayUnitStatusCue(string cue, NetworkUnit unit) => audioPool.PlayWorld(cue, SoundPoint(unit.Position),
-            new ObservedEntityId(ObservedEntityKind.Unit, unit.Id));
 
         private void ObserveAudioFrame(GameplayFrame frame)
         {
