@@ -232,6 +232,9 @@ namespace ElementalLegion.Client.Tests
             var nucleus = new BuildingView(9, 2, BuildingKind.Base, WorldPoint.Zero, 6);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, rules.MaxBaseLevel);
             tooltip.ShowWorld(nucleus, 100, Vector2.zero, frame, true);
+            Sprite portrait = Resources.Load<Sprite>("BattlePortraits/Facilities/Base");
+            Assert.That(portrait, Is.Not.Null);
+            Assert.That(card.Find("Building icon").GetComponent<UnityEngine.UI.Image>().sprite, Is.SameAs(portrait));
             Assert.That(CardText(card), Does.Contain("최대 레벨").And.Contain("인구 상한 300기"));
             Assert.That(action.gameObject.activeSelf, Is.False);
         }

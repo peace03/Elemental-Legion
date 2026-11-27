@@ -148,3 +148,21 @@ npm.cmd --prefix client/Tools/PixelFX run render -- ice/frost-nova --sheet --no-
 
 - Josh Comeau의 [`raddy-medium.wav`](https://github.com/joshwcomeau/button-sounds/blob/e0fd81a459cb7ecacd0aa677e477ba8730d6bcdc/package/audio/raddy-medium.wav)에서 첫 번째 누름 소리인 1.000~1.200초 구간을 잘랐다. 48kHz 스테레오를 유지하고 24비트 PCM으로 저장한 파일은 `client/Assets/ThirdParty/ButtonSounds/Audio/menu_button_click.wav`다. 기존 카탈로그의 기본 클릭음에 연결한다.
 - 제작자가 [원본 음원 사용 안내](https://github.com/joshwcomeau/button-sounds/blob/e0fd81a459cb7ecacd0aa677e477ba8730d6bcdc/docs/raw-audio-files.md)에서 음원에도 MIT를 적용한다고 명시한다. 배포용 라이선스 전문은 `client/Assets/StreamingAssets/ThirdParty/ButtonSounds/LICENSE.txt`에 포함한다.
+
+## Elemental Legion 영상 제작 도구 (2026-11-28)
+
+영상 작업 폴더는 `.artifacts/elemental-legion-showmatch/`다. 아래 설치 경로는 이 폴더를 기준으로 한다. PowerShell에서 `. ./Activate-VideoTools.ps1`을 실행하면 현재 세션에서 FFmpeg, FFprobe, `azd`, Audio Descriptions 전용 Python을 사용할 수 있다.
+
+- **Remotion 4.0.547**과 `@remotion/cli`, `@remotion/media`를 `remotion/`에 설치했다. npm 버전은 `remotion/package-lock.json`에 고정했다. Remotion Studio는 해당 폴더에서 `npm.cmd run dev`로 연다. 개인 포트폴리오 제작에는 Remotion Free License 조건이 적용된다. [npm 배포본](https://www.npmjs.com/package/remotion/v/4.0.547) · [Remotion 라이선스](https://www.remotion.dev/docs/license/pricing)
+- **iArt 스킬 4개**는 `motion-skills`가 안내하는 `motion-design-skills` 팩에서 가져왔다. 커밋 `b85e50c4cef5ff17aa2187a10d49d2dae9226c74`의 `remotion-video`, `motion-art-direction`, `shot-composition`, `beat-sync-editing`을 `%USERPROFILE%/.codex/skills/`에 설치했다. MIT 고지는 `tools/licenses/iart-motion-design-skills.LICENSE`에 있다. [팩 목록](https://github.com/iart-ai/motion-skills#the-19-packs) · [고정 커밋](https://github.com/iart-ai/motion-design-skills/tree/b85e50c4cef5ff17aa2187a10d49d2dae9226c74)
+- **FFmpeg·FFprobe 9.1**은 `tools/ffmpeg/`에 설치한 Gyan Windows x64 Essentials 배포본이다. 공식 SHA-256과 대조했고 GPL v3 이상 고지는 `tools/ffmpeg/LICENSE`에 있다. [Windows 배포본](https://www.gyan.dev/ffmpeg/builds/)
+- **OBS Studio 33.0.3** Windows x64 ZIP을 `tools/obs/`에 풀었다. 공식 SHA-256과 대조하고 `portable_mode.txt`로 휴대용 모드를 설정했다. 실행 파일은 `tools/obs/bin/64bit/obs64.exe`이며 GPL v2 고지는 `tools/licenses/obs-studio-COPYING.txt`에 있다. [공식 릴리스](https://github.com/obsproject/obs-studio/releases/tag/33.0.3) · [휴대용 모드 안내](https://obsproject.com/kb/portable-mode)
+- **Microsoft AI Audio Descriptions**는 커밋 `be76687c6cc4ee9667328bcc380d76c1bb95ab94`를 `tools/ai-audio-descriptions/`에 설치했다. 원본 MIT 고지는 `license.md`에 있다. Python 3.14.7 가상환경과 Studio 웹 의존성을 설치했다. 잘못된 WebVTT 시간 표기를 오류로 처리하도록 원본이 허용하는 `webvtt-py` 0.5.1을 선택했다. Python 패키지는 `tools/ai-audio-descriptions.requirements.lock.txt`에 고정했다. [고정 커밋](https://github.com/microsoft/ai-audio-descriptions/tree/be76687c6cc4ee9667328bcc380d76c1bb95ab94) · [webvtt-py 0.5.1](https://pypi.org/project/webvtt-py/0.5.1/)
+- **Azure Developer CLI 1.40.0**은 `tools/azd/`에 설치했다. 공식 SHA-256과 대조했으며 설정 디렉터리는 영상 작업용 `tools/azd/config/`로 지정했다. MIT 라이선스는 `tools/licenses/azure-developer-cli.LICENSE`에, 제3자 고지는 `tools/azd/NOTICE.txt`에 있다. [공식 릴리스](https://github.com/Azure/azure-dev/releases/tag/azure-dev-cli_1.40.0)
+
+Remotion은 기존 오프닝 영상에서 한글을 얹은 대표 프레임과 1초 MP4를 렌더링했다. FFprobe에서 H.264, 1280×720, 30fps, 30프레임을 확인했다. Audio Descriptions는 원본 오프라인 테스트 33개와 Studio 빌드를 통과했다. 로컬 테스트 음으로 한글 WebVTT 시점에 음성을 얹고 원본 음량을 낮추는 과정도 확인했다. 검증 기록은 `verification/`에 있다.
+
+### 메뉴·대기실의 한국어 해설
+
+- **Supertonic 3**의 Python 패키지 `supertonic` 1.3.1과 모델 리비전 `3cadd1ee6394adea1bd021217a0e650ede09a323`을 영상 작업 폴더의 `tools/supertonic/`에 설치했다. Python 패키지에는 MIT가, 모델에는 OpenRAIL이 적용된다. 고지는 `.venv/Lib/site-packages/supertonic-1.3.1.dist-info/licenses/LICENSE`와 `model/LICENSE`에 있다. 고정한 의존성은 `requirements.lock.txt`에, 모델 파일의 해시는 `model/download-manifest.json`에 기록했다. [Python 배포본](https://pypi.org/project/supertonic/1.3.1/) · [고정 모델과 라이선스](https://huggingface.co/Supertone/supertonic-3/tree/3cadd1ee6394adea1bd021217a0e650ede09a323)
+- 기본 제공 `M3` 목소리에 한국어 `ko` 옵션을 썼다. 대사에 맞춰 만든 WAV 6개가 각 자막의 시간 안에 끝나는 것을 확인했다. 대사 원본은 `remotion/src/opening-cues.json`, 합성 스크립트는 `voice/synthesize-opening.py`, 자막은 `voice/opening.ko.vtt`에 있다. Unity 메뉴 BGM과 프로젝트의 VARCO UI·대기실 효과음을 편집본에 함께 사용했다. [프로젝트에 적용한 VARCO 사운드](#varco-sound-mcp로-생성한-게임-사운드-2026-11-24)

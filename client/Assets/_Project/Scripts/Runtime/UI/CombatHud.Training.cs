@@ -20,9 +20,10 @@ namespace ElementalLegion.Client.UI
         private readonly int[] lastTrainingChoice = { -1, -1 };
         private Button trainingConfirm;
         private TMP_Text trainingConfirmLabel, trainingDetail;
+        private Image trainingDetailPortrait;
         private (TMP_Text Label, RectTransform Icon, long DisplayedCost)[] trainingPrices;
         private RectTransform trainingProgress;
-        private Sprite[] tacticalTrainingEmblems;
+        private Sprite[] trainingPortraits, tacticalTrainingEmblems;
         private int trainingQuantity = 1, hoveredTrainingElement = -1;
         private const byte GarrisonTrainingDestination = 4;
         private byte trainingDestination = GarrisonTrainingDestination;
@@ -48,6 +49,8 @@ namespace ElementalLegion.Client.UI
 
             int[] nextCell = new int[trainingTabs.Length];
             trainingPrices = new (TMP_Text Label, RectTransform Icon, long DisplayedCost)[train.Length];
+            trainingPortraits = new Sprite[train.Length];
+            if (useElementalHudFrame) tacticalTrainingEmblems = new Sprite[train.Length];
             for (int index = 0; index < train.Length; index++)
             {
                 Button button = train[index];
@@ -56,7 +59,14 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Place((RectTransform)button.transform, Vector2.up,
                     new Vector2(12 + cell % 4 * 82, -76 - cell / 4 * 65), new Vector2(78, 60));
                 ui.StyleButton(button);
-                ui.Icon(button.transform, "Element icon", ui.Art.Element(element.Id), 26, 0, 26, 24);
+                Sprite fallback = ui.Art.Element(element.Id);
+                if (useElementalHudFrame)
+                {
+                    fallback = Resources.Load<Sprite>($"MapTestHud/TrainingEmblems/{element.Id}") ?? fallback;
+                    tacticalTrainingEmblems[index] = fallback;
+                }
+                Sprite portrait = trainingPortraits[index] = BattlePortraits.Element(element.Id) ?? fallback;
+                ui.Icon(button.transform, "Element icon", portrait, 26, 0, 26, 24);
                 ObservatoryUi.Place(labels[index].rectTransform, Vector2.up, new Vector2(0, -24), new Vector2(78, 20));
                 labels[index].alignment = TextAlignmentOptions.Center;
                 labels[index].fontSize = 13;
@@ -94,16 +104,7 @@ namespace ElementalLegion.Client.UI
             trainingQueueScroll.movementType = ScrollRect.MovementType.Clamped;
             ObservatoryUi.StyleScroll(trainingQueueScroll);
             trainingQueue = ui.Label(trainingQueueScroll.content, "Training queue", "", 12, 6, 0, 300, 20, ObservatoryUi.Muted);
-            if (useElementalHudFrame)
-            {
-                tacticalTrainingEmblems = new Sprite[gameRules.Elements.Count];
-                for (int index = 0; index < tacticalTrainingEmblems.Length; index++)
-                {
-                    string id = gameRules.Elements[index].Id;
-                    tacticalTrainingEmblems[index] = Resources.Load<Sprite>($"MapTestHud/TrainingEmblems/{id}") ?? ui.Art.Element(id);
-                }
-                BuildTacticalTrainingLayout(ui, gameRules);
-            }
+            if (useElementalHudFrame) BuildTacticalTrainingLayout(ui, gameRules);
             ResetTrainingSelection();
         }
 
@@ -144,7 +145,9 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Fill(trainingDestinations[index].GetComponentInChildren<TMP_Text>().rectTransform);
             }
 
-            trainingDetail = ui.Label(trainingPanel, "Training detail", "", 12, 12, 257, 324, 50);
+            trainingDetail = ui.Label(trainingPanel, "Training detail", "", 12, 12, 257, 268, 50);
+            trainingDetailPortrait = ui.Icon(trainingPanel, "Selected portrait", null, 288, 258, 48, 48);
+            trainingDetailPortrait.enabled = false;
             trainingConfirm = ui.Button(trainingPanel, "양성 확정", 12, 308, 324, 35, () =>
             {
                 if (CurrentPanel == HudPanelKind.Training) RequestTraining(lastTrainingChoice[(int)trainingGroup]);
@@ -245,12 +248,14 @@ namespace ElementalLegion.Client.UI
             trainingConfirm.interactable = found && (reason == null || reason == TrainingCoreShortage);
             trainingConfirmLabel.text = selected < 0 ? "양성 확정" : $"{names[selected]} {trainingQuantity}기 양성 · {cost:N0}핵";
             if (shown != selected) found = TryGetTraining(shown, out cost, out seconds, out reason);
+            trainingDetailPortrait.enabled = found;
             if (!found)
             {
                 trainingDetail.text = "양성할 원소를 선택하세요.";
                 return;
             }
 
+            trainingDetailPortrait.sprite = trainingPortraits[shown];
             string role = TrainingRole(rules.Elements[shown].Role);
             string detail = $"{names[shown]} · {role} · 총 {cost:N0}핵 · {seconds:0.#}초/기\n{TrainingCombatText(rules, observation, shown)}";
             trainingDetail.text = reason == null ? detail : $"{detail}\n{reason}";
