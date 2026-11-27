@@ -24,6 +24,9 @@ namespace ElementalLegion.Client.Tests
         }
 
         [TestCase("https://elemental-legion-online.legion-tests.workers.dev", true)]
+        [TestCase("https://elemental-legion-online-v36.legion-tests.workers.dev", true)]
+        [TestCase("https://elemental-legion-online-v036.legion-tests.workers.dev", false)]
+        [TestCase("https://elemental-legion-online-v36.legion-tests.workers.dev/rooms", false)]
         [TestCase("https://elemental-legion-online.legion-tests.workers.dev/", false)]
         [TestCase("https://elemental-legion-online.legion-tests.workers.dev:443", false)]
         [TestCase("https://elemental-legion-online.legion-tests.workers.dev?x=1", false)]
