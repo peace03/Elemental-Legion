@@ -42,17 +42,40 @@ internal sealed class OnlinePeer(AccountIdentity account, int element)
     {
         lock (outputGate)
         {
-            if (finishing || Disconnected) return;
-            if (pendingBytes + writer.Length > MaxPendingBytes)
-            {
-                OnlineGameServer.RecordRejected("slowConnection");
-                Abort();
-                return;
-            }
+            if (!CheckOutputBudget(writer.Length)) return;
             reliable.Enqueue((writer.CopyData(), Stopwatch.GetTimestamp()));
             pendingBytes += writer.Length;
-            outputReady.Writer.TryWrite(0);
+            // 전송 작업이 기다리는 경우는 큐가 비어 있었을 때뿐이다.
+            if (reliable.Count == 1) outputReady.Writer.TryWrite(0);
         }
+    }
+
+    /// <summary>Gameplay 조각을 기존 신뢰 큐에 순서대로 넣고, 전송 완료는 조각마다 정산한다.</summary>
+    internal (int Count, int Bytes, int MaxPacket, int Pending) SendGameplay(GameplayReplicationState gameplay, NetDataWriter writer)
+    {
+        lock (outputGate)
+        {
+            int bytes = gameplay.PacketBytes;
+            if (!CheckOutputBudget(bytes)) return (0, 0, 0, pendingBytes);
+            int count = gameplay.ChunkCount;
+            bool wake = reliable.Count == 0;
+            reliable.EnsureCapacity(reliable.Count + count);
+            long at = Stopwatch.GetTimestamp();
+            for (int part = 0; part < count; part++)
+                reliable.Enqueue((gameplay.CopyChunk(writer, part), at));
+            pendingBytes += bytes;
+            if (wake) outputReady.Writer.TryWrite(0);
+            return (count, bytes, count > 1 ? Protocol.MaxDatagramBytes : bytes, pendingBytes);
+        }
+    }
+
+    private bool CheckOutputBudget(int requested)
+    {
+        if (finishing || Disconnected) return false;
+        if (requested <= MaxPendingBytes - pendingBytes) return true;
+        OnlineGameServer.RecordRejected("slowConnection");
+        Abort();
+        return false;
     }
 
     public void ReplaceSnapshot(byte[]? latestPose, byte[][]? latestUnits)

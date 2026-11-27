@@ -93,7 +93,12 @@ internal sealed class MainWorldPipeline : IDisposable
                     preparing = Stopwatch.GetTimestamp(); fog.Commit();
                     peer.Gameplay.Prepare(view, fog.Revision, GameplayCodec.MaxBytes - peer.PendingBytes);
                     result.PrepareTicks += Stopwatch.GetTimestamp() - preparing;
-                    for (int part = 0; part < peer.Gameplay.ChunkCount; part++) { peer.Gameplay.WriteChunk(writer, part); Queue(peer); }
+                    var packets = peer.SendGameplay(peer.Gameplay, writer);
+                    result.ReliablePackets += packets.Count;
+                    result.QueuedBytes += packets.Bytes;
+                    result.MaxPacketBytes = Math.Max(result.MaxPacketBytes, packets.MaxPacket);
+                    result.MaxPendingBytes = Math.Max(result.MaxPendingBytes, packets.Pending);
+                    if (peer.Disconnected) throw new ReplicationOverflowException();
                     preparing = Stopwatch.GetTimestamp(); peer.Gameplay.Commit();
                     result.PrepareTicks += Stopwatch.GetTimestamp() - preparing;
                 }

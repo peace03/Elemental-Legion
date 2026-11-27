@@ -38,6 +38,7 @@ namespace ElementalLegion.Shared.Sim
 
         internal void Trigger(WorldState world, UnitState source, UnitState target, ulong matches)
         {
+            if (matches == 0) return;
             for (int i = 0; i < world.Rules.Reactions.Count; i++)
             {
                 if ((matches & (1UL << i)) == 0) continue;
@@ -57,10 +58,10 @@ namespace ElementalLegion.Shared.Sim
                         break;
                     case ReactionKind.BurnSpread:
                         TimedStatus burn = target.Statuses[(int)StatusKind.Burn];
-                        world.Grid.Query(target.Position, definition.Radius, candidates);
+                        world.Grid.Query(target.Position, definition.Radius, candidates, source.OwnerId, sameOwner: false);
                         foreach (UnitState extra in candidates)
                         {
-                            if (extra == target || extra.OwnerId == source.OwnerId) continue;
+                            if (extra == target) continue;
                             ref TimedStatus current = ref extra.Statuses[(int)StatusKind.Burn];
                             if (current.Expires <= world.Time) current = burn;
                             else
@@ -72,9 +73,10 @@ namespace ElementalLegion.Shared.Sim
                         }
                         break;
                     case ReactionKind.PlasmaBurst:
-                        world.Grid.Query(target.Position, definition.Radius, candidates);
+                        world.Grid.Query(target.Position, definition.Radius, candidates, source.OwnerId, sameOwner: false);
+                        float damage = definition.Damage * CombatSystem.AttackMultiplier(world, source);
                         foreach (UnitState extra in candidates)
-                            if (extra.OwnerId != source.OwnerId) CombatSystem.Damage(world, extra, definition.Damage * CombatSystem.AttackMultiplier(world, source), source.OwnerId, source.Id, source.Element);
+                            CombatSystem.Damage(world, extra, damage, source.OwnerId, source.Id, source.Element);
                         break;
                 }
             }
@@ -109,16 +111,16 @@ namespace ElementalLegion.Shared.Sim
         private void ApplyArea(WorldState world, AreaState area, bool includeDamage)
         {
             ReactionDefinition definition = area.Definition;
-            world.Grid.Query(area.Position, definition.Radius, candidates);
+            world.Grid.Query(area.Position, definition.Radius, candidates, area.Owner, sameOwner: false);
             float damage = (float)(definition.DamagePerSecond * Math.Max(0, Math.Min(world.Time, area.Expires) - (world.Time - world.Rules.DeltaTime)));
             foreach (UnitState unit in candidates)
             {
-                if (unit.OwnerId == area.Owner) continue;
                 if (area.Expires > world.Time)
                 {
                     if (definition.Kind == ReactionKind.Steam) unit.SteamDebuff = Math.Min(unit.SteamDebuff, definition.RangeDebuff);
                     else unit.SandDebuff = Math.Min(unit.SandDebuff, definition.RangeDebuff);
-                    CombatSystem.RefreshMultipliers(unit, world.Time);
+                    // 틱 준비에서는 모든 영역을 적용한 뒤 한 번 갱신하고, 공격 중 새로 만들면 즉시 갱신한다.
+                    if (!includeDamage) CombatSystem.RefreshMultipliers(unit, world.Time);
                 }
                 // 같은 종류의 장판은 가장 큰 한 번의 피해만 적용한다.
                 if (includeDamage && damage >= unit.AreaDamage)

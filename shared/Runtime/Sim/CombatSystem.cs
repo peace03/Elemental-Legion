@@ -37,37 +37,51 @@ namespace ElementalLegion.Shared.Sim
                         source.ShieldRemaining += definition.Interval * (Math.Floor(-source.ShieldRemaining / definition.Interval) + 1);
                     }
                 }
-                if (definition.Effect != EffectKind.SmokeAura && definition.Effect != EffectKind.HasteAura && !shieldPulse) continue;
-                world.Grid.Query(source.Position, definition.Radius, world.Query);
-                float appliedShield=0;
-                foreach (UnitState target in world.Query)
+                switch (definition.Effect)
                 {
-                    if (definition.Effect == EffectKind.SmokeAura && target.OwnerId != source.OwnerId)
-                    {
-                        target.SmokeDebuff = Math.Min(target.SmokeDebuff, definition.Amount);
-                        if (SquadSystem.FieldMember(source))
-                        {
-                            ulong ownerBit = 1UL << world.PlayerById[source.OwnerId].Slot;
-                            if (source.SquadId == 1) target.SmokeOwners |= ownerBit;
-                            else if (source.SquadId == 2) target.SmokeOwners2 |= ownerBit;
-                            else target.SmokeOwners3 |= ownerBit;
-                        }
-                    }
-                    else if (target.OwnerId == source.OwnerId)
-                    {
-                        if (definition.Effect == EffectKind.HasteAura) target.Haste = Math.Max(target.Haste, definition.Amount);
-                        else if (shieldPulse) { float shield=Math.Max(target.Shield,definition.Absorb);appliedShield+=shield-target.Shield;target.Shield=shield; }
-                    }
+                    case EffectKind.SmokeAura: ApplySmoke(world, source, definition); break;
+                    case EffectKind.HasteAura:
+                        world.Grid.Query(source.Position, definition.Radius, world.Query, source.OwnerId);
+                        foreach (UnitState target in world.Query) target.Haste = Math.Max(target.Haste, definition.Amount);
+                        break;
+                    case EffectKind.ShieldAura when shieldPulse: ApplyShield(world, source, definition); break;
                 }
-                if(appliedShield>0) world.Events.Add(new SimEvent(SimEventKind.ShieldPulse,source.OwnerId,source.Id,source.Id,source.Position,appliedShield,
-                    element:source.Element,sourcePosition:source.Position,hasSourcePosition:true,entityId:source.Id));
             }
-            foreach (UnitState unit in world.Units) RefreshMultipliers(unit, world.Time);
             reactions.PrepareAreas(world);
+        }
+
+        private static void ApplySmoke(WorldState world, UnitState source, ElementDefinition definition)
+        {
+            world.Grid.Query(source.Position, definition.Radius, world.Query, source.OwnerId, sameOwner: false);
+            ulong ownerBit = SquadSystem.FieldMember(source) ? 1UL << world.PlayerById[source.OwnerId].Slot : 0;
+            foreach (UnitState target in world.Query)
+            {
+                target.SmokeDebuff = Math.Min(target.SmokeDebuff, definition.Amount);
+                if (ownerBit == 0) continue;
+                if (source.SquadId == 1) target.SmokeOwners |= ownerBit;
+                else if (source.SquadId == 2) target.SmokeOwners2 |= ownerBit;
+                else target.SmokeOwners3 |= ownerBit;
+            }
+        }
+
+        private static void ApplyShield(WorldState world, UnitState source, ElementDefinition definition)
+        {
+            world.Grid.Query(source.Position, definition.Radius, world.Query, source.OwnerId);
+            float appliedShield = 0;
+            foreach (UnitState target in world.Query)
+            {
+                float shield = Math.Max(target.Shield, definition.Absorb);
+                appliedShield += shield - target.Shield;
+                target.Shield = shield;
+            }
+            if (appliedShield > 0)
+                world.Events.Add(new SimEvent(SimEventKind.ShieldPulse, source.OwnerId, source.Id, source.Id, source.Position,
+                    appliedShield, element: source.Element, sourcePosition: source.Position, hasSourcePosition: true, entityId: source.Id));
         }
 
         internal void SelectTargets(WorldState world)
         {
+            world.Grid.PrepareTargetSearch(world.Rules);
             float neutralLeash = world.Rules.NeutralLeashRadius;
             foreach (UnitState unit in world.Units)
             {
@@ -84,7 +98,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     if (unit.NeutralReturning) continue;
                     if (unit.Target == null)
-                        unit.Target = world.Grid.FindNearest(unit, world.Rules.NeutralAggroRadius, 0, false, world.Rules, neutralLeash);
+                        unit.Target = world.Grid.FindNearest(unit, world.Rules.NeutralAggroRadius, 0, false, neutralLeash);
                     else if (!MovementSystem.RetainNeutralTarget(unit, neutralLeash * neutralLeash))
                     {
                         unit.Target = null;
@@ -95,7 +109,7 @@ namespace ElementalLegion.Shared.Sim
                 bool heal = HealsAllies(unit, definition);
                 float leash = !unit.Garrison && playerUnit && world.PlayerById[unit.OwnerId].GhostEndTick == 0 &&
                     !heal ? world.Rules.LeashDistance : 0;
-                unit.Target = world.Grid.FindNearest(unit, range, leash, heal, world.Rules);
+                unit.Target = world.Grid.FindNearest(unit, range, leash, heal);
                 if (unit.Target == null && playerUnit && !heal)
                     unit.BuildingTarget = SiegeSystem.FindTarget(world, unit, range, leash);
             }
@@ -180,9 +194,9 @@ namespace ElementalLegion.Shared.Sim
                     break;
                 case EffectKind.Chain: Chain(world, source, target, definition, definition.Radius + chainBonus, primary); break;
                 case EffectKind.Splash:
-                    world.Grid.Query(target.Position, definition.Radius, secondary);
+                    world.Grid.Query(target.Position, definition.Radius, secondary, source.OwnerId, sameOwner: false);
                     foreach (UnitState extra in secondary)
-                        if (extra != target && extra.OwnerId != source.OwnerId) Damage(world, extra, primary, source.OwnerId, source.Id, source.Element);
+                        if (extra != target) Damage(world, extra, primary, source.OwnerId, source.Id, source.Element);
                     break;
                 case EffectKind.Pierce: Pierce(world, source, target, definition, primary); break;
             }
@@ -197,7 +211,7 @@ namespace ElementalLegion.Shared.Sim
 
         private void Chain(WorldState world, UnitState source, UnitState target, ElementDefinition definition, float radius, float primary)
         {
-            world.Grid.Query(target.Position, radius, secondary);
+            world.Grid.Query(target.Position, radius, secondary, source.OwnerId, sameOwner: false);
             for (int count = 0; count < definition.ExtraTargets; count++)
             {
                 int selected = -1;
@@ -205,7 +219,7 @@ namespace ElementalLegion.Shared.Sim
                 for (int i = 0; i < secondary.Count; i++)
                 {
                     UnitState extra = secondary[i];
-                    if (extra == target || extra.OwnerId == source.OwnerId || extra.Health <= 0) continue;
+                    if (extra == target || extra.Health <= 0) continue;
                     float distance = Vector2.DistanceSquared(target.Position, extra.Position);
                     if (distance < nearest || distance == nearest && (selected < 0 || extra.Id < secondary[selected].Id)) { nearest = distance; selected = i; }
                 }
@@ -221,14 +235,14 @@ namespace ElementalLegion.Shared.Sim
             if (direction.LengthSquared() == 0) direction = Vector2.UnitY;
             else direction = Vector2.Normalize(direction);
             float range = definition.Range * source.RangeMultiplier;
-            world.Grid.Query(source.Position, range + definition.Width, secondary);
+            world.Grid.Query(source.Position, range + definition.Width, secondary, source.OwnerId, sameOwner: false);
             for (int count = 1; count < definition.MaxTargets; count++)
             {
                 int selected = -1; float nearest = float.PositiveInfinity;
                 for (int i = 0; i < secondary.Count; i++)
                 {
                     UnitState extra = secondary[i];
-                    if (extra == target || extra.OwnerId == source.OwnerId || extra.Health <= 0) continue;
+                    if (extra == target || extra.Health <= 0) continue;
                     Vector2 delta = extra.Position - source.Position;
                     float projection = Vector2.Dot(delta, direction);
                     if (projection < 0 || projection > range || delta.LengthSquared() - projection * projection > definition.Width * definition.Width * 0.25f) continue;

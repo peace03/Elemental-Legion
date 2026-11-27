@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace ElementalLegion.Shared.Sim
@@ -238,33 +240,8 @@ namespace ElementalLegion.Shared.Sim
 
         private static void SeparateAllies(WorldState world, PlayerState player)
         {
-            float distance = world.Rules.MinimumSeparation;
-            float squared = Square(distance);
             var units = player.OwnedUnits;
-            // 같은 소유자의 병력끼리만 최소 간격을 보정한다.
-            for (int left = 0; left < units.Count; left++)
-            {
-                UnitState unit = units[left];
-                for (int right = left + 1; right < units.Count; right++)
-                {
-                    UnitState other = units[right];
-                    Vector2 offset = other.Position - unit.Position;
-                    float lengthSquared = offset.LengthSquared();
-                    if (lengthSquared >= squared) continue;
-                    float length = MathF.Sqrt(lengthSquared);
-                    Vector2 previous = other.MoveStart - unit.MoveStart;
-                    // 좌표가 같으면 직전 틱의 배치를 유지하고 완전히 겹친 경우 ID 순서로 벌린다.
-                    Vector2 direction = length > 0 ? offset / length :
-                        previous == Vector2.Zero ? Vector2.UnitX : Vector2.Normalize(previous);
-                    Vector2 correction = direction * ((distance - length) * 0.5f);
-                    // 마주 오는 유닛은 양쪽으로 비켜야 같은 선에서 계속 서로를 밀지 않는다.
-                    if (Vector2.Dot(unit.Position - unit.MoveStart, direction) > 0 &&
-                        Vector2.Dot(other.Position - other.MoveStart, direction) < 0)
-                        correction += Perpendicular(correction);
-                    unit.Separation -= correction;
-                    other.Separation += correction;
-                }
-            }
+            if (units.Count > 1) AccumulateSeparation(units, world.Rules.MinimumSeparation);
             foreach (UnitState unit in units)
             {
                 if (unit.Separation == Vector2.Zero) continue;
@@ -277,6 +254,63 @@ namespace ElementalLegion.Shared.Sim
                     Vector2.Dot(separated - unit.Position, unit.Position - unit.MoveStart) >= 0)
                     unit.Position = separated;
                 unit.Separation = Vector2.Zero;
+            }
+        }
+
+        private static void AccumulateSeparation(List<UnitState> units, float distance)
+        {
+            int count = units.Count;
+            float squared = Square(distance);
+            var byX = ArrayPool<(float X, int Index)>.Shared.Rent(count);
+            var indices = ArrayPool<int>.Shared.Rent(count * 2);
+            try
+            {
+                for (int index = 0; index < count; index++) byX[index] = (units[index].Position.X, index);
+                Array.Sort(byX, 0, count);
+                for (int rank = 0; rank < count; rank++) indices[byX[rank].Index] = rank;
+                for (int left = 0; left < count; left++)
+                {
+                    UnitState unit = units[left];
+                    float x = unit.Position.X;
+                    int rank = indices[left];
+                    int start = rank;
+                    while (start > 0 && x - byX[start - 1].X < distance) start--;
+                    int end = rank + 1;
+                    while (end < count && byX[end].X - x < distance) end++;
+
+                    int nearby = 0;
+                    for (int index = start; index < end; index++)
+                    {
+                        int right = byX[index].Index;
+                        if (right > left && Vector2.DistanceSquared(unit.Position, units[right].Position) < squared)
+                            indices[count + nearby++] = right;
+                    }
+
+                    // 좌표로 후보를 찾은 뒤에는 기존 유닛 순서로 보정값을 더한다.
+                    if (nearby > 1) Array.Sort(indices, count, nearby);
+                    for (int index = 0; index < nearby; index++)
+                    {
+                        UnitState other = units[indices[count + index]];
+                        Vector2 offset = other.Position - unit.Position;
+                        float length = MathF.Sqrt(offset.LengthSquared());
+                        Vector2 previous = other.MoveStart - unit.MoveStart;
+                        // 좌표가 같으면 직전 틱의 배치를 유지하고 완전히 겹친 경우 ID 순서로 벌린다.
+                        Vector2 direction = length > 0 ? offset / length :
+                            previous == Vector2.Zero ? Vector2.UnitX : Vector2.Normalize(previous);
+                        Vector2 correction = direction * ((distance - length) * 0.5f);
+                        // 마주 오는 유닛은 양쪽으로 비켜야 같은 선에서 계속 서로를 밀지 않는다.
+                        if (Vector2.Dot(unit.Position - unit.MoveStart, direction) > 0 &&
+                            Vector2.Dot(other.Position - other.MoveStart, direction) < 0)
+                            correction += Perpendicular(correction);
+                        unit.Separation -= correction;
+                        other.Separation += correction;
+                    }
+                }
+            }
+            finally
+            {
+                ArrayPool<int>.Shared.Return(indices);
+                ArrayPool<(float X, int Index)>.Shared.Return(byX);
             }
         }
 

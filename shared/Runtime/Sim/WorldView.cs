@@ -26,7 +26,7 @@ namespace ElementalLegion.Shared.Sim
         public float AttackSpeedMultiplier { get; }
         public float RangeMultiplier { get; }
         public ushort StatusMask { get; }
-        internal UnitView(UnitState unit, float maxHealth, double time = 0, bool own = false)
+        internal UnitView(UnitState unit, float maxHealth, ushort statusMask, bool own = false)
         {
             Id = unit.Id; OwnerId = unit.OwnerId; Element = unit.Element; Position = unit.Position;
             Health = unit.Health; MaxHealth = maxHealth; Shield = unit.Shield; Converted = unit.Converted;
@@ -34,13 +34,18 @@ namespace ElementalLegion.Shared.Sim
             Ghost = unit.Ghost;
             SquadId = unit.SquadId; DestinationSquadId = own ? unit.DestinationSquadId : (byte)0; IsReinforcing = unit.IsReinforcing; MovementRevision = unit.MovementRevision;
             IsSquadTransfer = own && unit.IsSquadTransfer;
+            StatusMask = statusMask;
+        }
+
+        internal static ushort ReadStatusMask(UnitState unit, double time)
+        {
             int statuses=0;
             for(int index=0;index<unit.Statuses.Length;index++) if(unit.Statuses[index].Expires>time) statuses|=1<<index;
             if(unit.Haste>0) statuses|=1<<7;
             if(unit.SmokeDebuff<0) statuses|=1<<6;
             if(unit.SteamDebuff<0) statuses|=1<<8;
             if(unit.SandDebuff<0) statuses|=1<<9;
-            StatusMask=(ushort)statuses;
+            return (ushort)statuses;
         }
     }
 

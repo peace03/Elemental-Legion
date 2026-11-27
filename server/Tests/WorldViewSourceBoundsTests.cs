@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Reflection;
 using ElementalLegion.Shared.Sim;
 using Xunit;
 
@@ -6,6 +7,34 @@ namespace ElementalLegion.Tests;
 
 public sealed class WorldViewSourceBoundsTests
 {
+    [Fact]
+    public void CameraContainingAllUnitsKeepsTheCircleRevealAndFitsExactEdgesOnly()
+    {
+        var rules = GameRulesTests.Rules();
+        Vector2 center = new(400), halfSize = rules.CameraVisionHalfSize;
+        Vector2 left = center - new Vector2(halfSize.X, 0), right = center + new Vector2(halfSize.X, 0);
+        var setup = new WorldSetup { CameraVisibility = true };
+        setup.Players.Add(new PlayerSpawn(1, "water", center, center));
+        setup.Units.Add(new UnitSpawn(1, "water", right));
+        setup.Units.Add(new UnitSpawn(-1, "earth", left));
+        var world = new SimulationWorld(rules, setup, 1);
+        var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
+        var view = world.GetView(1);
+        Assert.Equal(2, view.Units.Count);
+        Assert.Equal(1UL, state.Units[1].VisibleTo);
+        Vector2 onlyCircle = right + new Vector2(15, 0);
+        Assert.True(view.CanSeePoint(onlyCircle));
+        Assert.Equal(VisionCellState.Visible, view.Vision.GetState((int)(onlyCircle.X / rules.CellSize), (int)(onlyCircle.Y / rules.CellSize)));
+
+        state.Units[1].Position = new Vector2(MathF.BitDecrement(left.X), left.Y);
+        VisibilitySystem.Refresh(state);
+
+        Assert.True(view.CanSeePoint(left));
+        Assert.False(view.CanSeePoint(state.Units[1].Position));
+        Assert.DoesNotContain(view.Units, unit => unit.OwnerId == -1);
+        Assert.Equal(0UL, state.Units[1].VisibleTo);
+    }
+
     [Fact]
     public void SeparatedSourcesKeepExactCircleBoundariesAndDoNotRevealTheGap()
     {

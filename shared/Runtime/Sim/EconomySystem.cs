@@ -8,8 +8,14 @@ namespace ElementalLegion.Shared.Sim
     /// <summary>사망을 먼저 제거한 뒤 전향·드롭을 확정하고 핵의 지급과 소멸을 처리한다.</summary>
     internal sealed class EconomySystem
     {
+        private const int RefineCoreQueriesAt = 32;
         private readonly List<UnitState> dead = new List<UnitState>();
-        internal void Reserve(int count) { dead.Capacity = Math.Max(dead.Capacity, count); }
+        private readonly List<SpatialGrid.OwnerDistance> collectors = new List<SpatialGrid.OwnerDistance>();
+        internal void Reserve(int count)
+        {
+            dead.Capacity = Math.Max(dead.Capacity, count);
+            collectors.Capacity = Math.Max(collectors.Capacity, count);
+        }
 
         internal void ResolveDeaths(WorldState world, bool fromCombat = true)
         {
@@ -183,25 +189,30 @@ namespace ElementalLegion.Shared.Sim
         internal void TickCores(WorldState world)
         {
             if (world.Cores.Count == 0) return;
+            bool refined = world.Cores.Count >= RefineCoreQueriesAt;
+            if (refined) world.Grid.PrepareTargetSearch(world.Rules);
             Span<int> joined = stackalloc int[world.Rules.MaxPlayers * 4];
             SquadSystem.CountMembers(world, joined, Span<int>.Empty);
+            float radius = world.Rules.CorePickupRadius;
+            float radiusSquared = radius * radius;
             int write = 0;
             for (int read = 0; read < world.Cores.Count; read++)
             {
                 CoreState core = world.Cores[read];
                 if (core.Expires <= world.Time) continue;
                 PlayerState winner = null;
-                float distance = float.PositiveInfinity, radiusSquared = world.Rules.CorePickupRadius * world.Rules.CorePickupRadius;
+                float distance = float.PositiveInfinity;
                 foreach (PlayerState player in world.Players)
                     foreach (SquadState squad in player.Squads)
                         if (squad.Id < 4 && joined[player.Slot * 4 + squad.Id - 1] > 0)
                             Consider(player, Vector2.DistanceSquared(squad.Position, core.Position), core.Amount, radiusSquared,
                                 ref winner, ref distance);
-                world.Grid.Query(core.Position, world.Rules.CorePickupRadius, world.Query);
-                foreach (UnitState unit in world.Query)
-                    if (unit.OwnerId >= 0)
-                        Consider(world.PlayerById[unit.OwnerId], Vector2.DistanceSquared(unit.Position, core.Position), core.Amount, radiusSquared,
-                            ref winner, ref distance);
+                world.Grid.QueryPlayerDistances(core.Position, radius, Math.Min(radiusSquared, distance), refined, collectors);
+                foreach (SpatialGrid.OwnerDistance candidate in collectors)
+                {
+                    if (candidate.Squared > distance || candidate.Squared == distance && winner != null && candidate.Owner >= winner.Id) continue;
+                    Consider(world.PlayerById[candidate.Owner], candidate.Squared, core.Amount, radiusSquared, ref winner, ref distance);
+                }
                 if (winner == null) { world.Cores[write++] = core; continue; }
                 winner.GainCores(core.Amount); world.Metrics.Pickups++;
                 world.Events.Add(new SimEvent(SimEventKind.CorePickedUp, winner.Id, 0, core.Id, core.Position, core.Amount,

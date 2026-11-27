@@ -26,6 +26,9 @@ namespace ElementalLegion.Shared.Sim
         internal readonly List<AreaState> Areas = new List<AreaState>();
         internal readonly List<UnitState> Query = new List<UnitState>();
         internal readonly List<PlayerStanding> Standings = new List<PlayerStanding>();
+        internal readonly Dictionary<int, ulong> PreviousObservedUnits = new Dictionary<int, ulong>();
+        internal readonly Dictionary<int, ulong> PreviousObservedBuildings = new Dictionary<int, ulong>();
+        internal ulong PreviousObservationSlots;
         internal readonly System.Collections.ObjectModel.ReadOnlyCollection<PlayerStanding> StandingView;
         internal readonly SpatialGrid Grid;
         internal readonly WorldMetrics Metrics = new WorldMetrics();
@@ -164,8 +167,6 @@ namespace ElementalLegion.Shared.Sim
         internal long TrainingStartTick, TrainingEndTick, TrainedCount, ConvertedCount, GarrisonArrivals;
         internal long TrainingPausedAtTick = -1;
         internal ulong NextTrainingOrderId = 1;
-        internal readonly HashSet<int> PreviousObservedUnits = new HashSet<int>();
-        internal readonly HashSet<int> PreviousObservedBuildings = new HashSet<int>();
         internal int RallyThroughUnitId;
         internal bool Rallies(UnitState unit) => unit.IsReinforcing;
         internal ulong LastSequence;

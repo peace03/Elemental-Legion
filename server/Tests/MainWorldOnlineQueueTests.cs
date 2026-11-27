@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Threading.Channels;
 using ElementalLegion.Server;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using LiteNetLib.Utils;
 using Xunit;
 
@@ -26,6 +27,58 @@ public sealed class MainWorldOnlineQueueTests
         peer.ReplaceSnapshot(new byte[] { 9 }, new[] { new byte[] { 10 } });
         peer.Send(writer);
         Assert.Equal(GameplayCodec.MaxBytes, peer.PendingBytes);
+    }
+
+    [Fact]
+    public void GameplayChunksKeepTheirBytesAndPositionInTheReliableQueue()
+    {
+        var peer = Peer();
+        var sender = PrepareGameplay();
+        var writer = new NetDataWriter();
+        var expected = new List<byte[]> { new byte[] { 40 } };
+        for (int part = 0; part < sender.ChunkCount; part++)
+        {
+            sender.WriteChunk(writer, part);
+            expected.Add(writer.CopyData());
+        }
+        expected.Add(new byte[] { 41 });
+
+        writer.Reset(); writer.Put((byte)40); peer.Send(writer);
+        var sent = peer.SendGameplay(sender, writer);
+        Assert.Equal(sender.ChunkCount, sent.Count);
+        Assert.Equal(sender.PacketBytes, sent.Bytes);
+        Assert.Equal(Protocol.MaxDatagramBytes, sent.MaxPacket);
+        sender.Commit();
+        writer.Reset(); writer.Put((byte)41); peer.Send(writer);
+        int pending = expected.Sum(packet => packet.Length);
+        foreach (byte[] bytes in expected)
+        {
+            Assert.Equal(pending, peer.PendingBytes);
+            Assert.True(peer.TryTakeOutput(out byte[]? packet, out byte[][]? batch, out bool close));
+            Assert.Null(batch);
+            Assert.False(close);
+            Assert.Equal(bytes, packet);
+            Assert.Equal(pending, peer.PendingBytes);
+            peer.CompleteOutput();
+            pending -= bytes.Length;
+        }
+        Assert.Equal(0, peer.PendingBytes);
+    }
+
+    [Fact]
+    public void GameplayBatchChecksTheLimitAgainstAlreadyPendingData()
+    {
+        var peer = Peer();
+        var sender = PrepareGameplay();
+        var writer = new NetDataWriter();
+        int filled = GameplayCodec.MaxBytes - sender.PacketBytes + 1;
+        writer.Put(new byte[filled]);
+        peer.Send(writer);
+        Assert.False(peer.Disconnected);
+        Assert.Equal(0, peer.SendGameplay(sender, writer).Count);
+        Assert.True(peer.Disconnected);
+        Assert.Equal(filled, peer.PendingBytes);
+        sender.Commit();
     }
 
     [Theory]
@@ -80,6 +133,21 @@ public sealed class MainWorldOnlineQueueTests
     }
 
     private static OnlinePeer Peer() => new(new AccountIdentity(Guid.NewGuid().ToString("N"), "큐 검사"), 0);
+
+    private static GameplayReplicationState PrepareGameplay()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        WorldView view = world.GetView(1);
+        for (ulong sequence = 1; sequence <= 40; sequence++)
+            view.EventBuffer.Add(new SimEvent(SimEventKind.CommandRejected, 1, 0, 0, view.BasePosition,
+                detail: (int)CommandFailure.InsufficientCores, sequence: sequence));
+        var sender = new GameplayReplicationState(rules);
+        sender.Capture(view);
+        sender.Prepare(view, 1);
+        Assert.True(sender.ChunkCount > 1);
+        return sender;
+    }
 
     private sealed class GatedSocket : WebSocket
     {

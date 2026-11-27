@@ -125,6 +125,49 @@ public sealed class M3GameplayTests
         Assert.False(receiver.TryPublish(fog,out _));
     }
 
+    [Fact]
+    public void PreparingAnotherOwnersEventsDoesNotChangeAnUnsentFrame()
+    {
+        var rules = GameRulesTests.Rules();
+        var setup = WorldCoreTests.Setup();
+        setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(500), new Vector2(500)));
+        var world = new SimulationWorld(rules, setup, 1);
+        WorldView first = world.GetView(1), second = world.GetView(2);
+        // 같은 크기의 임시 배열을 다시 사용해도 각 수신자의 결과만 보여야 한다.
+        for (ulong sequence = 1; sequence <= 20; sequence++)
+        {
+            first.EventBuffer.Add(new SimEvent(SimEventKind.CommandRejected, 1, 0, 0, Vector2.Zero,
+                detail: (int)CommandFailure.InsufficientCores, sequence: sequence));
+            second.EventBuffer.Add(new SimEvent(SimEventKind.CommandRejected, 2, 0, 0, Vector2.Zero,
+                detail: (int)CommandFailure.PopulationCap, sequence: sequence + 20));
+        }
+        var firstSender = new GameplayReplicationState(rules);
+        var secondSender = new GameplayReplicationState(rules);
+        firstSender.Capture(first);
+        secondSender.Capture(second);
+        firstSender.Prepare(first, 1);
+        secondSender.Prepare(second, 1);
+
+        using var receiver = new GameplayReplica(rules);
+        receiver.BindPlayer(1);
+        var writer = new NetDataWriter();
+        for (int part = 0; part < firstSender.ChunkCount; part++)
+        {
+            firstSender.WriteChunk(writer, part);
+            Assert.Equal(part == firstSender.ChunkCount - 1, receiver.TryAccept(new NetDataReader(writer.CopyData()), 0));
+        }
+        Assert.True(receiver.TryPublish(Fog(first), out var frame));
+        Assert.Equal(20, frame.Events.Length);
+        for (int i = 0; i < frame.Events.Length; i++)
+        {
+            NetworkEvent item = frame.Events[i];
+            Assert.Equal(1, item.Data.OwnerId);
+            Assert.Equal((int)CommandFailure.InsufficientCores, item.Data.Detail);
+            Assert.Equal((ulong)i + 1, item.Data.Sequence);
+            Assert.Equal((ulong)i + 1, item.Serial);
+        }
+    }
+
     private static FogStateReplica Fog(WorldView view)
     {
         var replica=new FogStateReplica(GameRulesTests.Rules());var sender=new FogReplicationState(GameRulesTests.Rules());sender.Prepare(view);var writer=new NetDataWriter();
