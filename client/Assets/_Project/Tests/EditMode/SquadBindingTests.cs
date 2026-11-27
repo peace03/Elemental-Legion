@@ -82,9 +82,16 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void HeldMovementDoesNotConsumeTransferOrSelection(bool separateKeypad)
+        [TestCase(Key.W, 0, 1, false)]
+        [TestCase(Key.S, 0, -1, false)]
+        [TestCase(Key.A, -1, 0, false)]
+        [TestCase(Key.D, 1, 0, false)]
+        [TestCase(Key.UpArrow, 0, 1, false)]
+        [TestCase(Key.DownArrow, 0, -1, false)]
+        [TestCase(Key.LeftArrow, -1, 0, false)]
+        [TestCase(Key.RightArrow, 1, 0, false)]
+        [TestCase(Key.W, 0, 1, true)]
+        public void HeldMovementDoesNotConsumeTransferOrSelection(Key movementKey, int x, int y, bool separateKeypad)
         {
             var root = new GameObject("Squad shortcuts while moving");
             var fixture = new InputTestFixture();
@@ -102,42 +109,50 @@ namespace ElementalLegion.Client.Tests
                 var controls = new ControlBindings();
                 if (separateKeypad)
                 {
-                    Assert.That(controls.TrySet(ControlBindings.Squad1, Key.Numpad1, out _), Is.True);
-                    Assert.That(controls.TrySet(ControlBindings.Squad2, Key.Numpad2, out _), Is.True);
-                    Assert.That(controls.TrySet(ControlBindings.Squad3, Key.Numpad3, out _), Is.True);
+                    for (int slot = ControlBindings.Squad1; slot <= ControlBindings.AllField; slot++)
+                        Assert.That(controls.TrySet(slot, Key.Numpad1 + (slot - ControlBindings.Squad1), out _), Is.True);
                 }
                 input.Apply(controls);
                 input.Initialize();
                 input.ReadSquadShortcut(true);
-                InputSystem.QueueStateEvent(movementKeyboard, new KeyboardState(Key.W));
+                InputSystem.QueueStateEvent(movementKeyboard, new KeyboardState(movementKey));
                 InputSystem.Update();
-                Assert.That(input.Read(true).Y, Is.Positive);
+                var expected = new System.Numerics.Vector2(x, y);
+                Assert.That(input.Read(true), Is.EqualTo(expected));
 
-                Key start = controls[ControlBindings.Squad1];
-                Key target = controls[ControlBindings.Squad2];
-                NumberKeys(start);
-                NumberKeys(start, target);
-                NumberKeys();
-                if (separateKeypad)
-                    InputSystem.QueueStateEvent(movementKeyboard, new KeyboardState(Key.W, Key.D));
-                InputSystem.Update();
-                var transfer = input.ReadSquadShortcut(true);
-                Assert.That(transfer.FromSquad, Is.EqualTo(1));
-                Assert.That(transfer.TargetSquad, Is.EqualTo(2));
-                Assert.That(transfer.SelectionMask, Is.Zero);
-                Assert.That(input.ReadSquadShortcut(true).SelectionMask, Is.Zero);
-                Assert.That(input.Read(true).Y, Is.Positive);
+                for (byte from = 1; from <= 4; from++)
+                    for (byte to = 1; to <= 4; to++)
+                    {
+                        if (from == to) continue;
+                        Key origin = controls[ControlBindings.Squad1 + from - 1];
+                        Key destination = controls[ControlBindings.Squad1 + to - 1];
+                        NumberKeys(origin);
+                        NumberKeys(origin, destination);
+                        NumberKeys(origin);
+                        NumberKeys();
+                        if (separateKeypad)
+                            InputSystem.QueueStateEvent(movementKeyboard, new KeyboardState(movementKey, Key.D));
+                        InputSystem.Update();
+                        var transfer = input.ReadSquadShortcut(true);
+                        Assert.That((transfer.FromSquad, transfer.TargetSquad, transfer.SelectionMask),
+                            Is.EqualTo((from, to, (byte)0)), $"{movementKey} + {from} → {to}");
+                        Assert.That(input.ReadSquadShortcut(true).SelectionMask, Is.Zero);
+                        Assert.That(System.Numerics.Vector2.Dot(input.Read(true), expected), Is.Positive);
+                    }
 
-                NumberKeys(controls[ControlBindings.Squad3]);
-                NumberKeys();
-                InputSystem.Update();
-                var selection = input.ReadSquadShortcut(true);
-                Assert.That(selection.SelectionMask, Is.EqualTo(4));
-                Assert.That(selection.TargetSquad, Is.Zero);
-                Assert.That(input.Read(true).Y, Is.Positive);
+                for (byte squad = 1; squad <= 5; squad++)
+                {
+                    NumberKeys(controls[ControlBindings.Squad1 + squad - 1]);
+                    NumberKeys();
+                    InputSystem.Update();
+                    var selection = input.ReadSquadShortcut(true);
+                    Assert.That(selection.SelectionMask, Is.EqualTo(squad == 5 ? 7 : 1 << (squad - 1)), $"{movementKey} + {squad}");
+                    Assert.That(selection.TargetSquad, Is.Zero);
+                    Assert.That(System.Numerics.Vector2.Dot(input.Read(true), expected), Is.Positive);
+                }
 
                 void NumberKeys(params Key[] keys) => InputSystem.QueueStateEvent(numberKeyboard,
-                    new KeyboardState(separateKeypad ? keys : keys.Prepend(Key.W).ToArray()));
+                    new KeyboardState(separateKeypad ? keys : keys.Prepend(movementKey).ToArray()));
             }
             finally
             {

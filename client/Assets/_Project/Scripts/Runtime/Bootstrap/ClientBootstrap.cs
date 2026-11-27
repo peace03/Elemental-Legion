@@ -114,7 +114,7 @@ namespace ElementalLegion.Client.Bootstrap
                 hud.PlayUiCue = PlayBattleUiCue;
                 hud.Configure(document,rules);hud.TrainRequested+=Train;
                 hud.TrainingCancelRequested += CancelTraining;
-                hud.SquadSelected += SelectSquad;
+                hud.SquadSelected += HandleSquadButton;
                 hud.RecallRequested += Recall;
                 hud.EvacuationRequested += Evacuate;
                 hud.BuildRequested += Build;
@@ -465,6 +465,22 @@ namespace ElementalLegion.Client.Bootstrap
             // 카메라 추종에는 유닛 스냅샷의 재생 지연을 추가하지 않는다.
             FollowCamera(prediction.FollowsObservation ? prediction.ConfirmedPosition : predicted);
             return renderTick;
+        }
+
+        private void HandleSquadButton(byte mask)
+        {
+            if (GameplayInputBlocked || connection?.State != ConnectionState.Connected) return;
+            // 이동키와 출발 번호가 눌려 있으면 세 번째 키 대신 분대 칸을 눌러 보낼 수 있다.
+            if (input.PendingFromSquad != 0 && input.Read(true) != System.Numerics.Vector2.Zero)
+            {
+                SquadShortcutResult transfer = input.TransferFromHeldSquad(mask);
+                if (transfer.TargetSquad != 0)
+                {
+                    ApplySquadShortcut(transfer);
+                    return;
+                }
+            }
+            SelectSquad(mask);
         }
 
         private void SelectSquad(byte mask)
@@ -1242,7 +1258,7 @@ namespace ElementalLegion.Client.Bootstrap
                 hud.PlayUiCue = null;
                 hud.TrainRequested-=Train;
                 hud.TrainingCancelRequested -= CancelTraining;
-                hud.SquadSelected -= SelectSquad;
+                hud.SquadSelected -= HandleSquadButton;
                 hud.RecallRequested -= Recall;
                 hud.EvacuationRequested -= Evacuate;
                 hud.BuildRequested -= Build;

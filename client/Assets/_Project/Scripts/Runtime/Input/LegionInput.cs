@@ -22,6 +22,7 @@ namespace ElementalLegion.Client.Input
         public ControlBindings Controls { get; private set; }
         public InputActionAsset Actions => actions;
         internal byte PendingFromSquad => squadShortcut.PendingFromSquad;
+        internal SquadShortcutResult TransferFromHeldSquad(byte targetMask) => squadShortcut.TransferTo(targetMask);
 
         public void Initialize()
         {
