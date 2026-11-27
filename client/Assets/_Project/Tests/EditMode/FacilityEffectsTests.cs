@@ -80,7 +80,7 @@ namespace ElementalLegion.Client.Tests
                 void Draw(float health, long ghostEnd, long buildEnd)
                 {
                     var building = new BuildingView(501, 1, kind, new Point(40, 40), 3, health, 100, 0, ghostEnd, buildEnd);
-                    render.Invoke(visuals, new object[] { building, 1, 0f });
+                    render.Invoke(visuals, new object[] { building, 0f });
                 }
             }
             finally { Object.DestroyImmediate(root); }
@@ -135,15 +135,15 @@ namespace ElementalLegion.Client.Tests
                 var buffer = new ParticleSystem.Particle[64];
                 visuals.Play(production);
                 float time = (float)Time.realtimeSinceStartupAsDouble;
-                render.Invoke(visuals, new object[] { time + .25f });
+                render.Invoke(visuals, new object[] { time + .25f, System.Type.Missing });
                 float nearOrigin = AverageDistanceToCollector();
-                render.Invoke(visuals, new object[] { time + .67f });
+                render.Invoke(visuals, new object[] { time + .67f, System.Type.Missing });
                 Assert.That(AverageDistanceToCollector(), Is.GreaterThan(nearOrigin));
                 visuals.Forget(new ObservedEntityId(ObservedEntityKind.Building, collector.Id));
                 Assert.That(particles.particleCount, Is.Zero);
                 Assert.That(visuals.ActiveParticles, Is.Zero);
                 visuals.Play(production);
-                render.Invoke(visuals, new object[] { time + .4f });
+                render.Invoke(visuals, new object[] { time + .4f, System.Type.Missing });
                 Assert.That(particles.particleCount, Is.Zero);
 
                 float AverageDistanceToCollector()

@@ -100,11 +100,11 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(properties, Is.Not.Null);
                 var position = new System.Numerics.Vector2(310, 310);
                 var core = new BuildingView(1, 1, BuildingKind.Base, position, 6, 100, 100, towerElement: -1, ghostEndTick: 0);
-                render.Invoke(visuals, new object[] { core, 1, 1.25f });
+                render.Invoke(visuals, new object[] { core, 1.25f });
                 Assert.That(properties.GetVector("_FacilityRotation"), Is.EqualTo(new Vector4(rotation.x, rotation.y, rotation.z, rotation.w)));
 
                 var shield = new BuildingView(2, 1, BuildingKind.Dome, position, 12, 100, 100, towerElement: -1, ghostEndTick: 0);
-                render.Invoke(visuals, new object[] { shield, 1, 1.25f });
+                render.Invoke(visuals, new object[] { shield, 1.25f });
                 Assert.That(properties.GetVector("_FacilityRotation"), Is.EqualTo(new Vector4(0f, 0f, 0f, 1f)));
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
@@ -144,7 +144,7 @@ namespace ElementalLegion.Client.Tests
                 foreach (var (kind, _, degrees) in angles.Concat(angles))
                 {
                     var building = new BuildingView(1, 1, kind, position, 6, 100, 100, towerElement: -1, ghostEndTick: 0);
-                    render.Invoke(visuals, new object[] { building, 1, 1.25f });
+                    render.Invoke(visuals, new object[] { building, 1.25f });
                     Vector4 actual = properties.GetVector("_FacilityRotation");
                     Quaternion expected = Quaternion.AngleAxis(degrees, axis);
                     Assert.That(Vector4.Distance(actual, new Vector4(expected.x, expected.y, expected.z, expected.w)),
@@ -197,13 +197,13 @@ namespace ElementalLegion.Client.Tests
                     crystalTop = Mathf.Min(model.Height * .5f * visualRadius / model.HorizontalRadius, .94f * visualRadius);
                 }
 
-                render.Invoke(visuals, new object[] { building, 1, 0f });
-                render.Invoke(visuals, new object[] { ghost, 1, 0f });
+                render.Invoke(visuals, new object[] { building, 0f });
+                render.Invoke(visuals, new object[] { ghost, 0f });
                 Assert.That(counts[element], Is.Zero);
 
                 float Clearance(float seconds, int slot)
                 {
-                    render.Invoke(visuals, new object[] { ready, 1, seconds });
+                    render.Invoke(visuals, new object[] { ready, seconds });
                     Assert.That(counts[element], Is.EqualTo(slot + 1), "완공된 위성은 지정 원소를 한 개 표시해야 합니다.");
                     Matrix4x4 pose = bodies[element][slot];
                     var center = new Vector3(position.X, (float)hover.Invoke(visuals, new object[] { position.X, position.Y, seconds }), position.Y);
