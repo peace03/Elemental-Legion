@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $repositoryRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'RelayDiscovery.ps1')
 $work = Join-Path $repositoryRoot '.artifacts/relay-test'
 $save = Join-Path $repositoryRoot '.server-data/relay-test'
 $addressFile = Join-Path $work 'relay-test-url.txt'
@@ -26,6 +27,46 @@ function Start-Child([string]$File, [string]$Arguments, [switch]$CaptureOutput) 
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $CaptureOutput.IsPresent
     return [Diagnostics.Process]::Start($start)
+}
+
+function Update-RegisteredPlayerAddress([string]$ArtifactsRoot, [string]$RegistrationFile, [string]$AddressFile) {
+    if (!(Test-Path -LiteralPath $RegistrationFile -PathType Leaf)) { return }
+
+    $relativePath = ([string](Get-Content -LiteralPath $RegistrationFile -Raw -Encoding UTF8)).Trim()
+    if ($relativePath -notmatch '\A[^/\\:\r\n]+[/\\][^/\\:\r\n]+\.exe\z') {
+        throw '등록 파일에 .artifacts 기준으로 빌드 폴더와 게임 실행 파일 이름을 적으세요.'
+    }
+
+    $artifacts = Get-Item -LiteralPath $ArtifactsRoot
+    $folderName, $playerName = $relativePath -split '[/\\]'
+    $build = Get-Item -LiteralPath (Join-Path $artifacts.FullName $folderName)
+    if (!$build.PSIsContainer -or $build.Parent.FullName -ne $artifacts.FullName) {
+        throw '등록한 빌드 폴더가 .artifacts 바로 아래에 있어야 합니다.'
+    }
+    $player = Get-Item -LiteralPath (Join-Path $build.FullName $playerName)
+    $data = Get-Item -LiteralPath (Join-Path $build.FullName ($player.BaseName + '_Data'))
+    $target = Join-Path $data.FullName 'relay-test-url.txt'
+    $previous = Get-Item -LiteralPath $target -ErrorAction SilentlyContinue
+    if ($player.PSIsContainer -or !$data.PSIsContainer -or
+        !(Test-Path -LiteralPath (Join-Path $build.FullName 'UnityPlayer.dll') -PathType Leaf) -or $previous.PSIsContainer) {
+        throw '등록한 Windows 게임 빌드의 실행 파일, 데이터 폴더와 UnityPlayer.dll을 확인하세요.'
+    }
+    foreach ($item in @($artifacts, $build, $data, $previous)) {
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw '등록한 빌드의 주소 경로에 링크나 연결 지점을 사용할 수 없습니다.'
+        }
+    }
+
+    # 플레이어가 읽는 동안 새 주소가 일부만 저장되는 일이 없도록 같은 폴더에서 교체한다.
+    $staged = Join-Path $data.FullName ('.relay-test-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::Copy($AddressFile, $staged)
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($staged, $target, $true)
+    } finally {
+        [IO.File]::Delete($staged)
+    }
+    Write-Host '등록한 게임 빌드의 중계 주소를 갱신했습니다.'
 }
 
 New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -90,9 +131,28 @@ try {
 
     Set-Content -LiteralPath $pendingFile -Value $url -Encoding Ascii
     Move-Item -LiteralPath $pendingFile -Destination $addressFile
-    Write-Host "인터넷 친구 테스트 준비 완료: $url"
-    Write-Host '이 창을 켜 둔 채 Unity Play 또는 Windows x64 빌드를 실행하세요. 종료하려면 이 창에서 Enter를 누르세요.'
-    Write-Host "기존 테스트 빌드의 주소 갱신 파일: $addressFile"
+    $published = $false
+    $publishFailed = $false
+    try {
+        $published = Publish-RelayDiscoveryAddress -RelayDirectory $work -RelayAddress $url
+    } catch {
+        $publishFailed = $true
+        Write-Warning $_.Exception.Message
+    }
+    try {
+        Update-RegisteredPlayerAddress -ArtifactsRoot (Split-Path $work -Parent) `
+            -RegistrationFile (Join-Path $work 'player-path.txt') -AddressFile $addressFile
+    } catch {
+        Write-Warning "등록한 게임 빌드의 주소를 갱신하지 못했습니다. $($_.Exception.Message)"
+    }
+    if ($publishFailed) {
+        Write-Host '중계기가 실행 중입니다. 친구에게 새 주소를 알리려면 위 오류를 해결한 뒤 5번을 다시 실행하세요.'
+    } else {
+        if ($published) { Write-Host '친구가 받을 중계 주소를 갱신했습니다.' }
+        Write-Host "인터넷 친구 테스트 준비 완료: $url"
+    }
+    Write-Host '플레이하는 동안 이 창을 켜 두세요. 중계기를 종료하려면 Enter를 누르세요.'
+    if (!$published -and !$publishFailed) { Write-Host "테스트 빌드에 복사할 주소 파일: $addressFile" }
     while (!$relay.HasExited -and !$tunnel.HasExited) {
         if (![Console]::IsInputRedirected -and [Console]::KeyAvailable -and [Console]::ReadKey($true).Key -eq [ConsoleKey]::Enter) {
             return

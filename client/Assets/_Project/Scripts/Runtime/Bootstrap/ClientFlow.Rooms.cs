@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ElementalLegion.Client.UI;
@@ -42,10 +41,26 @@ namespace ElementalLegion.Client.Bootstrap
                 var file = new FileInfo(Path.Combine(directory, "relay-test-url.txt"));
                 if (!file.Exists || file.Length > 128) return null;
                 string address = File.ReadAllText(file.FullName).Trim();
-                return Regex.IsMatch(address, @"\Ahttps://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com\z") ? address : null;
+                return RelayDiscovery.IsTestRelayAddress(address) ? address : null;
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+        }
+
+        private async Task<string> ResolveOnlineService(CancellationToken stop)
+        {
+            if (!string.IsNullOrWhiteSpace(onlineServiceUrl)) return onlineServiceUrl;
+            string directory = Application.dataPath;
+            string cloudDirectory = directory;
+#if UNITY_EDITOR
+            string artifacts = Path.Combine(directory, "../../.artifacts");
+            cloudDirectory = Path.Combine(artifacts, "cloud-relay");
+            directory = Path.Combine(artifacts, "relay-test");
+#endif
+            string cloudRelay = RelayDiscovery.ReadCloudRelayUrl(cloudDirectory);
+            if (cloudRelay != null) return cloudRelay;
+            Uri discovery = RelayDiscovery.ReadConfiguration(directory);
+            return discovery == null ? ReadRelayTestUrl() : await RelayDiscovery.Resolve(discovery, stop);
         }
 
         private void NewScreen()
@@ -85,12 +100,21 @@ namespace ElementalLegion.Client.Bootstrap
         private void RefreshRooms()
         {
             if (busy) return;
-            StartCoroutine(RoomRequest(token => new OnlineRoomService(onlineServiceUrl).List(token), rooms =>
+            if (roomCards.Count > 0)
             {
-                var cards = new List<ClientScreen.RoomCard>(rooms.Length);
-                foreach (OnlineRoomService.Room room in rooms)
+                roomCards = Array.Empty<ClientScreen.RoomCard>();
+                ShowBrowser();
+            }
+            StartCoroutine(RoomRequest(async token =>
+            {
+                string serviceUrl = await ResolveOnlineService(token);
+                return new { ServiceUrl = serviceUrl, Rooms = await new OnlineRoomService(serviceUrl).List(token) };
+            }, listing =>
+            {
+                var cards = new List<ClientScreen.RoomCard>(listing.Rooms.Length);
+                foreach (OnlineRoomService.Room room in listing.Rooms)
                     cards.Add(new ClientScreen.RoomCard(room.title, room.count, room.capacity, room.running,
-                        () => OpenOnlineRoom(room), room.persistent, room.passwordRequired));
+                        () => OpenOnlineRoom(listing.ServiceUrl, room), room.persistent, room.passwordRequired));
                 roomCards = cards;
                 ShowBrowser();
             }, "인터넷 방을 불러오는 중…"));
@@ -101,40 +125,41 @@ namespace ElementalLegion.Client.Bootstrap
             if (busy) return;
             StartCoroutine(RoomRequest(async token =>
             {
-                var online = new OnlineRoomService(onlineServiceUrl);
+                string serviceUrl = await ResolveOnlineService(token);
+                var online = new OnlineRoomService(serviceUrl);
                 var hosted = await online.CreateHosted(title, minimum, capacity, password, preferences.Nickname, rules.DataHash, token);
                 LanRoomService.HostedLaunch host = await LanRoomService.LaunchHosted(hosted.LaunchInput,
-                    useTestRelayBuild: onlineServiceUrl == ReadRelayTestUrl(), stop: token);
+                    useTestRelayBuild: serviceUrl == ReadRelayTestUrl(), stop: token);
                 try
                 {
                     var join = await online.Join(hosted.Room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token);
-                    return new JoinTarget { Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted, Host = host };
+                    return new JoinTarget { ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted, Host = host };
                 }
                 catch { host.Dispose(); throw; }
             }, target => StartCoroutine(ConnectToRoom(target)), "방을 만드는 중…"));
         }
 
-        private void OpenOnlineRoom(OnlineRoomService.Room room)
+        private void OpenOnlineRoom(string serviceUrl, OnlineRoomService.Room room)
         {
             if (busy) return;
             if (!room.passwordRequired)
             {
-                JoinOnlineRoom(room, null);
+                JoinOnlineRoom(serviceUrl, room, null);
                 return;
             }
             showingRoomForm = true;
-            screen.BuildRoomPassword(room.title, password => JoinOnlineRoom(room, password), ServerBack);
+            screen.BuildRoomPassword(room.title, password => JoinOnlineRoom(serviceUrl, room, password), ServerBack);
             screen.Focus();
         }
 
-        private void JoinOnlineRoom(OnlineRoomService.Room room, string password)
+        private void JoinOnlineRoom(string serviceUrl, OnlineRoomService.Room room, string password)
         {
             if (busy) return;
             StartCoroutine(RoomRequest(async token =>
             {
-                var join = await new OnlineRoomService(onlineServiceUrl).Join(
+                var join = await new OnlineRoomService(serviceUrl).Join(
                     room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token, password);
-                return new JoinTarget { Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
+                return new JoinTarget { ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
             }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…"));
         }
 
@@ -179,7 +204,7 @@ namespace ElementalLegion.Client.Bootstrap
             screen.SetConnecting(true, "서버에 접속 중…");
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
             pendingConnection = transport;
-            if (target.PlayerHosted) EnableHostMigration(transport);
+            if (target.PlayerHosted) EnableHostMigration(transport, target.ServiceUrl);
             string error = null;
             try
             {
@@ -266,6 +291,7 @@ namespace ElementalLegion.Client.Bootstrap
 
         private sealed class JoinTarget : IDisposable
         {
+            internal string ServiceUrl;
             internal Uri Endpoint;
             internal byte[] Secret;
             internal bool PlayerHosted;

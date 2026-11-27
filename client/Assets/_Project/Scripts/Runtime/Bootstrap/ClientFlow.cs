@@ -97,7 +97,6 @@ namespace ElementalLegion.Client.Bootstrap
             document = new GameDataDocument(gameData.text);
             rules = new GameRules(document);
             network = new NetworkSettings(document);
-            if (!standalone && string.IsNullOrWhiteSpace(onlineServiceUrl)) onlineServiceUrl = ReadRelayTestUrl();
             elementNames = new string[rules.Elements.Count];
             for (int index = 0; index < elementNames.Length; index++)
                 elementNames[index] = (string)document.Root["elements"][index]["displayName"];
