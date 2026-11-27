@@ -9,10 +9,13 @@ using ElementalLegion.Client.UI;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
+using LiteNetLib.Utils;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 using WorldPoint = System.Numerics.Vector2;
@@ -23,6 +26,78 @@ namespace ElementalLegion.Client.Tests
     public sealed class QuickTransferFeedbackTests
     {
         private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        [Test]
+        public void HeldMovementCanSendEverySquadPairWithOneNumberAndAClick()
+        {
+            var fixture = new InputTestFixture();
+            fixture.Setup();
+            var keyboard = InputSystem.AddDevice<Keyboard>();
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            var bootstrap = root.GetComponent<ClientBootstrap>();
+            var input = root.GetComponent<LegionInput>();
+            var hud = root.GetComponentInChildren<CombatHud>(true);
+            var document = new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
+                "Packages/com.elementallegion.shared/Data/gamedata.json").text);
+            var rules = new GameRules(document);
+            using var connection = new ClientConnection(rules, new NetworkSettings(document));
+            var transport = typeof(ClientBootstrap).GetField("connection", Hidden);
+            try
+            {
+                keyboard.MakeCurrent();
+                typeof(ClientBootstrap).GetMethod("OnEnable", Hidden).Invoke(bootstrap, null);
+                typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
+                transport.SetValue(bootstrap, connection);
+                input.Apply(new ControlBindings());
+                input.ReadSquadShortcut(true);
+                var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset");
+                hud.BuildObservatory(new ObservatoryUi(font), rules, root.GetComponent<ElementalVisuals>());
+                var buttons = (Button[])typeof(CombatHud).GetField("squadButtons", Hidden).GetValue(hud);
+                var writer = (NetDataWriter)typeof(ClientConnection).GetField("writer", Hidden).GetValue(connection);
+                var apply = typeof(ClientBootstrap).GetMethod("ApplySquadShortcut", Hidden);
+
+                for (byte from = 1; from <= 4; from++)
+                    for (byte to = 1; to <= 4; to++)
+                    {
+                        if (from == to) continue;
+                        Keys(Key.A, input.Controls[ControlBindings.Squad1 + from - 1]);
+                        Assert.That(input.PendingFromSquad, Is.EqualTo(from));
+                        Assert.That(input.Read(true), Is.EqualTo(-WorldPoint.UnitX));
+                        buttons[to - 1].onClick.Invoke();
+                        Assert.That(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out var transfer), Is.True);
+                        Assert.That((transfer.Kind, transfer.FromSquad, transfer.TargetSquad),
+                            Is.EqualTo((CommandKind.QuickTransfer, from, to)), $"A + {from} → HUD {to}");
+                        Assert.That(bootstrap.SelectedSquads, Is.EqualTo(1));
+                        Keys(Key.A);
+                        Assert.That(input.ReadSquadShortcut(true).SelectionMask, Is.Zero);
+                    }
+
+                Keys(Key.S, Key.Digit2);
+                Keys(Key.S);
+                var select = input.ReadSquadShortcut(true);
+                Assert.That(input.Read(true), Is.EqualTo(-WorldPoint.UnitY));
+                apply.Invoke(bootstrap, new object[] { select });
+                Assert.That(bootstrap.SelectedSquads, Is.EqualTo(2));
+                buttons[2].onClick.Invoke();
+                Assert.That(bootstrap.SelectedSquads, Is.EqualTo(4));
+
+                void Keys(params Key[] pressed)
+                {
+                    InputSystem.QueueStateEvent(keyboard, new KeyboardState(pressed));
+                    InputSystem.Update();
+                }
+            }
+            finally
+            {
+                transport.SetValue(bootstrap, null);
+                var inputAsset = typeof(LegionInput).GetField("instance", Hidden);
+                if (inputAsset.GetValue(input) is InputActionAsset instance) Object.DestroyImmediate(instance);
+                inputAsset.SetValue(input, null);
+                typeof(ClientBootstrap).GetMethod("OnDisable", Hidden).Invoke(bootstrap, null);
+                Object.DestroyImmediate(root);
+                fixture.TearDown();
+            }
+        }
 
         [Test]
         public void OnlyOwnedConfirmedDispatchHighlightsItsOriginalDestination()

@@ -72,8 +72,16 @@ namespace ElementalLegion.Client.Input
                 return default;
             }
             if ((down & other) == 0) return default;
+            return TransferTo(other);
+        }
+
+        internal SquadShortcutResult TransferTo(byte targetKey)
+        {
+            byte from = PendingFromSquad;
+            byte target = SquadId(targetKey);
+            if (from == 0 || target == 0 || from == target) return default;
             sent = true;
-            return new SquadShortcutResult(0, SquadId(sourceKey), SquadId(other));
+            return new SquadShortcutResult(0, from, target);
         }
 
         private void Clear(bool block)
