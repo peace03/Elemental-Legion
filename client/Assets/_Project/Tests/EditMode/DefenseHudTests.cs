@@ -292,9 +292,7 @@ namespace ElementalLegion.Client.Tests
         [Test]
         public void DefenseSoundUsesVarcoClipWithoutSpatialDirection()
         {
-            var audio = root.GetComponent<CombatAudio>();
-            audio.enabled = true;
-            audio.Initialize();
+            var audio = InitializeLegacyAudio();
             audio.DefenseAlert();
             var sources = (AudioSource[])typeof(CombatAudio).GetField("sources",
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(audio);
@@ -309,9 +307,7 @@ namespace ElementalLegion.Client.Tests
         [Test]
         public void SpatialLoopUpdatesAndStopsWithObservation()
         {
-            var audio = root.GetComponent<CombatAudio>();
-            audio.enabled = true;
-            audio.Initialize();
+            var audio = InitializeLegacyAudio();
             var entity = new ObservedEntityId(ObservedEntityKind.Building, 42);
             audio.SetLoop(entity, "collector_running_loop", Vector3.one);
             var loop = root.transform.Find("Battle Loop 0").GetComponent<AudioSource>();
@@ -334,6 +330,17 @@ namespace ElementalLegion.Client.Tests
             audio.Forget(entity);
             Assert.That(loop.clip, Is.Null);
             Assert.That(loop.isPlaying, Is.False);
+        }
+
+        private CombatAudio InitializeLegacyAudio()
+        {
+            var audio = root.GetComponent<CombatAudio>();
+            var settings = new SerializedObject(audio);
+            settings.FindProperty("legacyBattlefieldSounds").boolValue = true;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            audio.enabled = true;
+            audio.Initialize();
+            return audio;
         }
 
         private T Field<T>(string name) => (T)typeof(CombatHud)

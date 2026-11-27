@@ -5128,7 +5128,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2156056342002599539}
-  m_Enabled: 0
+  m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 821b04f319d4fc043ab9da6c2d73280c, type: 3}
   m_Name: 
@@ -5142,6 +5142,8 @@ MonoBehaviour:
   - {fileID: 8300000, guid: 1849c9018bc334c489bd7dfaafe23c77, type: 3}
   - {fileID: 8300000, guid: 2c44649fe1ba8f646807988e9cf2a9ef, type: 3}
   varcoCatalog: {fileID: 11400000, guid: 5abdc96b384a4ef394d11aa1ad89a1e6, type: 2}
+  legacyBattlefieldSounds: 0
+  elementalAttackCatalog: {fileID: 11400000, guid: f94271b1dfd34d843834c3f31f60edee, type: 2}
   maxVoices: 32
   maxLoops: 12
   master: 0.7

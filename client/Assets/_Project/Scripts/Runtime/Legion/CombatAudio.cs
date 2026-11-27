@@ -12,6 +12,8 @@ namespace ElementalLegion.Client.Legion
     {
         [SerializeField, Tooltip("공격·피격·전향·사망·양성·UI·회복 순서의 기본 효과음입니다.")] private AudioClip[] clips;
         [SerializeField, Tooltip("메인 전장에서 사용하는 VARCO 음원 목록입니다.")] private VarcoAudioCatalog varcoCatalog;
+        [SerializeField, Tooltip("기존 전장 효과음과 환경음을 재생합니다.")] private bool legacyBattlefieldSounds = true;
+        [SerializeField, Tooltip("원소별 공격과 확정된 추가 효과에 사용하는 음원 목록입니다.")] private VarcoAudioCatalog elementalAttackCatalog;
         [SerializeField, Range(1, 128), Tooltip("동시 단발 음성 수 상한입니다.")] private int maxVoices = 32;
         [SerializeField, Range(1, 32), Tooltip("동시 공간 반복음 수 상한입니다.")] private int maxLoops = 12;
         [SerializeField, Range(0, 1), Tooltip("전체 음량입니다.")] private float master = .7f;
@@ -46,6 +48,8 @@ namespace ElementalLegion.Client.Legion
         public float Sfx => sfx;
         public float Ui => ui;
         internal VarcoAudioCatalog Catalog => varcoCatalog;
+        internal bool LegacySoundsEnabled => isActiveAndEnabled && legacyBattlefieldSounds;
+        internal bool ElementalAttackSoundsEnabled => isActiveAndEnabled && elementalAttackCatalog != null;
         private ClientPreferences audioPreferences;
 
         internal void ApplyAudioPreferences(ClientPreferences preferences)
@@ -63,11 +67,13 @@ namespace ElementalLegion.Client.Legion
 
         public void Initialize()
         {
-            if (!enabled) return;
-            if (clips == null || clips.Length != 7) throw new InvalidOperationException("CombatAudio 효과음 참조가 없습니다.");
-            foreach (var clip in clips)
-                if (clip == null) throw new InvalidOperationException("효과음 파일이 없습니다.");
-            if (sources != null && sources.Length > 0 && loopEntities != null && loopEntities.Length > 0) return;
+            if (sources != null || (!LegacySoundsEnabled && !ElementalAttackSoundsEnabled)) return;
+            if (LegacySoundsEnabled)
+            {
+                if (clips == null || clips.Length != 7) throw new InvalidOperationException("CombatAudio 효과음 참조가 없습니다.");
+                foreach (var clip in clips)
+                    if (clip == null) throw new InvalidOperationException("효과음 파일이 없습니다.");
+            }
             sources = new AudioSource[Mathf.Clamp(maxVoices, 1, 128)];
             userInterface = new bool[sources.Length];
             entities = new ObservedEntityId[sources.Length];
@@ -106,6 +112,7 @@ namespace ElementalLegion.Client.Legion
 
         public void Play(SimEventKind kind, Vector3 point, ObservedEntityId entity = default)
         {
+            if (!LegacySoundsEnabled) return;
             (int fallback, string cue) = kind switch
             {
                 SimEventKind.Attack => (0, "unit_basic_ranged_attack_launched"),
@@ -124,10 +131,24 @@ namespace ElementalLegion.Client.Legion
             PlayClip(clip ?? clips?[fallback], point, false, entity, pitch);
         }
 
-        public void Click() => PlayClip(varcoCatalog?.Find("menu_button_click") ?? clips?[5], Vector3.zero, true);
-        internal bool PlayUi(string cue) => PlayClip(varcoCatalog?.Find(cue), Vector3.zero, true);
+        public void Click()
+        {
+            if (LegacySoundsEnabled) PlayClip(varcoCatalog?.Find("menu_button_click") ?? clips?[5], Vector3.zero, true);
+        }
+
+        internal bool PlayUi(string cue) => LegacySoundsEnabled && PlayClip(varcoCatalog?.Find(cue), Vector3.zero, true);
         internal bool PlayWorld(string cue, Vector3 point, ObservedEntityId entity = default) =>
-            PlayClip(varcoCatalog?.Find(cue), point, false, entity);
+            LegacySoundsEnabled && PlayClip(varcoCatalog?.Find(cue), point, false, entity);
+        internal bool PlayElementalAttack(string cue, Vector3 point, ObservedEntityId entity)
+        {
+            if (!ElementalAttackSoundsEnabled) return false;
+            // 전장 초기화가 이 컴포넌트의 활성화보다 빨랐다면 첫 공격에서 풀이 준비된다.
+            if (sources == null) Initialize();
+            // 들리지 않는 원소가 가까운 원소의 단발음 슬롯을 차지하지 않게 한다.
+            if (listener != null && listener.isActiveAndEnabled &&
+                (point - listener.transform.position).sqrMagnitude >= maxDistance * maxDistance) return false;
+            return PlayClip(elementalAttackCatalog.Find(cue), point, false, entity);
+        }
 
         internal void StopCue(string cue)
         {
@@ -164,7 +185,7 @@ namespace ElementalLegion.Client.Legion
         /// <summary>공격자와 무관하게 소유자에게 들리는 우선순위가 높은 경보다.</summary>
         internal void DefenseAlert()
         {
-            if (sources == null || masterMute || uiMute || Time.realtimeSinceStartupAsDouble < nextDefenseAlert) return;
+            if (!LegacySoundsEnabled || sources == null || masterMute || uiMute || Time.realtimeSinceStartupAsDouble < nextDefenseAlert) return;
             int chosen = -1;
             for (int index = 0; index < sources.Length; index++)
             {
@@ -193,6 +214,7 @@ namespace ElementalLegion.Client.Legion
 
         private void SetBed(ref AudioSource source, string cue, string sourceName, float gain, int channel)
         {
+            if (!LegacySoundsEnabled) return;
             AudioClip clip = varcoCatalog?.Find(cue);
             if (source == null && clip != null && sources != null) source = CreateSource(sourceName, true);
             if (source == null || source.clip == clip) return;
@@ -206,7 +228,7 @@ namespace ElementalLegion.Client.Legion
 
         internal void SetLoop(ObservedEntityId key, string cue, Vector3 point)
         {
-            if (loopSources == null || key.Id == 0) return;
+            if (!LegacySoundsEnabled || loopSources == null || key.Id == 0) return;
             AudioClip clip = varcoCatalog?.Find(cue);
             if (clip == null) return;
             bool hasListener = listener != null && listener.isActiveAndEnabled;

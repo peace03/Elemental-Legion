@@ -78,7 +78,7 @@ namespace ElementalLegion.Client.Bootstrap
         private double rallyTimeout, rallyNoticeUntil;
         private string rallyNotice;
         internal bool Ready => ready;
-        internal bool BattlefieldAudioEnabled => audioPool != null && audioPool.enabled;
+        internal bool BattlefieldAudioEnabled => audioPool != null && audioPool.LegacySoundsEnabled;
         internal ConnectionState State => displayedState;
         internal bool CanShowDashboard => State == ConnectionState.Connected && connection?.IsMigrating == false && !OpeningHidesBattlefieldUi;
         internal Vector4 DashboardHudInsets => hud.DashboardHudInsets;
@@ -1045,6 +1045,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (hud.Map != null) hud.Map.ObserveGameplay(frame);
             visuals.Observe(frame);if(frame.SpatialReady)prediction.SetBuildings(frame.Buildings);
             bool unitObservationChanged = false;
+            bool playElementalAudio = !OpeningHidesBattlefieldUi && !connection.IsMigrating;
             foreach(NetworkEvent entry in frame.Events)
             {
                 SimEvent data=entry.Data;
@@ -1181,7 +1182,7 @@ namespace ElementalLegion.Client.Bootstrap
                     unitObservationChanged = true;
                 }
                 // 구출의 전향 이력과 분대는 사건으로 추측하지 않고 최신 NetworkUnit 관측을 유지한다.
-                if (frame.SpatialReady) visuals.Play(entry);
+                if (frame.SpatialReady) visuals.Play(entry, playElementalAudio);
             }
             if (unitObservationChanged) ObserveBattleMusicSight();
             RefreshMapUnits();

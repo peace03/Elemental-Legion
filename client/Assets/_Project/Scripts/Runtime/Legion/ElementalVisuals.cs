@@ -706,7 +706,9 @@ namespace ElementalLegion.Client.Legion
             return properties;
         }
 
-        public void Play(NetworkEvent entry)
+        public void Play(NetworkEvent entry) => Play(entry, true);
+
+        internal void Play(NetworkEvent entry, bool playElementalAudio)
         {
             SimEvent data = entry.Data;
             // 시야 밖 핵의 획득량만 전달된 경우 전장에 효과나 소리를 재생하지 않는다.
@@ -726,7 +728,7 @@ namespace ElementalLegion.Client.Legion
             if (IsOutcome(data.Kind))
             {
                 EmitOutcome(data.Kind, point, entity, source, ownerColors.Get(data.OwnerId));
-                PlayCombatCue(data, point, entity, source);
+                PlayCombatCue(entry, point, entity, source, playElementalAudio);
                 return;
             }
             ElementArtProfile profile=profiles[data.Element>=0&&data.Element<profiles.Length?data.Element:lightIndex];
@@ -743,7 +745,7 @@ namespace ElementalLegion.Client.Legion
             }
             else if (!queuedAction) Emit(profile,point,amount,critical,entity,velocity,profile.Lifetime,
                 material,reaction:data.Kind==SimEventKind.Reaction?data.Detail:-1,cue:data.Kind,source:source);
-            PlayCombatCue(data, point, entity, source);
+            PlayCombatCue(entry, point, entity, source, playElementalAudio);
         }
 
         private void EmitAttackParticles(ElementArtProfile profile, Vector3 start, Vector3 point, ObservedEntityId target,
@@ -1003,6 +1005,7 @@ namespace ElementalLegion.Client.Legion
         }
         public void Clear()
         {
+            ClearElementalAttackCues();
             renderedUnitCount = 0;
             squadBadgeMask = 0;
             ClearUnitActions();

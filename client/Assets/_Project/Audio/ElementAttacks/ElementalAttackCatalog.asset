@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a0e1f33798648b941a860ce030eaa80d, type: 3}
+  m_Name: ElementalAttackCatalog
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.VarcoAudioCatalog
+  clips:
+  - {fileID: 8300000, guid: 71373d996baed844b85f939823b5f8ee, type: 3}
+  - {fileID: 8300000, guid: 87055f9c3cf05624684c50b85cc5dbfc, type: 3}
+  - {fileID: 8300000, guid: 78b75f1781167f24abde4ed51c5941c9, type: 3}
+  - {fileID: 8300000, guid: 01ed15b8c68210641aac0cffee300e97, type: 3}
+  - {fileID: 8300000, guid: b690c6ad31775f248b6bb3507d575cf5, type: 3}
+  - {fileID: 8300000, guid: 2217b99ded1bfda4cbf8b1f01641b50f, type: 3}
+  - {fileID: 8300000, guid: cf78180eb714e5d47acc1bf13f4eaa16, type: 3}
+  - {fileID: 8300000, guid: 2acb2bf1a0fdaeb47ad8b99458768851, type: 3}
+  - {fileID: 8300000, guid: baaf356e1b26b7143aeb8750290bb723, type: 3}
+  - {fileID: 8300000, guid: 476907402a4b3e846baa7b1406f39be6, type: 3}
+  - {fileID: 8300000, guid: e221910ab2a7a9e4ea37a8a4ceab28c7, type: 3}
+  - {fileID: 8300000, guid: d8edaf51412c44146af0e30781a329e9, type: 3}
+  - {fileID: 8300000, guid: d142d171e46fb704cb33eaf9db034caf, type: 3}
+  - {fileID: 8300000, guid: ffa317374ac12c04dbc8daa05f1b79a6, type: 3}
+  - {fileID: 8300000, guid: 16b33951c287f4c48b510f44d03cae7f, type: 3}
+  - {fileID: 8300000, guid: 6c4ddb22daa8c4b4e8afa240c5a29214, type: 3}
+  - {fileID: 8300000, guid: 5c197d3c7f79eef4087f2a8841722911, type: 3}
+  - {fileID: 8300000, guid: 8995bc0bccd7f0845bf72ae8824a837a, type: 3}
+  - {fileID: 8300000, guid: ba6d1624df1b7f944bdf15721c08c568, type: 3}
+  - {fileID: 8300000, guid: f2cfd4b5090d40845b43ed514a503258, type: 3}

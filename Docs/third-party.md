@@ -142,6 +142,7 @@ npm.cmd --prefix client/Tools/PixelFX run render -- ice/frost-nova --sheet --no-
 
 - NC AI의 [VARCO Sound MCP](https://sound.varco.ai/en)로 [사운드 생성 프롬프트 115개](Art/sound-generation-prompts.md)를 실행했다. 효과음·배경음은 텍스트 효과음 생성, 음악은 보컬을 끈 음악 생성으로 요청했다. 공식 안내에 따르면 결과물의 상업 이용과 권리 범위는 요금제에 따라 달라질 수 있다. [MCP 출시 안내](https://sound.varco.ai/ko/blog/261109-releasenote)
 - `client/Assets/_Project/Audio/VARCO/`에는 원본 샘플레이트와 채널을 유지한 16비트 PCM WAV를 저장했다. 재생 상황에 맞춰 길이와 시작·끝을 다듬었다. 음악 원본은 MP3로 받아 필요한 구간을 WAV로 변환했다.
+- 2026-11-27에 같은 VARCO Sound MCP로 원소별 기본 공격음 14개와 추가 효과음 6개를 제작했다. 재생용 48kHz 모노 16비트 PCM WAV는 `client/Assets/_Project/Audio/ElementAttacks/`에 저장했다. [원소별 공격 효과음](Plans/2026-11-27-elemental-attack-sounds.md)
 
 ## Button Sounds 클릭음 (2026-11-26)
 
