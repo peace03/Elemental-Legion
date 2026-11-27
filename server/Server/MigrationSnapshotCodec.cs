@@ -103,6 +103,10 @@ internal static class MigrationSnapshotCodec
             }
         }
         ChatRouter.ValidateMigration(snapshot.Chat, snapshot.NextPlayerId);
+        if (snapshot.LobbyChat == null || snapshot.LobbyChat.Length > M5Protocol.LobbyChatHistoryLimit ||
+            snapshot.World != null && snapshot.LobbyChat.Length != 0 || snapshot.LobbyChat.Any(message => message == null ||
+                !PlayerNickname.IsValid(message.Nickname) || !M5Protocol.IsSafeText(message.Text, M5Protocol.MaxChatLength)))
+            throw new InvalidDataException("승계 대기실 채팅 기록이 잘못됐습니다.");
     }
 
     internal static int[] ResolveColors(HostMigrationSnapshot snapshot)

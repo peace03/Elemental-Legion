@@ -72,10 +72,18 @@ namespace ElementalLegion.Shared.Net
         { Id = id; OwnerId = ownerId; Nickname = nickname; Global = global; AnchorId = anchorId; Text = text; }
     }
 
+    public readonly struct LobbyChatMessage
+    {
+        public string Nickname { get; }
+        public string Text { get; }
+
+        public LobbyChatMessage(string nickname, string text) { Nickname = nickname; Text = text; }
+    }
+
     /// <summary>대기실, LAN 검색과 채팅의 크기와 입력 범위를 검증한다.</summary>
     public static class M5Protocol
     {
-        public const int TitleLimit = 32, ReportLimit = 100, MaxChatLength = 200;
+        public const int TitleLimit = 32, ReportLimit = 100, MaxChatLength = 200, LobbyChatHistoryLimit = 20;
         public const byte ChatChannel = 3;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -142,6 +150,52 @@ namespace ElementalLegion.Shared.Net
             if (!HasKind(reader, PacketKind.ChatReport) || reader.AvailableBytes < 8) return false;
             id = reader.GetULong();
             return id != 0 && ReadText(reader, ReportLimit, out reason) && reader.AvailableBytes == 0;
+        }
+
+        public static void WriteLobbyChatSend(NetDataWriter writer, string text)
+        {
+            if (!IsSafeText(text, MaxChatLength)) throw new ArgumentException("채팅 문장이 잘못됐습니다.", nameof(text));
+            writer.Reset(); writer.Put((byte)PacketKind.LobbyChatSend); writer.Put(text.Trim());
+        }
+
+        public static bool TryReadLobbyChatSend(NetDataReader reader, NetworkSettings settings, out string text)
+        {
+            text = string.Empty;
+            if (!HasKind(reader, PacketKind.LobbyChatSend) || !ReadText(reader, settings.ChatMaxLength, out string value) ||
+                reader.AvailableBytes != 0) return false;
+            text = value.Trim();
+            return true;
+        }
+
+        public static void WriteLobbyChatMessage(NetDataWriter writer, LobbyChatMessage message)
+        {
+            if (!PlayerNickname.IsValid(message.Nickname) || !IsSafeText(message.Text, MaxChatLength))
+                throw new ArgumentException("대기실 채팅 메시지가 잘못됐습니다.", nameof(message));
+            writer.Reset(); writer.Put((byte)PacketKind.LobbyChatMessage); writer.Put(message.Nickname); writer.Put(message.Text);
+        }
+
+        public static bool TryReadLobbyChatMessage(NetDataReader reader, NetworkSettings settings, out LobbyChatMessage message)
+        {
+            message = default;
+            if (!HasKind(reader, PacketKind.LobbyChatMessage) || !Protocol.TryReadNickname(reader, out string nickname) ||
+                !ReadText(reader, settings.ChatMaxLength, out string text) || reader.AvailableBytes != 0) return false;
+            message = new LobbyChatMessage(nickname, text);
+            return true;
+        }
+
+        // 신뢰 채널에서 개수 뒤에 메시지를 한 줄씩 보내 1024B 프레임 상한을 지킨다.
+        public static void WriteLobbyChatHistory(NetDataWriter writer, int count)
+        {
+            if (count < 0 || count > LobbyChatHistoryLimit) throw new ArgumentOutOfRangeException(nameof(count));
+            writer.Reset(); writer.Put((byte)PacketKind.LobbyChatHistory); writer.Put((byte)count);
+        }
+
+        public static bool TryReadLobbyChatHistory(NetDataReader reader, out int count)
+        {
+            count = 0;
+            if (!HasKind(reader, PacketKind.LobbyChatHistory) || reader.AvailableBytes != 1) return false;
+            count = reader.GetByte();
+            return count <= LobbyChatHistoryLimit;
         }
 
         public static void WriteLobbyState(NetDataWriter writer, string title, int selfIndex, int minimum, int capacity,

@@ -57,6 +57,7 @@ internal sealed class OnlineRooms : BackgroundService
         public bool? PendingOpeningEnabled { get; set; }
         public MatchOpening Opening { get; } = new();
         public ChatRouter Chat { get; } = new(settings);
+        public LobbyChat LobbyChat { get; } = new(settings);
         public Task<bool> SaveTask { get; set; } = Task.FromResult(true);
         public long NextCheckpointTick { get; set; }
         public bool Closing { get; set; }
@@ -185,6 +186,7 @@ internal sealed class OnlineRooms : BackgroundService
                     active, snapshot.Players.Values.ToArray(), aiMatch: snapshot.AiCount > 0);
             }
             room.Chat.RestoreMigration(snapshot.Chat);
+            room.LobbyChat.Restore(snapshot.LobbyChat);
             rooms.Add(room.Id, room);
         }
     }
@@ -414,7 +416,11 @@ internal sealed class OnlineRooms : BackgroundService
         else room.Peers.Add(peer);
         room.RestoredPeers.Remove(account.Id);
         connected.Add(account.Id, peer);
-        if (room.World == null) BroadcastLobby(room);
+        if (room.World == null)
+        {
+            BroadcastLobby(room);
+            room.LobbyChat.SendHistory(writer, peer.Send);
+        }
         return peer;
     }
 
@@ -581,7 +587,8 @@ internal sealed class OnlineRooms : BackgroundService
                         .Concat(room.RestoredPeers.Where(room.MigratedMembers.ContainsKey).Select(account => room.MigratedMembers[account]))
                         .DistinctBy(member => member.AccountId).ToArray(),
                     Players = new(room.Players, StringComparer.Ordinal), World = room.World?.World.CaptureMigrationState(),
-                    Ai = room.World?.CaptureAiMigration() ?? [], Chat = room.Chat.CaptureMigration()
+                    Ai = room.World?.CaptureAiMigration() ?? [], Chat = room.Chat.CaptureMigration(),
+                    LobbyChat = room.LobbyChat.Capture()
                 };
                 request.Completion.TrySetResult(snapshot);
             }
@@ -624,6 +631,15 @@ internal sealed class OnlineRooms : BackgroundService
     {
         var reader = new NetDataReader(packet);
         PacketKind kind = (PacketKind)packet[0];
+        if (kind == PacketKind.LobbyChatSend)
+        {
+            if (room.World != null || !room.LobbyChat.TryReceive(reader, peer.Account.Nickname, ref peer.LastLobbyChatAt,
+                Environment.TickCount64, out var message)) return;
+            M5Protocol.WriteLobbyChatMessage(writer, message);
+            foreach (OnlinePeer recipient in room.Peers)
+                if (!recipient.Disconnected) recipient.Send(writer);
+            return;
+        }
         if (room.World == null || kind is PacketKind.LobbyStart or PacketKind.LobbyReady or PacketKind.LobbyAiCount or PacketKind.LobbyAiDifficulty or PacketKind.LobbyColor or PacketKind.LobbyOpening)
         {
             if (room.World != null) { SendLobbyError(peer, LobbyError.InvalidState); return; }
@@ -764,6 +780,7 @@ internal sealed class OnlineRooms : BackgroundService
         if (world.AddAiOpponents(room.AiCount, hostElement, room.AiDifficulties, room.AiColorIds) != JoinFailure.None) return false;
         room.Players = players;
         room.World = world;
+        room.LobbyChat.Clear();
         if (room.OpeningEnabled)
         {
             room.Opening.Begin(players.Values, OpeningClock());

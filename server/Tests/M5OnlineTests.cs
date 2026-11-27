@@ -72,6 +72,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             string host = (await Post("/accounts", new { nickname = "같은이름" })).GetProperty("token").GetString()!;
             string guest = (await Post("/accounts", new { nickname = "같은이름" })).GetProperty("token").GetString()!;
             string other = (await Post("/accounts", new { nickname = "같은이름" })).GetProperty("token").GetString()!;
+            string outsider = (await Post("/accounts", new { nickname = "다른 방장" })).GetProperty("token").GetString()!;
             Assert.Equal("invalidPassword", (await Post("/hosted-rooms", new
             {
                 title = "비밀번호 형식 오류", minimumPlayers = 2, capacity = 2, password = "１２３４",
@@ -80,7 +81,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             Assert.Equal("invalidRoom", (await Post("/rooms", new { title = "인원 오류", minimumPlayers = 0, capacity = 2 }, host,
                 HttpStatusCode.BadRequest)).GetProperty("error").GetString());
             string roomId = (await Post("/rooms", new { title = "테스트 방", minimumPlayers = 2, capacity = 2 }, host)).GetProperty("id").GetString()!;
-            string otherRoom = (await Post("/rooms", new { title = "다른 방", minimumPlayers = 2, capacity = 2 }, other)).GetProperty("id").GetString()!;
+            string otherRoom = (await Post("/rooms", new { title = "다른 방", minimumPlayers = 2, capacity = 2 }, outsider)).GetProperty("id").GetString()!;
             string ticketPath = $"/rooms/{roomId}/tickets";
             var version = new { version = Protocol.Version, dataHash = rules.DataHash };
             byte[] hostTicket = await Ticket(host);
@@ -92,8 +93,21 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
 
             using ClientWebSocket hostSocket = await Connect(hostTicket, roomId);
             await ReadUntil(hostSocket, PacketKind.LobbyState);
+            await ExpectLobbyHistory(hostSocket, 0);
             await Send(hostSocket, [(byte)PacketKind.LobbyStart]);
             Assert.Equal(2, (await ReadUntil(hostSocket, PacketKind.LobbyError))[1]);
+            byte[] outsideTicket = Convert.FromHexString((await Post($"/rooms/{otherRoom}/tickets", version, outsider)).GetProperty("ticket").GetString()!);
+            using ClientWebSocket outsideRoom = await Connect(outsideTicket, otherRoom);
+            await ReadUntil(outsideRoom, PacketKind.LobbyState);
+            await ExpectLobbyHistory(outsideRoom, 0);
+            var lobbyChat = new NetDataWriter();
+            M5Protocol.WriteLobbyChatSend(lobbyChat, "먼저 도착한 사람의 메시지");
+            await Send(hostSocket, lobbyChat.CopyData());
+            await ExpectLobbyMessage(hostSocket, "같은이름", "먼저 도착한 사람의 메시지");
+            M5Protocol.WriteLobbyChatSend(lobbyChat, "다른 방의 메시지");
+            await Send(outsideRoom, lobbyChat.CopyData());
+            await ExpectLobbyMessage(outsideRoom, "다른 방장", "다른 방의 메시지");
+            await outsideRoom.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, cancellation);
 
             byte[] expiredTicket = await Ticket(guest);
             time.Advance(TimeSpan.FromSeconds(31));
@@ -105,6 +119,12 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
 
             using ClientWebSocket guestSocket = await Connect(await Ticket(guest), roomId);
             await ReadUntil(guestSocket, PacketKind.LobbyState);
+            await ExpectLobbyHistory(guestSocket, 1);
+            await ExpectLobbyMessage(guestSocket, "같은이름", "먼저 도착한 사람의 메시지");
+            M5Protocol.WriteLobbyChatSend(lobbyChat, "늦게 도착한 사람의 메시지");
+            await Send(guestSocket, lobbyChat.CopyData());
+            await ExpectLobbyMessage(guestSocket, "같은이름", "늦게 도착한 사람의 메시지");
+            await ExpectLobbyMessage(hostSocket, "같은이름", "늦게 도착한 사람의 메시지");
             await Send(guestSocket, [43, 1, 0, 0, 0, 1, 0]); // 이전 정착 선택 메시지
             Assert.Equal((byte)LobbyError.InvalidPacket, (await ReadUntil(guestSocket, PacketKind.LobbyError))[1]);
             await Send(guestSocket, [(byte)PacketKind.LobbyStart]);
@@ -135,6 +155,7 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             using (ClientWebSocket oversized = await Connect(oversizedTicket, malformedRoom))
             {
                 await ReadUntil(oversized, PacketKind.LobbyState);
+                await ExpectLobbyHistory(oversized, 0);
                 await oversized.SendAsync(new ArraySegment<byte>(new byte[700]), WebSocketMessageType.Binary, false, cancellation);
                 await oversized.SendAsync(new ArraySegment<byte>(new byte[333]), WebSocketMessageType.Binary, true, cancellation);
                 var closed = await oversized.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), cancellation);
@@ -271,6 +292,21 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
 
             async Task Send(ClientWebSocket socket, byte[] bytes) =>
                 await socket.SendAsync(OnlineFrame.Wrap(0, bytes).AsMemory(), WebSocketMessageType.Binary, true, cancellation);
+
+            async Task ExpectLobbyHistory(ClientWebSocket socket, int expected)
+            {
+                byte[] packet = await ReadUntil(socket, PacketKind.LobbyChatHistory);
+                Assert.True(M5Protocol.TryReadLobbyChatHistory(new NetDataReader(packet), out int count));
+                Assert.Equal(expected, count);
+            }
+
+            async Task ExpectLobbyMessage(ClientWebSocket socket, string nickname, string text)
+            {
+                byte[] packet = await ReadUntil(socket, PacketKind.LobbyChatMessage);
+                Assert.True(M5Protocol.TryReadLobbyChatMessage(new NetDataReader(packet), settings, out LobbyChatMessage received));
+                Assert.Equal(nickname, received.Nickname);
+                Assert.Equal(text, received.Text);
+            }
 
             async Task<byte[]> ReadUntil(ClientWebSocket socket, PacketKind kind, Action<int>? received = null)
             {

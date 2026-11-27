@@ -99,6 +99,15 @@ public sealed class HostMigrationIntegrationTests
 
         int hostId = -1, guestId = -1;
         byte layout = mainMap ? WorldMapLayout.CurrentVersion : (byte)0;
+        const string lobbyMessage = "방장 교체 전 메시지";
+        if (!inGame && !crash)
+        {
+            M5Protocol.WriteLobbyChatSend(writer, lobbyMessage);
+            await host.Send(writer.CopyData());
+            Assert.True(M5Protocol.TryReadLobbyChatMessage(new NetDataReader(await guest.Read(PacketKind.LobbyChatMessage, 1)),
+                fixture.Settings, out var message));
+            Assert.Equal(lobbyMessage, message.Text);
+        }
         if (inGame)
         {
             await host.Send([(byte)PacketKind.LobbyReady, (byte)fixture.Element, 1]);
@@ -140,6 +149,15 @@ public sealed class HostMigrationIntegrationTests
         else
         {
             LobbyState lobby = await guest.Lobby(state => state.Members.Length == (crash ? 2 : 1), 2);
+            if (!crash)
+            {
+                Assert.True(M5Protocol.TryReadLobbyChatHistory(new NetDataReader(await guest.Read(PacketKind.LobbyChatHistory, 2)), out int count));
+                Assert.Equal(1, count);
+                Assert.True(M5Protocol.TryReadLobbyChatMessage(new NetDataReader(await guest.Read(PacketKind.LobbyChatMessage, 2)),
+                    fixture.Settings, out var restoredMessage));
+                Assert.Equal("방장", restoredMessage.Nickname);
+                Assert.Equal(lobbyMessage, restoredMessage.Text);
+            }
             if (crash)
             {
                 // 강제 종료는 마지막 백업 이후의 준비·AI 설정을 되돌릴 수 있다. 현재 접속자는 유지한다.

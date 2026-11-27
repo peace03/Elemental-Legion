@@ -478,7 +478,8 @@ namespace ElementalLegion.Client.Bootstrap
             if (controls == null) return;
             UpdateMenuMusicFade(Time.unscaledDeltaTime);
             bool menuPressed = controls.Pressed(ControlBindings.Menu);
-            bool cancelPressed = menuPressed || Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+            bool escapePressed = Keyboard.current?.escapeKey.wasPressedThisFrame == true;
+            bool cancelPressed = menuPressed || escapePressed;
             // 씬을 읽는 동안 키를 다시 눌러도 이전 열기 요청은 취소 상태로 둔다.
             if (openingDashboard && (!CanFinishDashboard || cancelPressed)) CancelPendingDashboard();
             else if (DashboardKeyReleased) dashboardCloseRequested = true;
@@ -524,6 +525,7 @@ namespace ElementalLegion.Client.Bootstrap
                     controls.Pressed(ControlBindings.Dashboard)) OpenDashboard(game.DashboardScreenCenter, true);
                 return;
             }
+            if (joining && screen?.ConsumeLobbyChatCancel(escapePressed) == true) return;
             if (joining && menuPressed)
             {
                 PlayMenuCue("menu_cancel_back");
