@@ -611,6 +611,46 @@ namespace ElementalLegion.Client.Tests
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MovingSquadCameraKeepsTheBurstOnItsIntendedScreenPath(bool orthographic)
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            try
+            {
+                var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                var rig = preview.GetComponent<LegionCamera>();
+                var view = rig.View;
+                view.aspect = 16f / 9f;
+                view.orthographic = orthographic;
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                var ground = new Plane(Vector3.up, Vector3.zero);
+                float framing = new SerializedObject(preview).FindProperty("burstFraming").floatValue;
+                foreach (var map in new[] { rules.ForRoom(2), rules })
+                {
+                    rig.ConfigureVision(map);
+                    preview.ConfigureWorldSize(map.MapSize);
+                    var origin = preview.OpeningOrigin;
+                    var center = new Vector3(origin.x, 0, origin.z);
+                    for (int step = 0; step < 120; step++)
+                    {
+                        var follow = new System.Numerics.Vector2(center.x + step * .065f, center.z + step * .095f);
+                        rig.SnapFollow(follow, follow);
+                        var axis = new Ray(view.transform.position, view.transform.forward);
+                        Assert.That(ground.Raycast(axis, out float distance), Is.True);
+                        float inset = MapTestSpacePreview.ReadViewSize(view) * Mathf.Min(1f, view.aspect) * framing / map.MapSize;
+                        Vector3 expected = view.WorldToViewportPoint(Vector3.Lerp(axis.GetPoint(distance), center, inset));
+                        Vector2 offset = preview.CaptureFrame(view).BurstImageOffset;
+                        Vector3 actual = view.WorldToViewportPoint(origin + new Vector3(offset.x, 0, offset.y));
+                        Assert.That(Mathf.Abs(actual.x - expected.x), Is.LessThan(.000025f), $"맵 {map.MapSize}m 이동 프레임 {step}");
+                        Assert.That(Mathf.Abs(actual.y - expected.y), Is.LessThan(.000025f), $"맵 {map.MapSize}m 이동 프레임 {step}");
+                    }
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
         [Test]
         public void BurstAndDustRecoverThePreOpeningBrightness()
         {

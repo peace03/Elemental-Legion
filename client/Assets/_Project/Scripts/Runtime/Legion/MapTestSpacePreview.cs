@@ -342,7 +342,10 @@ namespace ElementalLegion.Client.Legion
             float halfHeight = camera.orthographic ? camera.orthographicSize : focusDistance * ViewSlope(camera);
             float framing = halfHeight * Mathf.Min(1f, camera.aspect) * burstFraming / worldSize;
             Vector3 aim = Vector3.Lerp(focus, new Vector3(origin.x, 0, origin.z), framing);
-            Ray ray = camera.ViewportPointToRay(camera.WorldToViewportPoint(aim));
+            // 화면 좌표를 거쳐 광선을 복원하면 먼 빅뱅 평면에서 작은 오차가 커진다.
+            Ray ray = camera.orthographic
+                ? new Ray(aim + axis.direction * (camera.nearClipPlane - focusDistance), axis.direction)
+                : new Ray(axis.origin, aim - axis.origin);
             if (!new Plane(Vector3.up, origin).Raycast(ray, out float distance)) return Vector2.zero;
 
             // 폭발 원점과 먼지를 비추는 광원은 맵 중앙에 두고 잔광의 그림만 옮긴다.
