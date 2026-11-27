@@ -71,6 +71,7 @@ namespace ElementalLegion.Shared.Net
         {
             try
             {
+                socket.Options.SetRequestHeader("User-Agent", Protocol.OnlineUserAgent);
                 await socket.ConnectAsync(endpoint, stop.Token).ConfigureAwait(false);
                 await socket.SendAsync(new ArraySegment<byte>(ticket), WebSocketMessageType.Binary, true, stop.Token).ConfigureAwait(false);
                 Array.Clear(ticket, 0, ticket.Length);

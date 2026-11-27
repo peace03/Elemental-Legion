@@ -12,16 +12,23 @@ namespace ElementalLegion.Bots;
 /// <summary>게임과 같은 HTTPS 입장 절차로 전용 테스트 방을 열고 방장 프로세스를 소유한다.</summary>
 internal sealed class HostedLoadRoom(LoadOptions options, GameRules rules, string? initialTrace = null) : IDisposable
 {
-    private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        BaseAddress = options.Relay,
-        Timeout = TimeSpan.FromSeconds(8),
-        MaxResponseContentBufferSize = 256 * 1024
-    };
+    private readonly HttpClient http = CreateHttpClient(options.Relay);
     private readonly string password = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
     private string? room;
     private HostedServerProcess? host;
     internal int HostProcessId => host?.Id ?? -1;
+
+    private static HttpClient CreateHttpClient(Uri? relay)
+    {
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            BaseAddress = relay,
+            Timeout = TimeSpan.FromSeconds(8),
+            MaxResponseContentBufferSize = 256 * 1024
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(Protocol.OnlineUserAgent);
+        return client;
+    }
 
     internal async Task<string> CreateAccount(string name, CancellationToken stop)
     {

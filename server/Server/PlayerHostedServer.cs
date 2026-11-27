@@ -375,6 +375,7 @@ public static class PlayerHostedServer
     {
         try
         {
+            socket.Options.SetRequestHeader("User-Agent", Protocol.OnlineUserAgent);
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
             socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             await socket.ConnectAsync(address, production ? Transport : null, stop);

@@ -129,4 +129,5 @@ InitTestScene*.unity*
 **/TestResults/
 /.artifacts/
 /.server-data/
+/.wrangler/
 /graphify-out/
