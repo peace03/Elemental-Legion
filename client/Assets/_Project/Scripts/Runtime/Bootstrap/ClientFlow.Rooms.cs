@@ -217,36 +217,49 @@ namespace ElementalLegion.Client.Bootstrap
             LobbyError? lobbyError = null;
             bool confirmedOpening = false;
             MigrationPhase shownMigration = MigrationPhase.None;
-            while (!cancelled && error == null && transport.State is ConnectionState.Connecting or ConnectionState.Lobby)
+            bool chatChanged = true;
+            void MarkLobbyChatChanged() => chatChanged = true;
+            transport.LobbyChatChanged += MarkLobbyChatChanged;
+            try
             {
-                transport.Poll();
-                if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
-                    target.DetachHost();
-                if (transport.Lobby is LobbyState lobby && (lobby.Members != members || confirmedOpening != lobby.OpeningEnabled ||
-                    lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
+                while (!cancelled && error == null && transport.State is ConnectionState.Connecting or ConnectionState.Lobby)
                 {
-                    if (members == null)
+                    transport.Poll();
+                    if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
+                        target.DetachHost();
+                    if (transport.Lobby is LobbyState lobby && (lobby.Members != members || confirmedOpening != lobby.OpeningEnabled ||
+                        lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                     {
-                        NewScreen();
-                        screen.LobbyOpeningRequested = transport.SetLobbyOpening;
-                        screen.BuildLobby(startingNames, rules, element, lobby.Capacity, (chosen, ready) =>
+                        if (members == null)
                         {
-                            element = chosen;
-                            transport.SetLobbyReady(rules.StartingElements[chosen], ready);
-                        },
-                            transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
-                        screen.Focus();
-                        if (rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)
-                            transport.SetLobbyReady(rules.StartingElements[element], false);
+                            NewScreen();
+                            screen.LobbyOpeningRequested = transport.SetLobbyOpening;
+                            screen.BuildLobby(startingNames, rules, element, lobby.Capacity, (chosen, ready) =>
+                            {
+                                element = chosen;
+                                transport.SetLobbyReady(rules.StartingElements[chosen], ready);
+                            },
+                                transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
+                            screen.ConfigureLobbyChat(network.ChatMaxLength, transport.SendLobbyChat);
+                            screen.Focus();
+                            if (rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)
+                                transport.SetLobbyReady(rules.StartingElements[element], false);
+                        }
+                        members = lobby.Members;
+                        lobbyError = transport.LastLobbyError;
+                        confirmedOpening = lobby.OpeningEnabled;
+                        screen.SetLobby(lobby, elementNames, rules.StartingElements, lobbyError, transport.IsMigrating);
                     }
-                    members = lobby.Members;
-                    lobbyError = transport.LastLobbyError;
-                    confirmedOpening = lobby.OpeningEnabled;
-                    screen.SetLobby(lobby, elementNames, rules.StartingElements, lobbyError, transport.IsMigrating);
+                    if (chatChanged && members != null && transport.State == ConnectionState.Lobby)
+                    {
+                        chatChanged = false;
+                        screen.SetLobbyChat(transport.LobbyChatHistory);
+                    }
+                    shownMigration = transport.MigrationStatus;
+                    yield return null;
                 }
-                shownMigration = transport.MigrationStatus;
-                yield return null;
             }
+            finally { transport.LobbyChatChanged -= MarkLobbyChatChanged; }
             if (!cancelled && error == null && transport.State == ConnectionState.Connected && transport.IssuedAccountKey != null)
             {
                 Array.Clear(transport.IssuedAccountKey, 0, transport.IssuedAccountKey.Length);

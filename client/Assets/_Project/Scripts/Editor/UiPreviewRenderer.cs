@@ -74,11 +74,11 @@ namespace ElementalLegion.Client.Editor
             return CapturePage(page, width, height, percent, false);
         }
 
-        public static Result CaptureUiControls(string page, int width = 1280, int height = 720, int percent = 100)
+        public static Result CaptureUiControls(string page, int width = 1280, int height = 720, int percent = 100, bool mainSceneHud = false)
         {
             if (!UiControlsPages.Contains(page) && !UiControlsDetailPages.Contains(page) && !FacilityPages.Contains(page))
                 throw new ArgumentException("알 수 없는 전장 UI 화면입니다.", nameof(page));
-            return CapturePage(page, width, height, percent, true);
+            return CapturePage(page, width, height, percent, true, mainSceneHud: mainSceneHud);
         }
 
         public static Result[] CaptureUiControlsAt(int width, int height, int percent) =>
@@ -103,7 +103,7 @@ namespace ElementalLegion.Client.Editor
         }
 
         private static Result CapturePage(string page, int width, int height, int percent, bool uiControls, VolcanicSample? volcanic = null,
-            Action<UnityEngine.Camera, RenderTexture, Action> retainFixture = null)
+            Action<UnityEngine.Camera, RenderTexture, Action> retainFixture = null, bool mainSceneHud = false)
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode && !(Application.isPlaying && volcanic?.Plain == true))
                 throw new InvalidOperationException("Play 중에는 화산 평지 검증만 실행할 수 있습니다.");
@@ -173,6 +173,12 @@ namespace ElementalLegion.Client.Editor
                     foreach (var component in client.GetComponentsInChildren<UnityEngine.Camera>(true)) component.enabled = false;
                     client.GetComponentInChildren<ConnectionPanel>(true).gameObject.SetActive(false);
                     hud = client.GetComponentInChildren<CombatHud>(true);
+                    if (mainSceneHud)
+                    {
+                        var settings = new SerializedObject(hud);
+                        settings.FindProperty("useElementalHudFrame").boolValue = true;
+                        settings.ApplyModifiedPropertiesWithoutUndo();
+                    }
                     hud.Configure(document, rules);
                     visuals = client.GetComponent<ElementalVisuals>();
                     hud.BuildObservatory(skin, rules, visuals);
@@ -222,7 +228,11 @@ namespace ElementalLegion.Client.Editor
                     hud.Map.ObserveGameplay(frame);
                     hud.Map.ObservePose(legionPosition);
                     hud.ApplyPreferences(new ControlBindings(), percent);
-                    if (uiControls) SetBattlefieldPage(page, root, hud, skin, frame, rules, document, names, percent);
+                    if (uiControls)
+                    {
+                        SetBattlefieldPage(page, root, hud, skin, frame, rules, document, names, percent);
+                        if (mainSceneHud && page == "Construction") Press(hud, BuildingTooltip.Name(BuildingKind.Collector));
+                    }
                     else if (page != "Hud") hud.SetPanel(HudPanelKind.Construction);
                     if (page == "ConstructionTooltip")
                     {
@@ -250,14 +260,24 @@ namespace ElementalLegion.Client.Editor
                         case "Lobby":
                         case "LobbyPartial":
                             screen.BuildLobby(starting, rules, 0, rules.MaxPlayers, (_, __) => { }, _ => { }, (_, __) => { }, Nothing, Nothing, _ => { });
-                            var members = Enumerable.Range(0, page == "LobbyPartial" ? 2 : rules.MaxPlayers).Select(index =>
-                                new LobbyMember(new string('별', 14) + index.ToString("D2"),
-                                    rules.StartingElements[index % starting.Length], index % 3 != 2)).ToArray();
+                            bool partial = page == "LobbyPartial";
+                            var members = Enumerable.Range(0, partial ? 2 : rules.MaxPlayers).Select(index =>
+                                new LobbyMember(partial ? (index == 0 ? "별빛" : "푸른성운") : new string('별', 14) + index.ToString("D2"),
+                                    rules.StartingElements[index % starting.Length], index % 3 != 2 && (!partial || index > 0))).ToArray();
                             var packet = new NetDataWriter();
-                            M5Protocol.WriteLobbyState(packet, new string('별', 32), 0, 2, rules.MaxPlayers, members, page == "LobbyPartial" ? 1 : 0);
+                            M5Protocol.WriteLobbyState(packet, partial ? "원소 원정대" : new string('별', 32), 0, 2, rules.MaxPlayers, members, partial ? 1 : 0);
                             if (!M5Protocol.TryReadLobbyState(new NetDataReader(packet.CopyData()), rules, out LobbyState lobby))
                                 throw new InvalidOperationException("대기실 UI 검증 자료가 잘못됐습니다.");
-                            screen.SetLobby(lobby, names, rules.StartingElements, null); break;
+                            screen.ConfigureLobbyChat(new NetworkSettings(document).ChatMaxLength, _ => true);
+                            screen.SetLobby(lobby, names, rules.StartingElements, null);
+                            screen.SetLobbyChat(partial ? new[]
+                            {
+                                new LobbyChatMessage("별빛", "안녕하세요. 어떤 원소로 시작하시나요?"),
+                                new LobbyChatMessage("푸른성운", "저는 물로 시작할게요."),
+                                new LobbyChatMessage("별빛", "좋아요. 준비되면 알려 주세요.")
+                            } : Enumerable.Range(1, M5Protocol.LobbyChatHistoryLimit)
+                                .Select(index => new LobbyChatMessage("별빛", $"대기실 메시지 {index}번째 줄")).ToArray());
+                            break;
                         case "Dashboard":
                             screen.BuildDashboard(Nothing, Nothing, null);
                             screen.Observe(Frame(rules, out replica, out _), rules, names); break;
@@ -557,8 +577,8 @@ namespace ElementalLegion.Client.Editor
             Vector2 offset = managementPanel.anchoredPosition;
             if (FacilityPages.Contains(page))
             {
-                var commands = (RectTransform)content.Find("Observatory commands");
-                offset.y = commands.anchoredPosition.y + commands.rect.height + 8 + size.y - content.rect.height;
+                if (content.Find("Observatory commands") is RectTransform commands)
+                    offset.y = commands.anchoredPosition.y + commands.rect.height + 8 + size.y - content.rect.height;
                 var tooltip = new BuildingTooltip(skin, content, rules, names);
                 tooltip.ConfigureCard(skin, tooltip.Hide, Nothing, (_, _, _) => { });
                 tooltip.Layout(size.x, size.y, offset);

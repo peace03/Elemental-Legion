@@ -284,8 +284,13 @@ public sealed class HostMigrationRuntimeTests
             M5Protocol.WriteLobbyAiCount(writer, 2); firstPeer!.Input.Writer.TryWrite(writer.CopyData());
             M5Protocol.WriteLobbyAiDifficulty(writer, 0, AiDifficulty.Easy); firstPeer.Input.Writer.TryWrite(writer.CopyData());
             M5Protocol.WriteLobbyAiDifficulty(writer, 1, AiDifficulty.Hard); firstPeer.Input.Writer.TryWrite(writer.CopyData());
+            M5Protocol.WriteLobbyChatSend(writer, "승계 전에 보낸 문장");
+            Assert.True(firstPeer.Input.Writer.TryWrite(writer.CopyData()));
             var snapshot = await original.CaptureHostedMigration(room.Id, 1).WaitAsync(timeout.Token);
             var decoded = MigrationSnapshotCodec.Decode(MigrationSnapshotCodec.Encode(snapshot), rules);
+            var chat = Assert.Single(decoded.LobbyChat);
+            Assert.Equal("첫 방장", chat.Nickname);
+            Assert.Equal("승계 전에 보낸 문장", chat.Text);
             using var restored = new OnlineRooms(rules, settings);
             restored.RestoreHostedMigration(decoded, second, [first.Id, second.Id]);
             Assert.Null(restored.AttachHosted(room.Id, second, null, out var nextHost));
@@ -300,6 +305,7 @@ public sealed class HostMigrationRuntimeTests
             {
                 var recaptured = await restored.CaptureHostedMigration(room.Id, 2).WaitAsync(timeout.Token);
                 Assert.Equal(decoded.AiDifficulties, recaptured.AiDifficulties);
+                Assert.Equal(decoded.LobbyChat, recaptured.LobbyChat);
             }
             finally { await restored.StopAsync(CancellationToken.None); }
         }

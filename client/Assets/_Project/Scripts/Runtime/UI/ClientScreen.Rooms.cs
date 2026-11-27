@@ -15,6 +15,7 @@ namespace ElementalLegion.Client.UI
     {
         private const int MinimumPasswordLength = 4;
         private const int MaximumPasswordLength = 8;
+        private const float LobbyMemberViewportHeight = 167;
         private readonly List<Selectable> roomControls = new List<Selectable>();
         private TMP_Text lobbyTitle, lobbyStatus, lobbyCount;
         private Button addAiButton, removeAiButton;
@@ -35,7 +36,12 @@ namespace ElementalLegion.Client.UI
         private string[] lobbyStartingNames;
         private int lobbySelection = -1;
         private Button[] colorChoices;
+        private LegionUiFrame[] colorSwatches;
         private Image[] memberColors;
+        private RectTransform memberList;
+        private Scrollbar memberScrollbar;
+        private float memberRowHeight;
+        private LobbyChat lobbyChat;
         private RectTransform roomPage, failureShade;
         private CanvasGroup failureUnderlay;
         private Selectable failureReturnFocus;
@@ -308,7 +314,7 @@ namespace ElementalLegion.Client.UI
             lobbyCount = ui.Label(page, "Lobby player count", $"0 / {capacity}", 22, 725, 32, 164, 42, MenuUiArt.Gold);
             lobbyCount.alignment = TextAlignmentOptions.MidlineRight;
             first.GetComponentInChildren<TMP_Text>().text = "대기실 나가기";
-            RectTransform people = ObservatoryUi.Panel(page, "Lobby members", 24, 105, 672, 437, MenuUiArt.Surface);
+            RectTransform people = ObservatoryUi.Panel(page, "Lobby members", 24, 105, 672, 218, MenuUiArt.Surface);
             people.GetComponent<LegionUiFrame>().Style(8, 1, MenuUiArt.Rule);
             lobbyTitle = ui.Label(people, "Room title", "", 23, 13, 3, 532, 40, MenuUiArt.Gold);
             ui.Label(people, "Participants heading", "참가자", 16, 551, 3, 106, 40, MenuUiArt.Muted)
@@ -324,10 +330,27 @@ namespace ElementalLegion.Client.UI
             memberIcons = new UnityEngine.UI.Image[capacity];
             memberColors = new Image[capacity];
             aiDifficultyChoices = new TMP_Dropdown[capacity];
-            float rowHeight = Mathf.Min(58, 390f / capacity);
+            GameObject memberScrollRoot = RuntimeUiControls.CreateScrollView();
+            memberScrollRoot.name = "Lobby member scroll";
+            memberScrollRoot.transform.SetParent(people, false);
+            ObservatoryUi.Place((RectTransform)memberScrollRoot.transform, Vector2.up, new Vector2(12, -43), new Vector2(648, LobbyMemberViewportHeight));
+            memberScrollRoot.GetComponent<Image>().color = Color.clear;
+            var memberScroll = memberScrollRoot.GetComponent<ScrollRect>();
+            memberScroll.horizontal = false;
+            memberScroll.horizontalScrollbar.gameObject.SetActive(false);
+            memberScroll.horizontalScrollbar = null;
+            memberScroll.movementType = ScrollRect.MovementType.Clamped;
+            memberScroll.scrollSensitivity = 30;
+            ObservatoryUi.StyleScroll(memberScroll);
+            memberList = memberScroll.content;
+            memberList.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 0);
+            memberList.anchoredPosition = Vector2.zero;
+            memberScrollbar = memberScroll.verticalScrollbar;
+            memberScrollbar.gameObject.SetActive(false);
+            float rowHeight = memberRowHeight = Mathf.Clamp(LobbyMemberViewportHeight / capacity, 28, 44);
             for (int index = 0; index < capacity; index++)
             {
-                RectTransform row = ObservatoryUi.Panel(people, "Participant", 12, 42 + rowHeight * index, 648, rowHeight - 2, MenuUiArt.Raised);
+                RectTransform row = ObservatoryUi.Panel(memberList, "Participant", 0, rowHeight * index, 638, rowHeight - 2, MenuUiArt.Raised);
                 row.GetComponent<LegionUiFrame>().Style(4, 1, MenuUiArt.Rule);
                 memberColors[index] = ObservatoryUi.Panel(row, "Owner color", 7, (rowHeight - 10) * .5f, 8, 8, Color.white).GetComponent<Image>();
                 memberColors[index].rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
@@ -339,6 +362,7 @@ namespace ElementalLegion.Client.UI
                 memberStates[index] = ui.Label(row, "Ready state", "", 14, 398, 0, 109, rowHeight - 2, MenuUiArt.Teal);
                 row.gameObject.SetActive(false);
             }
+            lobbyChat = new LobbyChat(ui, page);
             RectTransform options = ObservatoryUi.Rect(page, "Lobby actions", 706, 105, 396, 437);
             ui.Label(options, "Element", "주력 원소", 21, 23, 0, 184, 35, MenuUiArt.Gold);
             ObservatoryUi.Panel(options, "Element rule", 23, 41, 362, 1, MenuUiArt.Rule);
@@ -373,6 +397,7 @@ namespace ElementalLegion.Client.UI
             ui.Label(options, "Owner color label", "소유 색상", 18, 23, 205, 368, 32, MenuUiArt.Gold);
             ObservatoryUi.Panel(options, "Color rule", 23, 241, 362, 1, MenuUiArt.Rule);
             colorChoices = new Button[PlayerPalette.Count];
+            colorSwatches = new LegionUiFrame[PlayerPalette.Count];
             for (int index = 0; index < colorChoices.Length; index++)
             {
                 int option = index;
@@ -380,13 +405,14 @@ namespace ElementalLegion.Client.UI
                 choice = ui.Button(options, string.Empty, 23 + index % 5 * 73, 251 + index / 5 * 52,
                     66, 43, () => { if (choice.interactable) setColor(option); }, cue: "menu_selection_changed");
                 choice.name = "Owner color " + (index + 1).ToString("D2");
-                Image swatch = ObservatoryUi.Panel(choice.transform, "Swatch", 20, 9, 26, 26, PlayerColors.Get(index)).GetComponent<Image>();
+                var swatch = ObservatoryUi.Panel(choice.transform, "Swatch", 20, 9, 26, 26, PlayerColors.Get(index)).GetComponent<LegionUiFrame>();
                 swatch.rectTransform.pivot = Vector2.one * .5f;
                 swatch.rectTransform.anchoredPosition = new Vector2(33, -21);
                 swatch.rectTransform.localRotation = Quaternion.Euler(0, 0, 45);
-                ((LegionUiFrame)swatch).Style(1, 1, MenuUiArt.Gold);
+                swatch.Style(1, 1, MenuUiArt.Gold);
                 swatch.transform.SetAsFirstSibling();
                 colorChoices[index] = choice;
+                colorSwatches[index] = swatch;
             }
             addAiButton = ui.Button(page, "AI 추가", 24, 552, 168, 43, () => setAiCount(visibleLobby.AiCount + 1));
             removeAiButton = ui.Button(page, "AI 제거", 203, 552, 168, 43, () => setAiCount(visibleLobby.AiCount - 1));
@@ -412,8 +438,17 @@ namespace ElementalLegion.Client.UI
             first = readyButton;
         }
 
-        internal void SetLobbyStarting(bool opening) => lobbyStatus.text = opening
-            ? "전장과 시작 연출을 준비하는 중…" : "전장에 입장하는 중…";
+        internal void ConfigureLobbyChat(int maxLength, Func<string, bool> send) => lobbyChat.Bind(maxLength, send);
+
+        internal void SetLobbyChat(IReadOnlyList<LobbyChatMessage> messages) => lobbyChat.SetHistory(messages);
+
+        internal bool ConsumeLobbyChatCancel(bool escapePressed) => lobbyChat?.ConsumeCancel(escapePressed) == true;
+
+        internal void SetLobbyStarting(bool opening)
+        {
+            lobbyChat.SetAvailable(false);
+            lobbyStatus.text = opening ? "전장과 시작 연출을 준비하는 중…" : "전장에 입장하는 중…";
+        }
 
         private void RefreshLobbyElement()
         {
@@ -431,7 +466,16 @@ namespace ElementalLegion.Client.UI
             lobbyTitle.text = lobby.Title;
             int occupied = lobby.Members.Length + lobby.AiCount;
             lobbyCount.text = $"{occupied} / {lobby.Capacity}";
+            float listHeight = memberRowHeight * occupied;
+            float maximumOffset = Mathf.Max(0, listHeight - LobbyMemberViewportHeight);
+            memberList.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, listHeight);
+            float offset = Mathf.Clamp(memberList.anchoredPosition.y, 0, maximumOffset);
+            memberList.anchoredPosition = new Vector2(0, offset);
+            memberScrollbar.SetValueWithoutNotify(maximumOffset > 0 ? 1 - offset / maximumOffset : 1);
+            memberScrollbar.gameObject.SetActive(maximumOffset > 0);
+            lobbyChat.SetAvailable(!recovering);
             bool allReady = occupied >= lobby.MinimumPlayers;
+            int otherHumanColors = 0;
             for (int index = 0; index < memberRows.Length; index++)
             {
                 memberRows[index].transform.parent.gameObject.SetActive(index < occupied);
@@ -442,7 +486,7 @@ namespace ElementalLegion.Client.UI
                 {
                     int aiIndex = index - lobby.Members.Length;
                     memberRows[index].text = $"AI 군단 {aiIndex + 1}";
-                    memberStates[index].text = "✓ 준비 완료";
+                    memberStates[index].text = "준비 완료";
                     memberStates[index].color = MenuUiArt.Teal;
                     memberColors[index].color = PlayerColors.Get(lobby.AiColorIds[aiIndex]);
                     memberRows[index].color = MenuUiArt.Text;
@@ -471,9 +515,10 @@ namespace ElementalLegion.Client.UI
                     continue;
                 }
                 LobbyMember member = lobby.Members[index];
+                if (index != lobby.SelfIndex) otherHumanColors |= 1 << member.ColorId;
                 string role = (index == 0 ? "방장  " : "") + (index == lobby.SelfIndex ? "나  " : "");
                 memberRows[index].text = $"{role}{member.Nickname}   ·   {allNames[member.Element]}";
-                memberStates[index].text = member.Ready ? "✓ 준비 완료" : "대기 중";
+                memberStates[index].text = member.Ready ? "준비 완료" : "대기 중";
                 memberStates[index].color = member.Ready ? MenuUiArt.Teal : MenuUiArt.Muted;
                 memberColors[index].color = PlayerColors.Get(member.ColorId);
                 memberRows[index].color = MenuUiArt.Text;
@@ -483,14 +528,17 @@ namespace ElementalLegion.Client.UI
             LobbyMember self = lobby.Members[lobby.SelfIndex];
             for (int color = 0; color < colorChoices.Length; color++)
             {
-                bool taken = false;
-                for (int member = 0; member < lobby.Members.Length; member++)
-                    if (member != lobby.SelfIndex && lobby.Members[member].ColorId == color) { taken = true; break; }
+                bool taken = (otherHumanColors & (1 << color)) != 0;
                 Button choice = colorChoices[color];
                 choice.interactable = !self.Ready && !recovering && !taken;
                 bool selected = color == self.ColorId;
                 var frame = (LegionUiFrame)choice.targetGraphic;
-                frame.Style(ui.Art.CornerCut, selected ? 2 : ui.Art.LineWidth, selected ? Color.white : ObservatoryUi.Gold);
+                frame.Style(ui.Art.CornerCut, selected ? 2 : ui.Art.LineWidth,
+                    selected ? Color.white : taken ? (Color)MenuUiArt.Rule : ObservatoryUi.Gold);
+                Color swatchColor = PlayerColors.Get(color);
+                LegionUiFrame swatch = colorSwatches[color];
+                swatch.color = taken ? Color.Lerp(swatchColor, MenuUiArt.Surface, .65f) : swatchColor;
+                swatch.Style(1, 1, taken ? MenuUiArt.Rule : MenuUiArt.Gold);
             }
             // 준비가 확정되기 전에는 대기실 갱신으로 고르는 중인 원소를 덮어쓰지 않는다.
             if (self.Ready)

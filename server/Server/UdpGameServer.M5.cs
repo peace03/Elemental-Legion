@@ -13,6 +13,7 @@ public sealed partial class UdpGameServer
     private readonly Dictionary<string, int> accountOwners;
     private readonly LanRoomOptions? lanRoom;
     private readonly ChatRouter chat;
+    private readonly LobbyChat lobbyChat;
     private readonly Dictionary<int, Admission> pending = new();
     private readonly List<LobbyPeer> lobby = new();
     private readonly List<int> admissionsDone = new();
@@ -35,6 +36,7 @@ public sealed partial class UdpGameServer
         public bool Ready;
         public int ColorId;
         public long NextCommandAt;
+        public long? LastChatAt;
     }
 
     private sealed class LanAccounts : IAccountStore
@@ -171,6 +173,7 @@ public sealed partial class UdpGameServer
                 CryptographicOperations.ZeroMemory(lanRoom.HostProof);
             }
             PublishLobby();
+            lobbyChat.SendHistory(writer, packet => entry.Peer.Send(packet, DeliveryMethod.ReliableOrdered));
             return JoinFailure.None;
         }
 
@@ -200,9 +203,16 @@ public sealed partial class UdpGameServer
         if (index < 0) return;
         LobbyPeer member = lobby[index];
         long now = Environment.TickCount64;
+        PacketKind kind = (PacketKind)reader.PeekByte();
+        if (kind == PacketKind.LobbyChatSend)
+        {
+            if (!lobbyChat.TryReceive(reader, member.Account.Account.Nickname, ref member.LastChatAt, now, out var message)) return;
+            M5Protocol.WriteLobbyChatMessage(writer, message);
+            foreach (LobbyPeer recipient in lobby) recipient.Peer.Send(writer, DeliveryMethod.ReliableOrdered);
+            return;
+        }
         if (now < member.NextCommandAt) return;
         member.NextCommandAt = now + 1000 / rules.CommandRateLimit;
-        PacketKind kind = (PacketKind)reader.PeekByte();
         if (kind == PacketKind.LobbyOpening && M5Protocol.TryReadLobbyOpening(reader, out bool enabled))
         {
             if (index != 0) { LobbyFailure(peer, LobbyError.NotHost); return; }
@@ -284,6 +294,7 @@ public sealed partial class UdpGameServer
             Attach(joined.Peer, owners[memberIndex], joined.Account, joined.Bytes, false);
         }
         lobby.Clear();
+        lobbyChat.Clear();
         return true;
     }
 

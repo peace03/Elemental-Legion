@@ -25,6 +25,10 @@ namespace ElementalLegion.Shared.Net
         private NetPeer peer;
         private WebSocketClientTransport webSocket;
         private bool supportsChatReports;
+        private readonly List<LobbyChatMessage> lobbyChat = new List<LobbyChatMessage>(M5Protocol.LobbyChatHistoryLimit);
+        private LobbyChatMessage[] lobbyChatReplay;
+        private int lobbyChatReplayCount;
+        private long? lastLobbyChatSentAt;
         private readonly NetDataReader packetReader = new NetDataReader();
         private readonly Queue<(byte[] Data, byte Channel, DeliveryMethod Method)> deferred = new Queue<(byte[], byte, DeliveryMethod)>();
         private int deferredBytes;
@@ -74,6 +78,7 @@ namespace ElementalLegion.Shared.Net
         public bool Victorious { get; private set; }
         public JourneyResultView FinalJourney { get; private set; }
         public LobbyState? Lobby { get; private set; }
+        public IReadOnlyList<LobbyChatMessage> LobbyChatHistory { get; }
         public MatchOpeningState Opening { get; private set; }
         public double OpeningElapsedSeconds => Opening.Phase == MatchOpeningPhase.Scheduled
             ? Math.Clamp(MatchOpeningProtocol.NowMilliseconds + openingClockOffset - Opening.StartMilliseconds,
@@ -98,6 +103,7 @@ namespace ElementalLegion.Shared.Net
         public event Action<GameplayFrame> GameplayReceived;
         public event Action<ulong, CommandAdmission> CommandResponse;
         public event Action<ChatMessage> ChatReceived;
+        public event Action LobbyChatChanged;
         public event Action<GameRules> WorldConfigured;
         public event Action<long, ObservedEntityId[], int> EntitiesForgotten;
         /// <summary>버퍼는 재사용되므로 구독자는 콜백 안에서 ID를 소비한다.</summary>
@@ -107,6 +113,7 @@ namespace ElementalLegion.Shared.Net
         {
             this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            LobbyChatHistory = lobbyChat.AsReadOnly();
             ConfigureWorld(rules);
             var listener = new EventBasedNetListener();
             manager = new NetManager(listener) { AutoRecycle = true, ChannelsCount = M5Protocol.ChatChannel + 1 };
@@ -405,6 +412,58 @@ namespace ElementalLegion.Shared.Net
             Send();
         }
 
+        public bool SendLobbyChat(string text)
+        {
+            if (State != ConnectionState.Lobby || IsMigrating || peer == null && webSocket == null) return false;
+            text = text?.Trim();
+            long now = clock.ElapsedMilliseconds;
+            if (!M5Protocol.IsSafeText(text, settings.ChatMaxLength) ||
+                lastLobbyChatSentAt.HasValue && now - lastLobbyChatSentAt.Value < 1000L * settings.ProximityChatCooldown) return false;
+            M5Protocol.WriteLobbyChatSend(writer, text);
+            Send();
+            lastLobbyChatSentAt = now;
+            return true;
+        }
+
+        private void ReceiveLobbyChat(NetDataReader reader, PacketKind kind)
+        {
+            if (kind == PacketKind.LobbyChatHistory)
+            {
+                if (!M5Protocol.TryReadLobbyChatHistory(reader, out int count)) return;
+                if (count == 0) ClearLobbyChat();
+                else
+                {
+                    lobbyChatReplay = new LobbyChatMessage[count];
+                    lobbyChatReplayCount = 0;
+                }
+                return;
+            }
+            if (!M5Protocol.TryReadLobbyChatMessage(reader, settings, out LobbyChatMessage message)) return;
+            if (lobbyChatReplay != null)
+            {
+                lobbyChatReplay[lobbyChatReplayCount++] = message;
+                if (lobbyChatReplayCount < lobbyChatReplay.Length) return;
+                lobbyChat.Clear();
+                lobbyChat.AddRange(lobbyChatReplay);
+                lobbyChatReplay = null;
+            }
+            else
+            {
+                if (lobbyChat.Count == M5Protocol.LobbyChatHistoryLimit) lobbyChat.RemoveAt(0);
+                lobbyChat.Add(message);
+            }
+            LobbyChatChanged?.Invoke();
+        }
+
+        private void ClearLobbyChat()
+        {
+            lobbyChatReplay = null;
+            lobbyChatReplayCount = 0;
+            if (lobbyChat.Count == 0) return;
+            lobbyChat.Clear();
+            LobbyChatChanged?.Invoke();
+        }
+
         public void SendChat(bool global, string text)
         {
             if (State != ConnectionState.Connected || IsMigrating) return;
@@ -455,6 +514,8 @@ namespace ElementalLegion.Shared.Net
             peer = null;
             Error = error;
             Lobby = null;
+            lastLobbyChatSentAt = null;
+            ClearLobbyChat();
             Opening = default;
             openingReadySentAt = 0;
             openingClockOffset = 0;
@@ -503,6 +564,8 @@ namespace ElementalLegion.Shared.Net
                 else if (State == ConnectionState.Lobby)
                 {
                     State = ConnectionState.Lobby;
+                    lobbyChatReplay = null;
+                    lobbyChatReplayCount = 0;
                     MigrationStatus = MigrationPhase.Resyncing;
                 }
             }
@@ -667,6 +730,11 @@ namespace ElementalLegion.Shared.Net
                 return;
             }
             if (channel != 0) return;
+            if (kind == PacketKind.LobbyChatHistory || kind == PacketKind.LobbyChatMessage)
+            {
+                if (State == ConnectionState.Lobby && method == DeliveryMethod.ReliableOrdered) ReceiveLobbyChat(reader, kind);
+                return;
+            }
             if (kind == PacketKind.OpeningState)
             {
                 if (State != ConnectionState.Disconnected && method == DeliveryMethod.ReliableOrdered &&
@@ -693,6 +761,7 @@ namespace ElementalLegion.Shared.Net
                 IssuedAccountKey = accountKey;
                 Lobby = null;
                 State = ConnectionState.Connected;
+                ClearLobbyChat();
                 lastPoseAt = clock.Elapsed.TotalSeconds;
                 if (MigrationStatus == MigrationPhase.Resyncing && !stagingMigration) CompleteLobbyMigration();
                 AdvertiseHosting();

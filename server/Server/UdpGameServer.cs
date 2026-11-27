@@ -58,6 +58,7 @@ public sealed partial class UdpGameServer : IDisposable
         lanRoom = room;
         if (room != null && restored != null) roomStarted = hostClaimed = hostJoined = true;
         chat = new ChatRouter(settings);
+        lobbyChat = new LobbyChat(settings);
         var listener = new EventBasedNetListener();
         manager = new NetManager(listener) { AutoRecycle = true, ChannelsCount = 4, EnableStatistics = true };
         listener.DeliveryEvent += (peer, tag) => { if (TrySession(peer, out Session? session)) session.Window.Delivered(tag); };
@@ -100,6 +101,7 @@ public sealed partial class UdpGameServer : IDisposable
             {
                 System.Security.Cryptography.CryptographicOperations.ZeroMemory(lobby[index].Account.Token);
                 lobby.RemoveAt(index);
+                if (RoomClosed) lobbyChat.Clear();
                 PublishLobby();
             }
             if (TrySession(peer, out Session? session)) { sessions.Remove(peer.Id); Finish(session); }
@@ -126,6 +128,7 @@ public sealed partial class UdpGameServer : IDisposable
                 if (channel == 0 && method == DeliveryMethod.ReliableOrdered && reader.AvailableBytes > 0)
                 {
                     PacketKind kind = (PacketKind)reader.PeekByte();
+                    if (kind == PacketKind.LobbyChatSend) return;
                     if (kind == PacketKind.LobbyOpening)
                     { LobbyFailure(peer, LobbyError.InvalidState); return; }
                     if (kind == PacketKind.OpeningReady)

@@ -29,7 +29,13 @@ internal sealed class HostMigrationSnapshot
     [JsonProperty(Required = Required.AllowNull)] public MigrationWorldState? World { get; init; }
     [JsonProperty(Required = Required.Always)] public BotBrainState[] Ai { get; init; } = [];
     [JsonProperty(Required = Required.Always)] public ChatMigrationState Chat { get; init; } = new();
+    [JsonProperty(Required = Required.Always)] public LobbyChatBackupMessage[] LobbyChat { get; init; } = [];
 }
+
+[JsonObject(MemberSerialization.OptIn, ItemRequired = Required.Always)]
+internal sealed record LobbyChatBackupMessage(
+    [property: JsonProperty] string Nickname,
+    [property: JsonProperty] string Text);
 
 [JsonObject(MemberSerialization.OptIn, ItemRequired = Required.Always)]
 internal sealed record MigrationMember(
