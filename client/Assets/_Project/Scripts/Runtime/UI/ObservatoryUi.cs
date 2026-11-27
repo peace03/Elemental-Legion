@@ -292,7 +292,7 @@ namespace ElementalLegion.Client.UI
             input.textComponent.color = TextColor;
             ((TMP_Text)input.placeholder).font = Font;
             ((TMP_Text)input.placeholder).color = Muted;
-            ((TMP_Text)input.placeholder).text = "서버 주소";
+            ((TMP_Text)input.placeholder).text = "";
             input.text = value;
             StyleControl(input);
             return input;

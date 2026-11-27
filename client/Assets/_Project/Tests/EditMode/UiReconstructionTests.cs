@@ -98,7 +98,7 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void RoomBrowserTabsRequestOneButtonClickEach()
+        public void RoomBrowserShowsInternetRoomsAndKeepsRoomActions()
         {
             var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset");
             int clickCount = 0;
@@ -111,23 +111,61 @@ namespace ElementalLegion.Client.Tests
                     clickCount++;
                 }
             };
-            var root = new GameObject("Room tabs audio test");
+            var root = new GameObject("Internet room browser test");
             try
             {
                 var screen = root.AddComponent<ClientScreen>();
                 screen.UseCelestialMenu = true;
                 screen.Initialize(ui, 0, true);
-                int selectedTab = -1;
-                screen.BuildServers(new[] { "흙" }, "127.0.0.1", 0, _ => { }, (_, _) => { },
-                    _ => { }, () => { }, index => selectedTab = index, () => { });
-                string[] labels = { "인터넷", "같은 네트워크", "직접 접속" };
-                for (int index = 0; index < labels.Length; index++)
+                string action = null;
+                screen.BuildRoomIndex(new[] { new ClientScreen.RoomCard("별의 요람", 2, 4, false, () => action = "입장") },
+                    () => action = "방 만들기", () => action = "새로고침", () => { });
+
+                var captions = root.GetComponentsInChildren<TMP_Text>(true).Select(label => label.text).ToArray();
+                Assert.That(captions, Does.Contain("인터넷 방").And.Contain("별의 요람"));
+                Assert.That(captions, Does.Not.Contain("같은 네트워크").And.Not.Contain("직접 접속").And.Not.Contain("주력 원소"));
+                Assert.That(root.GetComponentsInChildren<TMP_Dropdown>(true), Is.Empty);
+                Assert.That(root.GetComponentsInChildren<TMP_InputField>(true), Is.Empty);
+
+                Button[] buttons = root.GetComponentsInChildren<Button>();
+                foreach (string label in new[] { "새로고침", "방 만들기", "입장" })
                 {
-                    var button = root.GetComponentsInChildren<Button>(true).Single(item => item.name == labels[index]);
-                    button.onClick.Invoke();
-                    Assert.That(selectedTab, Is.EqualTo(index), labels[index]);
-                    Assert.That(clickCount, Is.EqualTo(index + 1), labels[index]);
+                    buttons.Single(button => button.name == label).onClick.Invoke();
+                    Assert.That(action, Is.EqualTo(label));
                 }
+                Assert.That(clickCount, Is.EqualTo(3));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase("", true)]
+        [TestCase("123", false)]
+        [TestCase("1234", true)]
+        public void InternetRoomFormChecksOptionalPassword(string password, bool accepted)
+        {
+            var font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset");
+            var root = new GameObject("Internet room creation test");
+            try
+            {
+                var screen = root.AddComponent<ClientScreen>();
+                screen.UseCelestialMenu = true;
+                screen.Initialize(new ObservatoryUi(font), 0, true);
+                (string Title, int Minimum, int Capacity, string Password)? submission = null;
+                screen.BuildRoomForm(8, (title, minimum, capacity, pin) => submission = (title, minimum, capacity, pin), () => { });
+
+                Assert.That(root.GetComponentsInChildren<TMP_Dropdown>(true), Is.Empty);
+                var inputs = root.GetComponentsInChildren<TMP_InputField>();
+                inputs.Single(input => input.contentType == TMP_InputField.ContentType.Standard).text = "별의 요람";
+                inputs.Single(input => input.contentType == TMP_InputField.ContentType.Pin).text = password;
+                root.GetComponentsInChildren<Button>().Single(button => button.name == "방 만들기").onClick.Invoke();
+
+                if (accepted)
+                    Assert.That(submission, Is.EqualTo(("별의 요람", 2, 8, password)));
+                else
+                    Assert.That(submission, Is.Null);
             }
             finally
             {

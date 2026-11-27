@@ -2,8 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,8 +17,6 @@ namespace ElementalLegion.Client.Bootstrap
         [SerializeField, Tooltip("배포에서 사용하는 고정 HTTPS 서비스 주소입니다. 예: https://play.example.com")]
         private string onlineServiceUrl;
 
-        private enum RoomTab { Internet, Lan, Saved }
-        private RoomTab roomTab = RoomTab.Saved;
         private IReadOnlyList<ClientScreen.RoomCard> roomCards = Array.Empty<ClientScreen.RoomCard>();
         private NetworkSettings network;
         private CancellationTokenSource roomOperation;
@@ -72,25 +68,9 @@ namespace ElementalLegion.Client.Bootstrap
             PlayMenuBackgroundMusic();
             showingRoomForm = false;
             NewScreen();
-            if (roomTab == RoomTab.Saved)
-            {
-                screen.BuildServers(startingNames, address, element, chosen => element = chosen,
-                    BeginJoin, SaveAddress, ServerBack, SelectRoomTab, ShowRoomForm);
-                screen.SetServers(addresses);
-            }
-            else screen.BuildRoomIndex((int)roomTab, roomCards, startingNames, element, chosen => element = chosen,
-                SelectRoomTab, ShowRoomForm, RefreshRooms, ServerBack);
+            screen.BuildRoomIndex(roomCards, ShowRoomForm, RefreshRooms, ServerBack);
             if (detail.Length > 0) screen.SetConnecting(false, detail);
             screen.Focus();
-        }
-
-        private void SelectRoomTab(int index)
-        {
-            if (busy || (int)roomTab == index) return;
-            roomTab = (RoomTab)index;
-            roomCards = Array.Empty<ClientScreen.RoomCard>();
-            ShowBrowser();
-            if (roomTab != RoomTab.Saved) RefreshRooms();
         }
 
         private void ShowRoomForm()
@@ -98,47 +78,29 @@ namespace ElementalLegion.Client.Bootstrap
             if (busy) return;
             showingRoomForm = true;
             NewScreen();
-            Action reopen = LanRoomService.LatestSavedRoom() is Guid room ? () => ReopenRoom(room) : null;
-            screen.BuildRoomForm(rules.MaxPlayers, roomTab == RoomTab.Lan || string.IsNullOrWhiteSpace(onlineServiceUrl), CreateRoom,
-                reopen, ServerBack);
+            screen.BuildRoomForm(rules.MaxPlayers, CreateRoom, ServerBack);
             screen.Focus();
         }
 
         private void RefreshRooms()
         {
             if (busy) return;
-            if (roomTab == RoomTab.Internet)
-                StartCoroutine(RoomRequest(token => new OnlineRoomService(onlineServiceUrl).List(token), rooms =>
-                {
-                    var cards = new List<ClientScreen.RoomCard>(rooms.Length);
-                    foreach (OnlineRoomService.Room room in rooms)
-                        cards.Add(new ClientScreen.RoomCard(room.title, room.count, room.capacity, room.running,
-                            () => OpenOnlineRoom(room), room.persistent, room.passwordRequired));
-                    roomCards = cards;
-                    ShowBrowser();
-                }, "인터넷 방을 불러오는 중…"));
-            else
-                StartCoroutine(RoomRequest(token => LanRoomService.Discover(network.DiscoveryPort, token), rooms =>
-                {
-                    var cards = new List<ClientScreen.RoomCard>(rooms.Count);
-                    foreach (LanRoomService.Room room in rooms)
-                        cards.Add(new ClientScreen.RoomCard(room.Listing.Title, room.Listing.Count, room.Listing.Capacity,
-                            room.Listing.Running, () => BeginLanJoin(room.Address, room.Listing.Port, false, !room.Listing.Running)));
-                    roomCards = cards;
-                    ShowBrowser();
-                }, "같은 네트워크에서 방을 찾는 중…"));
+            StartCoroutine(RoomRequest(token => new OnlineRoomService(onlineServiceUrl).List(token), rooms =>
+            {
+                var cards = new List<ClientScreen.RoomCard>(rooms.Length);
+                foreach (OnlineRoomService.Room room in rooms)
+                    cards.Add(new ClientScreen.RoomCard(room.title, room.count, room.capacity, room.running,
+                        () => OpenOnlineRoom(room), room.persistent, room.passwordRequired));
+                roomCards = cards;
+                ShowBrowser();
+            }, "인터넷 방을 불러오는 중…"));
         }
 
-        private void CreateRoom(string title, int minimum, int capacity, bool lan, string password)
+        private void CreateRoom(string title, int minimum, int capacity, string password)
         {
             if (busy) return;
             StartCoroutine(RoomRequest(async token =>
             {
-                if (lan)
-                {
-                    var launch = await LanRoomService.Launch(title, minimum, capacity, token);
-                    return new JoinTarget { Address = LocalAddress, Port = launch.Port, Secret = launch.Proof };
-                }
                 var online = new OnlineRoomService(onlineServiceUrl);
                 var hosted = await online.CreateHosted(title, minimum, capacity, password, preferences.Nickname, rules.DataHash, token);
                 LanRoomService.HostedLaunch host = await LanRoomService.LaunchHosted(hosted.LaunchInput,
@@ -146,32 +108,10 @@ namespace ElementalLegion.Client.Bootstrap
                 try
                 {
                     var join = await online.Join(hosted.Room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token);
-                    return new JoinTarget { Online = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted, Host = host };
+                    return new JoinTarget { Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted, Host = host };
                 }
                 catch { host.Dispose(); throw; }
-            }, target =>
-            {
-                RoomTab source = lan ? RoomTab.Lan : RoomTab.Internet;
-                if (roomTab != source) roomCards = Array.Empty<ClientScreen.RoomCard>();
-                roomTab = source;
-                StartCoroutine(ConnectToRoom(target));
-            }, "방을 만드는 중…"));
-        }
-
-        private void ReopenRoom(Guid room)
-        {
-            if (busy) return;
-            StartCoroutine(RoomRequest(async token => new JoinTarget
-            {
-                Address = LocalAddress,
-                Port = await LanRoomService.Reopen(room, token),
-                RequireResume = true
-            }, target =>
-            {
-                if (roomTab != RoomTab.Lan) roomCards = Array.Empty<ClientScreen.RoomCard>();
-                roomTab = RoomTab.Lan;
-                StartCoroutine(ConnectToRoom(target));
-            }, "저장된 LAN 방을 여는 중…"));
+            }, target => StartCoroutine(ConnectToRoom(target)), "방을 만드는 중…"));
         }
 
         private void OpenOnlineRoom(OnlineRoomService.Room room)
@@ -194,35 +134,11 @@ namespace ElementalLegion.Client.Bootstrap
             {
                 var join = await new OnlineRoomService(onlineServiceUrl).Join(
                     room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token, password);
-                return new JoinTarget { Online = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
+                return new JoinTarget { Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
             }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…"));
         }
 
-        private void BeginLanJoin(string host, int port, bool remember, bool recoverWaitingRoom = false)
-        {
-            StartCoroutine(RoomRequest(async token =>
-            {
-                if (!IPAddress.TryParse(host, out IPAddress ip))
-                {
-                    Task<IPAddress[]> lookup = Dns.GetHostAddressesAsync(host);
-                    _ = lookup.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                    if (await Task.WhenAny(lookup, Task.Delay(TimeSpan.FromSeconds(8), token)) != lookup)
-                        throw new InvalidOperationException("서버 주소를 확인하지 못했습니다.");
-                    IPAddress[] candidates = await lookup;
-                    ip = Array.Find(candidates, candidate => candidate.AddressFamily == AddressFamily.InterNetwork) ??
-                         Array.Find(candidates, candidate => candidate.AddressFamily == AddressFamily.InterNetworkV6);
-                    if (ip == null) throw new InvalidOperationException("서버 주소를 확인하지 못했습니다.");
-                }
-                return new JoinTarget
-                {
-                    Address = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString(), Port = port,
-                    Remember = remember, RecoverWaitingRoom = recoverWaitingRoom
-                };
-            }, target => StartCoroutine(ConnectToRoom(target)), "서버 주소 확인 중…", retryDirect: remember));
-        }
-
-        private IEnumerator RoomRequest<T>(Func<CancellationToken, Task<T>> request, Action<T> apply, string progress,
-            bool retryDirect = false) where T : class
+        private IEnumerator RoomRequest<T>(Func<CancellationToken, Task<T>> request, Action<T> apply, string progress) where T : class
         {
             busy = joining = true;
             cancelled = false;
@@ -250,7 +166,7 @@ namespace ElementalLegion.Client.Bootstrap
             }
             else
             {
-                screen.ShowRoomFailure(RoomRequestError(failure ?? task?.Exception?.GetBaseException()), retryDirect);
+                screen.ShowRoomFailure(RoomRequestError(failure ?? task?.Exception?.GetBaseException()));
             }
         }
 
@@ -263,15 +179,11 @@ namespace ElementalLegion.Client.Bootstrap
             screen.SetConnecting(true, "서버에 접속 중…");
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
             pendingConnection = transport;
-            if (target.Online != null && target.PlayerHosted) EnableHostMigration(transport);
-            bool local = target.Online == null && LanRoomService.IsTrusted(IPAddress.Parse(target.Address));
-            string accountScope = local ? $"lan.{target.Address}:{target.Port}" : null;
-            bool resumeAttempted = false;
+            if (target.PlayerHosted) EnableHostMigration(transport);
             string error = null;
             try
             {
-                if (target.Online != null) transport.ConnectOnline(target.Online, target.Secret, supportsReports: !target.PlayerHosted);
-                else ConnectLan(target.Secret == null, target.Secret);
+                transport.ConnectOnline(target.Endpoint, target.Secret, supportsReports: !target.PlayerHosted);
             }
             catch (Exception exception) { error = RoomRequestError(exception); }
             finally { target.ClearSecret(); }
@@ -285,13 +197,6 @@ namespace ElementalLegion.Client.Bootstrap
                 transport.Poll();
                 if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
                     target.DetachHost();
-                // 새 대기방이 같은 포트를 다시 사용했을 때만 신규 입장을 한 번 시도한다.
-                if (members == null && resumeAttempted && target.RecoverWaitingRoom && transport.JoinFailure == JoinFailure.InvalidResumeKey)
-                {
-                    screen.SetConnecting(true, "새 대기실에 접속 중…");
-                    try { ConnectLan(false, null); }
-                    catch (Exception exception) { error = RoomRequestError(exception); }
-                }
                 if (transport.Lobby is LobbyState lobby && (lobby.Members != members || confirmedOpening != lobby.OpeningEnabled ||
                     lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                 {
@@ -306,7 +211,7 @@ namespace ElementalLegion.Client.Bootstrap
                         },
                             transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
                         screen.Focus();
-                        if (target.Online != null && rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)
+                        if (rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)
                             transport.SetLobbyReady(rules.StartingElements[element], false);
                     }
                     members = lobby.Members;
@@ -319,17 +224,11 @@ namespace ElementalLegion.Client.Bootstrap
             }
             if (!cancelled && error == null && transport.State == ConnectionState.Connected && transport.IssuedAccountKey != null)
             {
-                try
-                {
-                    if (accountScope == null) throw new InvalidOperationException("온라인 서버의 입장 응답이 잘못됐습니다.");
-                    LocalAccountKeys.Save(accountScope, transport.IssuedAccountKey);
-                    Array.Clear(transport.IssuedAccountKey, 0, transport.IssuedAccountKey.Length);
-                }
-                catch (Exception) { error = "Windows에 복귀 키를 저장하지 못했습니다."; }
+                Array.Clear(transport.IssuedAccountKey, 0, transport.IssuedAccountKey.Length);
+                error = "온라인 서버의 입장 응답이 잘못됐습니다.";
             }
             if (!cancelled && error == null && transport.State == ConnectionState.Connected)
             {
-                if (target.Remember) RememberAddress(address);
                 if (members != null)
                 {
                     screen.SetInteractive(false);
@@ -347,8 +246,7 @@ namespace ElementalLegion.Client.Bootstrap
                 else
                 {
                     ShowBrowser();
-                    screen.ShowRoomFailure(error ?? ClientBootstrap.FailureText(transport.JoinFailure, transport.Error),
-                        retryDirect: target.Remember && members == null);
+                    screen.ShowRoomFailure(error ?? ClientBootstrap.FailureText(transport.JoinFailure, transport.Error));
                 }
             }
             if (game == null) { DisposeHostMigration(); transport.Dispose(); }
@@ -356,29 +254,6 @@ namespace ElementalLegion.Client.Bootstrap
             pendingRoomTarget = null;
             busy = joining = false;
             RefreshInput();
-
-            void ConnectLan(bool allowResume, byte[] proof)
-            {
-                byte[] key = local && allowResume ? LocalAccountKeys.Load(accountScope) : null;
-                if (target.RequireResume && key == null) throw new InvalidOperationException("이 PC에 저장된 방 복귀 키가 없습니다.");
-                resumeAttempted = key != null;
-                try { transport.Connect(target.Address, target.Port, rules.StartingElements[element], preferences.Nickname, key, proof, local); }
-                finally { if (key != null) Array.Clear(key, 0, key.Length); }
-            }
-        }
-
-        private bool TryEndpoint(string value, out string host, out int port)
-        {
-            host = null;
-            port = network.Port;
-            if (string.IsNullOrWhiteSpace(value) || value.Length > 260) return false;
-            if (IPAddress.TryParse(value, out IPAddress ip)) { host = ip.ToString(); return true; }
-            if (!Uri.TryCreate("udp://" + value, UriKind.Absolute, out Uri uri) || uri.UserInfo.Length > 0 ||
-                (uri.AbsolutePath.Length > 0 && uri.AbsolutePath != "/") || uri.Query.Length > 0 || uri.Fragment.Length > 0 ||
-                uri.HostNameType == UriHostNameType.Unknown || uri.Port == 0 || uri.Host.Length > 253) return false;
-            host = uri.DnsSafeHost;
-            if (uri.Port > 0) port = uri.Port;
-            return true;
         }
 
         private static string RoomRequestError(Exception error) => error switch
@@ -391,11 +266,9 @@ namespace ElementalLegion.Client.Bootstrap
 
         private sealed class JoinTarget : IDisposable
         {
-            internal Uri Online;
-            internal string Address;
-            internal int Port;
+            internal Uri Endpoint;
             internal byte[] Secret;
-            internal bool Remember, RecoverWaitingRoom, RequireResume, PlayerHosted;
+            internal bool PlayerHosted;
             internal LanRoomService.HostedLaunch Host;
 
             internal void ClearSecret()
