@@ -32,11 +32,19 @@ Unity에서 `Assets/_Project/Scenes/Bootstrap.unity`를 열고 Play를 누른 �
 
 ### 다른 집 친구와 테스트
 
-1. [Start-Server.cmd](Start-Server.cmd)를 더블클릭하고 **5번 인터넷 친구 테스트**를 고른다. 런처가 서버를 빌드하고 Cloudflare Quick Tunnel 도구를 내려받아 SHA-256을 검증한다. 중계 서버와 터널을 실행한 뒤, 공개 주소에서 방 목록이 응답하면 **인터넷 친구 테스트 준비 완료**를 표시한다.
-2. 그 창을 켜 둔 채 Unity Play를 시작하거나 Windows x64 Player를 빌드한다. Unity 에디터는 임시 주소와 5번 실행기가 빌드한 방 서버를 함께 사용한다. Windows 빌드에는 주소 파일과 방 서버가 포함된다. `ClientFlow`의 **Online Service Url**에 고정 주소를 설정했다면 그 주소를 우선 사용한다.
-3. 친구에게 Windows 빌드 폴더 전체를 전달한다. 게임에서 **방 만들기**로 방을 열면 친구는 **방 찾기**에서 해당 방에 입장할 수 있다. 친구와 둘이 테스트할 때는 숫자 비밀번호로 방을 잠글 수 있다.
+Cloudflare 중계 주소가 들어 있는 Windows 빌드에서는 친구가 게임에서 **방 만들기**를 누르고 다른 친구가 **방 찾기**에서 참가한다. 중계는 Cloudflare에서 실행되므로 빌드를 전달한 사람의 PC를 꺼도 친구들이 방을 열 수 있다. 방 서버는 방을 만든 사람의 게임이 자동으로 실행한다.
 
-실행기 창에서 **Enter**를 눌러 중계와 터널을 종료한다. 다시 실행하면 주소가 바뀐다. 이미 배포한 테스트 빌드에는 새 `.artifacts/relay-test/relay-test-url.txt`를 각 PC의 `<게임명>_Data/relay-test-url.txt`에 복사하고 게임을 다시 실행한다. Unity Editor는 Play를 다시 시작하면 새 주소를 읽는다.
+개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 프로토콜과 게임 데이터 해시를 설정하고, 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 게임 데이터나 프로토콜을 바꾸면 중계와 Windows 빌드를 같은 소스로 갱신한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+#### 5번 실행기로 직접 중계하는 테스트
+
+1. [Start-Server.cmd](Start-Server.cmd)를 더블클릭하고 **5번 인터넷 친구 테스트**를 고른다. 런처가 중계 서버와 Cloudflare Quick Tunnel을 실행한다. 공개 주소에서 방 목록이 응답하면 새 주소를 Cloudflare Worker에 등록하고 **인터넷 친구 테스트 준비 완료**를 표시한다.
+2. Worker 주소를 포함한 Windows 빌드 폴더 전체를 친구에게 한 번 전달한다. 게임에서 **방 만들기**로 방을 열면 친구는 **방 찾기**에서 방에 입장할 수 있다. 게임은 방 목록을 열거나 **새로고침**할 때 Worker에서 최신 중계 주소를 받아 온다.
+3. 플레이하는 동안 5번 실행기 창을 켜 둔다. 창에서 **Enter**를 누르면 현재 중계가 종료된다. 다시 5번을 실행하면 Worker에 새 주소가 등록되므로 친구는 게임에서 방 목록만 새로고침하면 된다.
+
+Worker를 처음 설정하는 개발 PC에서는 [Worker 설정](client/Tools/RelayDiscoveryWorker/wrangler.toml)으로 배포한 뒤 `https://elemental-legion-relay.<계정>.workers.dev/relay`를 `.artifacts/relay-test/relay-discovery-url.txt`에 저장한다. 주소를 등록할 키는 Worker의 `RELAY_PUBLISH_TOKEN` 비밀 값과 개발 PC의 `.artifacts/relay-test/relay-discovery-token.txt`에만 저장한다. Windows 빌드에는 공개 Worker 주소와 방 서버를 포함한다. `ClientFlow`의 **Online Service Url**을 지정한 빌드는 이 설정을 우선 사용한다.
+
+Worker 설정을 하기 전에는 Unity Editor와 이 PC의 테스트 빌드에서 5번이 저장한 `relay-test-url.txt`를 사용할 수 있다. `.artifacts/relay-test/player-path.txt`에 `.artifacts` 기준의 실행 파일 경로를 한 줄 적으면 런처가 해당 빌드의 임시 주소 파일을 갱신한다.
 
 Quick Tunnel의 공개 구간은 HTTPS/WSS이며, PC 안에서는 터널이 `127.0.0.1`의 자동 배정 포트로 연결한다. 테스트 데이터는 `.server-data/relay-test`에 따로 저장한다. 이 모드는 임시 공개 주소를 사용한다. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
