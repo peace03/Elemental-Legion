@@ -277,6 +277,8 @@ namespace ElementalLegion.Client.UI
                 bool changedTarget = !root.gameObject.activeSelf || building.Id != lastEntity;
                 root.gameObject.SetActive(true);
                 if (changedTarget && !usesFlareSurface) frame.Pulse(cardUi.ReduceMotion);
+                if (changedTarget || building.Kind != lastKind)
+                    icon.sprite = BattlePortraits.Facility(building.Kind) ?? cardUi.Art.Building(building.Kind);
                 lastEntity = building.Id;
                 lastKind = building.Kind;
                 lastElement = building.TowerElement;
@@ -296,7 +298,6 @@ namespace ElementalLegion.Client.UI
                 lastProductionSeconds = productionSeconds;
                 title.text = IsTower(building.Kind) && building.TowerElement >= 0 && building.TowerElement < elements.Length
                     ? $"{Name(building.Kind)}\n<size=14>{elements[building.TowerElement]}</size>" : Name(building.Kind);
-                icon.sprite = cardUi.Art.Building(building.Kind);
                 detail.text = own && building.Kind == BuildingKind.Collector
                     ? $"{rules.CollectorProductionTicks(building.UpgradeBranch, building.UpgradeRank) * rules.DeltaTime:0.##}초마다 " +
                       $"{rules.CollectorProductionAmount(building.UpgradeBranch, building.UpgradeRank)}핵 생성" +

@@ -64,7 +64,6 @@ namespace ElementalLegion.Client.UI
                 MoveTrainingRect((RectTransform)button.transform, tacticalTrainingContent,
                     (cell < 4 ? 37 + cell * 123 : 68 + (cell - 4) * 150), 253 + cell / 4 * 128, 116, 128);
                 Image icon = button.transform.Find("Element icon").GetComponent<Image>();
-                icon.sprite = TrainingEmblem(index);
                 MoveTrainingRect(icon.rectTransform, button.transform, 26, 5, 64, 64);
                 icon.rectTransform.pivot = Vector2.one * .5f;
                 icon.rectTransform.anchoredPosition = new Vector2(58, -37);
@@ -142,7 +141,7 @@ namespace ElementalLegion.Client.UI
                 return;
             }
             var (heals, power, range) = TrainingCombatValues(rules, observation, shown);
-            trainingDetailEmblem.sprite = TrainingEmblem(shown);
+            trainingDetailEmblem.sprite = trainingPortraits[shown];
             trainingAttackGlyph.gameObject.SetActive(!heals);
             trainingHealGlyph.gameObject.SetActive(heals);
             trainingPowerValue.text = $"{power:0.##}";
@@ -162,7 +161,7 @@ namespace ElementalLegion.Client.UI
             trainingProgressTip.anchoredPosition = new Vector2(7 + width, -6.5f);
             if (active)
             {
-                trainingActiveEmblem.sprite = TrainingEmblem(frame.TrainingElement);
+                trainingActiveEmblem.sprite = trainingPortraits[frame.TrainingElement];
                 double seconds = Math.Max(0, frame.TrainingEndTick - frame.Tick) * rules.DeltaTime;
                 trainingRemaining.text = $"{seconds:0.#}초";
             }

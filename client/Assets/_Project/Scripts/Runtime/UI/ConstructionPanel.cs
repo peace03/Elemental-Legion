@@ -32,7 +32,8 @@ namespace ElementalLegion.Client.UI
         private readonly TMP_Dropdown[] towerOptions = new TMP_Dropdown[2];
         private readonly TMP_Text[] towerOptionLabels = new TMP_Text[2];
         private readonly bool tactical;
-        private readonly RectTransform[] facilityIcons = new RectTransform[Kinds.Length];
+        private readonly Image[] facilityIcons = new Image[Kinds.Length];
+        private readonly Image legacyFacilityPortrait;
         private readonly Button close;
         private readonly string[] availability = new string[Kinds.Length];
         private readonly WorldInfoCards worldInfo;
@@ -88,12 +89,18 @@ namespace ElementalLegion.Client.UI
                 buildLabels[index] = build[index].GetComponentInChildren<TMP_Text>();
                 buildLabels[index].fontSize = 13;
                 buildLabels[index].alignment = TextAlignmentOptions.MidlineLeft;
-                facilityIcons[index] = ui.Icon(build[index].transform, "Facility icon", ui.Art.Building(kind), 0, 0, 38, 38).rectTransform;
+                Sprite portrait = BattlePortraits.Facility(kind) ?? ui.Art.Building(kind);
+                facilityIcons[index] = ui.Icon(build[index].transform, "Facility icon", portrait, 0, 0, 38, 38);
             }
             AddTowerOptions(ui, elements, ElementGroup.Nature, "자연 원소");
             AddTowerOptions(ui, elements, ElementGroup.Energy, "에너지 원소");
             detail = ui.Label(panel, "Facility description", "", 14, 12, 267, 324, 64);
             detail.textWrappingMode = TextWrappingModes.Normal;
+            if (!tactical)
+            {
+                legacyFacilityPortrait = ui.Icon(panel, "Selected facility icon", null, 0, 0, 52, 52);
+                legacyFacilityPortrait.enabled = false;
+            }
             cancel = ui.Button(panel, "배치 취소", 12, 380, 324, 34, CancelFromButton, true);
             cancelLabel = cancel.GetComponentInChildren<TMP_Text>();
             cancelLabel.fontSize = 15;
@@ -131,7 +138,7 @@ namespace ElementalLegion.Client.UI
             {
                 ObservatoryUi.Place((RectTransform)build[index].transform, Vector2.up,
                     new Vector2(12 + index % 2 * (cellWidth + 8), -42 - index / 2 * 55), new Vector2(cellWidth, 49));
-                ObservatoryUi.Place(facilityIcons[index], Vector2.up, new Vector2(6, -5), new Vector2(38, 38));
+                ObservatoryUi.Place(facilityIcons[index].rectTransform, Vector2.up, new Vector2(6, -5), new Vector2(38, 38));
                 ObservatoryUi.Place(buildLabels[index].rectTransform, Vector2.up, new Vector2(49, -2), new Vector2(cellWidth - 54, 45));
             }
             for (int index = 0; index < towerOptions.Length; index++)
@@ -139,7 +146,8 @@ namespace ElementalLegion.Client.UI
                 ObservatoryUi.Place(towerOptionLabels[index].rectTransform, Vector2.up, new Vector2(12, -333), new Vector2(92, 31));
                 ObservatoryUi.Place((RectTransform)towerOptions[index].transform, Vector2.up, new Vector2(108, -333), new Vector2(width - 120, 31));
             }
-            ObservatoryUi.Place(detail.rectTransform, Vector2.up, new Vector2(12, -266), new Vector2(width - 24, 64));
+            ObservatoryUi.Place(detail.rectTransform, Vector2.up, new Vector2(12, -266), new Vector2(width - 84, 64));
+            ObservatoryUi.Place(legacyFacilityPortrait.rectTransform, Vector2.up, new Vector2(width - 64, -271), new Vector2(52, 52));
             ObservatoryUi.Place((RectTransform)cancel.transform, Vector2.up, new Vector2(12, 72 - height), new Vector2(width - 24, 33));
             ObservatoryUi.Place(cancelLabel.rectTransform, Vector2.up, Vector2.zero, new Vector2(width - 24, 33));
             ObservatoryUi.Place(status.rectTransform, Vector2.up, new Vector2(12, 36 - height), new Vector2(width - 24, 32));
@@ -476,9 +484,12 @@ namespace ElementalLegion.Client.UI
                 towerOptionLabels[index].gameObject.SetActive(show);
             }
             BuildingKind? item = selected ?? hovered ?? chosen;
+            legacyFacilityPortrait.enabled = item.HasValue;
             if (!item.HasValue) { detail.text = "시설을 고르면 건설 조건을 확인할 수 있습니다. 원시핵을 클릭하면 레벨을 올릴 수 있습니다."; return; }
             BuildingKind kind = item.Value;
-            string reason = availability[Array.IndexOf(Kinds, kind)];
+            int facility = Array.IndexOf(Kinds, kind);
+            legacyFacilityPortrait.sprite = facilityIcons[facility].sprite;
+            string reason = availability[facility];
             string terms = BuildingTooltip.BuildTerms(rules, kind);
             string description = BuildingTooltip.Function(rules, kind);
             if (BuildingTooltip.IsTower(kind) && SelectedTowerElement(kind) is int element && element >= 0)

@@ -107,7 +107,7 @@ namespace ElementalLegion.Client.UI
         {
             Button card = build[index];
             MoveTactical((RectTransform)card.transform, tacticalContent, 21 + index % 2 * 198, 117 + index / 2 * 84, 190, 77);
-            MoveTactical(facilityIcons[index], card.transform, 0, -4, 91, 85);
+            MoveTactical(facilityIcons[index].rectTransform, card.transform, 0, -4, 91, 85);
             buildLabels[index].enabled = false;
             TacticalUiGlyph.Add(card.transform, "Price icon", TacticalGlyph.Core, 94, 27, 20, 20, PaleGold);
             tacticalCosts[index] = TacticalLabel(card.transform, "Facility cost", "", 20, 120, 17, 66, 39);
@@ -198,7 +198,7 @@ namespace ElementalLegion.Client.UI
                 StyleTacticalButton(build[index], active ? new Color32(68, 55, 38, 255) : CardFill,
                     active ? PaleGold : CardEdge, 6, active);
                 bool available = build[index].interactable && availability[index] == null;
-                facilityIcons[index].GetComponent<Image>().color = available || tacticalInstalled[index].gameObject.activeSelf
+                facilityIcons[index].color = available || tacticalInstalled[index].gameObject.activeSelf
                     ? Color.white : new Color32(192, 187, 181, 242);
             }
             BuildingKind? shown = selected ?? hovered ?? chosen;
@@ -209,9 +209,10 @@ namespace ElementalLegion.Client.UI
             if (hasFacility)
             {
                 BuildingKind kind = shown.Value;
-                tacticalFacility.sprite = ui.Art.Building(kind);
+                int facility = Array.IndexOf(Kinds, kind);
+                tacticalFacility.sprite = facilityIcons[facility].sprite;
                 tacticalName.text = BuildingTooltip.Name(kind);
-                string reason = availability[Array.IndexOf(Kinds, kind)];
+                string reason = availability[facility];
                 detail.text = reason ?? string.Empty;
                 tacticalValues[0].text = rules.BuildingCost(kind).ToString();
                 tacticalValues[1].text = $"{rules.BuildingConstructionSeconds(kind):0.##}초";

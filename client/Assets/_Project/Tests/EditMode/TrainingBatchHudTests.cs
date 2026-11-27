@@ -59,6 +59,68 @@ namespace ElementalLegion.Client.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void TrainingCardsAndDetailsUseTheBattlefieldPortraits(bool tactical)
+        {
+            if (tactical)
+            {
+                Object.DestroyImmediate(root);
+                BuildHud(tactical: true);
+            }
+
+            Button[] buttons = Field<Button[]>("train");
+            for (int index = 0; index < buttons.Length; index++)
+            {
+                string id = rules.Elements[index].Id;
+                Sprite portrait = Resources.Load<Sprite>($"BattlePortraits/Elements/{id}");
+                Assert.That(portrait, Is.Not.Null, id);
+                Image card = buttons[index].transform.Find("Element icon").GetComponent<Image>();
+                Assert.That(card.sprite, Is.SameAs(portrait), id);
+                Assert.That(card.preserveAspect, Is.True, id);
+            }
+
+            int water = rules.ElementIndex("water");
+            ExecuteEvents.Execute(buttons[water].gameObject, new PointerEventData(null), ExecuteEvents.pointerEnterHandler);
+            string detailPath = tactical ? "Training design/Training stats/Selected emblem" : "Selected portrait";
+            Image detailImage = Field<RectTransform>("trainingPanel").Find(detailPath).GetComponent<Image>();
+            Assert.That(detailImage.isActiveAndEnabled, Is.True);
+            Assert.That(detailImage.sprite, Is.SameAs(buttons[water].transform.Find("Element icon").GetComponent<Image>().sprite));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ConstructionCardsAndDetailsUseTheBattlefieldPortraits(bool tactical)
+        {
+            if (tactical)
+            {
+                Object.DestroyImmediate(root);
+                BuildHud(tactical: true);
+            }
+
+            Set("Tick", 0L);
+            Set("SpatialReady", true);
+            hud.Apply(frame);
+            hud.SetPanel(HudPanelKind.Construction);
+            var panel = Field<ConstructionPanel>("construction");
+            string prefix = tactical ? "Construction design/" : "";
+            foreach (BuildingKind kind in Enum.GetValues(typeof(BuildingKind)))
+            {
+                Sprite portrait = Resources.Load<Sprite>($"BattlePortraits/Facilities/{kind}");
+                Assert.That(portrait, Is.Not.Null, kind.ToString());
+                if (kind == BuildingKind.Base) continue;
+                Transform facility = panel.Window.Find(prefix + BuildingTooltip.Name(kind));
+                Assert.That(facility.Find("Facility icon").GetComponent<Image>().sprite, Is.SameAs(portrait), kind.ToString());
+            }
+
+            Button card = panel.Window.Find(prefix + BuildingTooltip.Name(BuildingKind.Collector)).GetComponent<Button>();
+            card.onClick.Invoke();
+            string detailPath = tactical ? "Facility details/Selected facility icon" : "Selected facility icon";
+            Image detailImage = panel.Window.Find(prefix + detailPath).GetComponent<Image>();
+            Assert.That(detailImage.isActiveAndEnabled, Is.True);
+            Assert.That(detailImage.sprite, Is.SameAs(card.transform.Find("Facility icon").GetComponent<Image>().sprite));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void EveryVisibleTrainingElementShowsItsPriceBeforeSelection(bool tactical)
         {
             if (tactical)
