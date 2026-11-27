@@ -9,13 +9,29 @@ namespace ElementalLegion.Shared.Sim
         internal static void Refresh(WorldState world)
         {
             world.Grid.Rebuild(world.Units);
+            RefreshFromCurrentGrid(world);
+        }
+
+        /// <summary>유닛 목록과 위치로 만든 격자가 여전히 유효한 틱 끝에서 호출한다.</summary>
+        internal static void RefreshFromCurrentGrid(WorldState world)
+        {
             Span<int> joined = stackalloc int[world.Rules.MaxPlayers * 4];
             Span<int> reinforcing = stackalloc int[joined.Length];
+            Span<ulong> observedOwners = stackalloc ulong[world.Rules.MaxPlayers];
             SquadSystem.CountMembers(world, joined, reinforcing);
-            foreach (UnitState unit in world.Units) unit.VisibleTo = 0;
             foreach (PlayerState player in world.Players) player.VisionSources.Clear();
+            Vector2 unitMinimum = new Vector2(float.PositiveInfinity), unitMaximum = new Vector2(float.NegativeInfinity);
             foreach (UnitState unit in world.Units)
-                if (unit.OwnerId >= 0 && unit.Health > 0) world.PlayerById[unit.OwnerId].VisionSources.Add(unit.Position);
+            {
+                unit.VisibleTo = 0;
+                if (!(unit.Health > 0)) continue;
+                if (world.CameraVisibility)
+                {
+                    unitMinimum = Vector2.Min(unitMinimum, unit.Position);
+                    unitMaximum = Vector2.Max(unitMaximum, unit.Position);
+                }
+                if (unit.OwnerId >= 0) world.PlayerById[unit.OwnerId].VisionSources.Add(unit.Position);
+            }
             foreach (BuildingState building in world.Buildings)
                 if (!building.IsUnderConstruction && !building.Abandoned) world.PlayerById[building.OwnerId].VisionSources.Add(building.Position);
             world.Standings.Clear();
@@ -28,33 +44,42 @@ namespace ElementalLegion.Shared.Sim
                 int byScore = right.Score.CompareTo(left.Score);
                 return byScore == 0 ? left.PlayerId.CompareTo(right.PlayerId) : byScore;
             });
+            ulong standingOwners = 0;
+            foreach (PlayerStanding standing in world.Standings) standingOwners |= 1UL << world.PlayerById[standing.PlayerId].Slot;
+            ulong cameraAudience = 0, activeSlots = 0;
+            CameraSight? commonCamera = world.CameraVisibility
+                ? new CameraSight(Vector2.Zero, new Vector2(world.Rules.MapSize), world.Rules.MapSize)
+                : (CameraSight?)null;
             foreach (PlayerState player in world.Players)
             {
                 int squadOffset = player.Slot * 4;
                 ulong mask = 1UL << player.Slot;
+                activeSlots |= mask;
                 player.Vision.Begin();
                 CameraSight? cameraSight = null;
+                bool cameraCoversUnits = false;
                 if (world.CameraVisibility && player.GhostEndTick == 0)
                 {
                     var sight = new CameraSight(SquadSystem.FocusPosition(player, joined[squadOffset + player.FocusAnchor - 1]), world.Rules.CameraVisionHalfSize, world.Rules.MapSize);
                     cameraSight = sight;
-                    world.Grid.MarkVisible(sight, mask);
+                    commonCamera = commonCamera?.Intersect(sight);
+                    // 카메라가 유닛 전체를 포함하면 원형 시야는 지형 공개에만 더하면 된다.
+                    cameraCoversUnits = sight.Contains(unitMinimum) && sight.Contains(unitMaximum);
+                    if (cameraCoversUnits) cameraAudience |= mask;
+                    else world.Grid.MarkVisible(sight, mask);
                     player.Vision.Reveal(sight);
                 }
+                else commonCamera = null;
                 foreach (Vector2 source in player.VisionSources)
                 {
                     if (cameraSight.HasValue && cameraSight.Value.ContainsCircle(source, world.Rules.VisionRadius)) continue;
-                    world.Grid.MarkVisible(source, world.Rules.VisionRadius, mask);
+                    if (!cameraCoversUnits) world.Grid.MarkVisible(source, world.Rules.VisionRadius, mask);
                     player.Vision.Reveal(source, world.Rules.VisionRadius);
                 }
                 player.Vision.Commit();
                 WorldView view = player.View;
                 view.MapLayout = world.MapLayout;
                 view.ConfigureObservation(world.Rules, player.VisionSources, cameraSight);
-                player.PreviousObservedUnits.Clear();
-                foreach(UnitView previous in view.UnitBuffer)player.PreviousObservedUnits.Add(previous.Id);
-                player.PreviousObservedBuildings.Clear();
-                foreach (BuildingView previous in view.BuildingBuffer) player.PreviousObservedBuildings.Add(previous.Id);
                 view.Vision = player.Vision;
                 view.PlayerId = player.Id; view.Tick = world.Tick; view.LegionPosition = player.LegionPosition;
                 view.Direction = player.Direction; view.AppliedSequence = player.AppliedSequence;
@@ -89,32 +114,8 @@ namespace ElementalLegion.Shared.Sim
                 view.RallyingCount = 0;
                 Array.Clear(view.ElementBuffer,0,view.ElementBuffer.Length);
                 view.CandidateBuffer.Clear(); view.UnitBuffer.Clear(); view.CoreBuffer.Clear(); view.EventBuffer.Clear();view.BuildingBuffer.Clear();view.AreaBuffer.Clear();
-                foreach (UnitState unit in world.Units)
-                    if (unit.Health > 0 && (unit.OwnerId == player.Id || (unit.VisibleTo & mask) != 0))
-                    {
-                        view.UnitBuffer.Add(new UnitView(unit, world.Rules.Elements[unit.Element].Hp,world.Time, unit.OwnerId == player.Id));
-                        if (unit.OwnerId == player.Id)
-                        {
-                            view.ElementBuffer[unit.Element]++;
-                            if (unit.Garrison || unit.IsReinforcing)
-                            {
-                                view.GarrisonCount++;
-                                if (player.Rallies(unit)) view.RallyingCount++;
-                            }
-                        }
-                    }
+                observedOwners[player.Slot] = standingOwners;
                 view.GarrisonArrivals = player.GarrisonArrivals;
-                foreach(BuildingState building in world.Buildings)
-                    if(building.OwnerId==player.Id||view.CanSeePoint(building.Position))
-                        view.BuildingBuffer.Add(new BuildingView(building, world.PlayerById[building.OwnerId].GhostEndTick, building.OwnerId == player.Id));
-                view.OwnerColorBuffer.Clear();
-                ulong coloredOwners = 0;
-                foreach (PlayerStanding standing in world.Standings) coloredOwners |= 1UL << world.PlayerById[standing.PlayerId].Slot;
-                foreach (UnitView unit in view.UnitBuffer)
-                    if (unit.OwnerId >= 0) coloredOwners |= 1UL << world.PlayerById[unit.OwnerId].Slot;
-                foreach (BuildingView building in view.BuildingBuffer) coloredOwners |= 1UL << world.PlayerById[building.OwnerId].Slot;
-                foreach (PlayerState owner in world.Players)
-                    if ((coloredOwners & (1UL << owner.Slot)) != 0) view.OwnerColorBuffer.Add(new OwnerColorView(owner.Id, owner.ColorId));
                 foreach(AreaState area in world.Areas)
                     if(area.Expires>world.Time&&view.CanSeePoint(area.Position))view.AreaBuffer.Add(new AreaView(area,world.Rules.TickRate));
                 foreach (ConversionCandidateState candidate in world.Candidates)
@@ -126,62 +127,172 @@ namespace ElementalLegion.Shared.Sim
                     }
                 foreach (CoreState core in world.Cores)
                     if (view.CanSeePoint(core.Position)) view.CoreBuffer.Add(new CoreView(core,world.Rules.TickRate));
-                foreach (SimEvent item in world.Events)
-                {
-                    if (item.Kind == SimEventKind.CoresProduced)
-                    {
-                        if (item.OwnerId == player.Id)
-                        {
-                            int collector = Known(world, player, item.EntityId, ObservedEntityKind.Building, mask) ? item.EntityId : 0;
-                            view.EventBuffer.Add(new SimEvent(item.Kind, player.Id, 0, 0, Vector2.Zero, item.Amount,
-                                entityId: collector, entityKind: ObservedEntityKind.Building));
-                        }
-                        continue;
-                    }
-                    if (item.Kind == SimEventKind.BaseUnderAttack)
-                    {
-                        if (item.OwnerId == player.Id) view.EventBuffer.Add(item);
-                        continue;
-                    }
-                    bool command = item.Kind == SimEventKind.CommandRejected || item.Kind == SimEventKind.CommandApplied;
-                    if (command && item.OwnerId != player.Id) continue;
-                    bool personal = item.OwnerId == player.Id && (command || item.Kind == SimEventKind.CorePickedUp || item.Kind == SimEventKind.Trained);
-                    if (!personal && !view.CanSeePoint(item.Position)) continue;
-                    bool sourceKnown=Known(world,player,item.SourceId,item.SourceKind,mask)||item.HasSourcePosition&&WasObserved(player,item.SourceId,item.SourceKind)&&view.CanSeePoint(item.SourcePosition);
-                    bool targetKnown=Known(world,player,item.TargetId,item.TargetKind,mask)||WasObserved(player,item.TargetId,item.TargetKind)&&view.CanSeePoint(item.Position);
-                    bool victimElement=item.Kind==SimEventKind.Death||item.Kind==SimEventKind.Converted||item.Kind==SimEventKind.Rescued||item.Kind==SimEventKind.Trained;
-                    bool ownerKnown=sourceKnown||item.OwnerId==player.Id||targetKnown&&(item.Kind==SimEventKind.Converted||item.Kind==SimEventKind.Rescued||item.Kind==SimEventKind.Trained);
-                    bool originKnown=sourceKnown&&item.HasSourcePosition&&view.CanSeePoint(item.SourcePosition);
-                    int entityId=(item.EntityKind==ObservedEntityKind.Unit||item.EntityKind==ObservedEntityKind.Building)&&!targetKnown?0:item.EntityId;
-                    view.EventBuffer.Add(new SimEvent(item.Kind,ownerKnown?item.OwnerId:-1,
-                        sourceKnown?item.SourceId:0,targetKnown?item.TargetId:0,item.Position,item.Amount,item.Detail,item.Sequence,
-                        (victimElement?targetKnown:sourceKnown)?item.Element:-1,originKnown?item.SourcePosition:default,originKnown,entityId,item.EntityKind,
-                        sourceKnown?item.SourceKind:ObservedEntityKind.Unit,item.TargetKind));
-                }
             }
-            world.Metrics.PlayerUnits = 0; world.Metrics.NeutralUnits = 0;
+            ObserveEvents(world, cameraAudience, activeSlots, commonCamera);
+            world.PreviousObservedUnits.Clear();
+            world.PreviousObservedBuildings.Clear();
+            world.PreviousObservationSlots = activeSlots;
+            ObserveUnits(world, observedOwners, cameraAudience);
+            ObserveBuildings(world, observedOwners);
+            foreach (PlayerState player in world.Players)
+            {
+                player.View.OwnerColorBuffer.Clear();
+                foreach (PlayerState owner in world.Players)
+                    if ((observedOwners[player.Slot] & (1UL << owner.Slot)) != 0)
+                        player.View.OwnerColorBuffer.Add(new OwnerColorView(owner.Id, owner.ColorId));
+            }
             world.Metrics.ReservedUnitSlots = world.ReservedUnitSlots;
             world.Metrics.Candidates = world.Candidates.Count;
             world.Metrics.Ghosts = world.GhostCount;
-            world.Metrics.EcologyNeutralUnits = 0;
-            foreach (UnitState unit in world.Units)
-                if (unit.Health > 0)
-                {
-                    if (unit.OwnerId >= 0) world.Metrics.PlayerUnits++;
-                    else { world.Metrics.NeutralUnits++; if (unit.EcologyNeutral) world.Metrics.EcologyNeutralUnits++; }
-                }
             world.Metrics.Tick = world.Tick; world.Metrics.DroppedCores = world.Cores.Count;
         }
-        private static bool Known(WorldState world, PlayerState player, int id, ObservedEntityKind kind, ulong mask)
+
+        private static void ObserveUnits(WorldState world, Span<ulong> observedOwners, ulong cameraAudience)
         {
-            if (id == 0) return false;
-            if (kind == ObservedEntityKind.Building)
-                return world.BuildingById.TryGetValue(id, out BuildingState building) &&
-                    (building.OwnerId == player.Id || player.View.CanSeePoint(building.Position));
-            return world.UnitById.TryGetValue(id, out UnitState unit) && (unit.OwnerId == player.Id || (unit.VisibleTo & mask) != 0);
+            int playerUnits = 0, neutralUnits = 0, ecologyUnits = 0;
+            double time = world.Time;
+            foreach (UnitState unit in world.Units)
+            {
+                if (!(unit.Health > 0)) continue;
+                PlayerState owner = null;
+                ulong ownerMask = 0;
+                if (unit.OwnerId >= 0)
+                {
+                    playerUnits++;
+                    owner = world.PlayerById[unit.OwnerId];
+                    ownerMask = 1UL << owner.Slot;
+                    owner.View.ElementBuffer[unit.Element]++;
+                    if (unit.Garrison || unit.IsReinforcing)
+                    {
+                        owner.View.GarrisonCount++;
+                        if (owner.Rallies(unit)) owner.View.RallyingCount++;
+                    }
+                }
+                else
+                {
+                    neutralUnits++;
+                    if (unit.EcologyNeutral) ecologyUnits++;
+                }
+                unit.VisibleTo |= cameraAudience;
+                ulong audience = unit.VisibleTo | ownerMask;
+                if (audience == 0) continue;
+                world.PreviousObservedUnits.Add(unit.Id, audience);
+                float maxHealth = world.Rules.Elements[unit.Element].Hp;
+                ushort statusMask = UnitView.ReadStatusMask(unit, time);
+                var observation = new UnitView(unit, maxHealth, statusMask);
+                foreach (PlayerState player in world.Players)
+                {
+                    if ((audience & (1UL << player.Slot)) == 0) continue;
+                    bool privateFields = player == owner && (unit.DestinationSquadId != 0 || unit.IsSquadTransfer);
+                    player.View.UnitBuffer.Add(privateFields ? new UnitView(unit, maxHealth, statusMask, own: true) : observation);
+                    observedOwners[player.Slot] |= ownerMask;
+                }
+            }
+            world.Metrics.PlayerUnits = playerUnits;
+            world.Metrics.NeutralUnits = neutralUnits;
+            world.Metrics.EcologyNeutralUnits = ecologyUnits;
         }
-        private static bool WasObserved(PlayerState player, int id, ObservedEntityKind kind)
-            => (kind == ObservedEntityKind.Building ? player.PreviousObservedBuildings : player.PreviousObservedUnits).Contains(id);
+
+        private static void ObserveBuildings(WorldState world, Span<ulong> observedOwners)
+        {
+            foreach (BuildingState building in world.Buildings)
+            {
+                PlayerState owner = world.PlayerById[building.OwnerId];
+                ulong ownerMask = 1UL << owner.Slot, audience = 0;
+                foreach (PlayerState player in world.Players)
+                {
+                    bool own = player == owner;
+                    if (!own && !player.View.CanSeePoint(building.Position)) continue;
+                    player.View.BuildingBuffer.Add(new BuildingView(building, owner.GhostEndTick, own));
+                    observedOwners[player.Slot] |= ownerMask;
+                    audience |= 1UL << player.Slot;
+                }
+                world.PreviousObservedBuildings.Add(building.Id, audience);
+            }
+        }
+
+        private static void ObserveEvents(WorldState world, ulong cameraAudience, ulong activeSlots, CameraSight? commonCamera)
+        {
+            foreach (SimEvent item in world.Events)
+            {
+                if (item.Kind == SimEventKind.CoresProduced || item.Kind == SimEventKind.BaseUnderAttack)
+                {
+                    if (!world.PlayerById.TryGetValue(item.OwnerId, out PlayerState owner)) continue;
+                    if (item.Kind == SimEventKind.BaseUnderAttack) owner.View.EventBuffer.Add(item);
+                    else
+                    {
+                        int collector = world.BuildingById.TryGetValue(item.EntityId, out BuildingState building) &&
+                            (building.OwnerId == owner.Id || owner.View.CanSeePoint(building.Position)) ? item.EntityId : 0;
+                        owner.View.EventBuffer.Add(new SimEvent(item.Kind, owner.Id, 0, 0, Vector2.Zero, item.Amount,
+                            entityId: collector, entityKind: ObservedEntityKind.Building));
+                    }
+                    continue;
+                }
+                ulong sourceAudience = EntityAudience(world, item.SourceId, item.SourceKind, cameraAudience);
+                ulong targetAudience = EntityAudience(world, item.TargetId, item.TargetKind, cameraAudience);
+                ulong sourcePrevious = item.HasSourcePosition && sourceAudience != activeSlots
+                    ? PreviousAudience(world, item.SourceId, item.SourceKind) : 0;
+                ulong targetPrevious = targetAudience != activeSlots ? PreviousAudience(world, item.TargetId, item.TargetKind) : 0;
+                bool command = item.Kind == SimEventKind.CommandRejected || item.Kind == SimEventKind.CommandApplied;
+                bool ownDelivery = command || item.Kind == SimEventKind.CorePickedUp || item.Kind == SimEventKind.Trained;
+                bool identifiesOwner = item.Kind == SimEventKind.Converted || item.Kind == SimEventKind.Rescued || item.Kind == SimEventKind.Trained;
+                bool victimElement = identifiesOwner || item.Kind == SimEventKind.Death;
+                bool commonPosition = commonCamera.HasValue && commonCamera.Value.Contains(item.Position);
+                bool commonOrigin = item.HasSourcePosition && commonCamera.HasValue && commonCamera.Value.Contains(item.SourcePosition);
+                bool samePosition = item.SourcePosition == item.Position;
+                int lastExposure = -1;
+                SimEvent observed = default;
+                foreach (PlayerState player in world.Players)
+                {
+                    bool ownEvent = item.OwnerId == player.Id;
+                    if (command && !ownEvent) continue;
+                    WorldView view = player.View;
+                    bool personal = ownEvent && ownDelivery;
+                    if (!personal && !commonPosition && !view.CanSeePoint(item.Position)) continue;
+                    ulong mask = 1UL << player.Slot;
+                    bool sourceKnown = (sourceAudience & mask) != 0;
+                    bool originKnown = item.HasSourcePosition && ((sourceAudience | sourcePrevious) & mask) != 0 &&
+                        (commonOrigin || !personal && samePosition || view.CanSeePoint(item.SourcePosition));
+                    sourceKnown |= originKnown;
+                    bool targetKnown = (targetAudience & mask) != 0 || (targetPrevious & mask) != 0 &&
+                        (!personal || commonPosition || view.CanSeePoint(item.Position));
+                    bool ownerKnown = sourceKnown || ownEvent || targetKnown && identifiesOwner;
+                    int exposure = (sourceKnown ? 1 : 0) | (targetKnown ? 2 : 0) | (originKnown ? 4 : 0) | (ownerKnown ? 8 : 0);
+                    if (exposure != lastExposure)
+                    {
+                        int entityId = (item.EntityKind == ObservedEntityKind.Unit || item.EntityKind == ObservedEntityKind.Building) && !targetKnown ? 0 : item.EntityId;
+                        observed = new SimEvent(item.Kind, ownerKnown ? item.OwnerId : -1,
+                            sourceKnown ? item.SourceId : 0, targetKnown ? item.TargetId : 0, item.Position, item.Amount, item.Detail, item.Sequence,
+                            (victimElement ? targetKnown : sourceKnown) ? item.Element : -1, originKnown ? item.SourcePosition : default, originKnown, entityId, item.EntityKind,
+                            sourceKnown ? item.SourceKind : ObservedEntityKind.Unit, item.TargetKind);
+                        lastExposure = exposure;
+                    }
+                    view.EventBuffer.Add(observed);
+                }
+            }
+        }
+
+        private static ulong EntityAudience(WorldState world, int id, ObservedEntityKind kind, ulong cameraAudience)
+        {
+            if (id == 0) return 0;
+            if (kind != ObservedEntityKind.Building)
+            {
+                if (!world.UnitById.TryGetValue(id, out UnitState unit)) return 0;
+                ulong visible = unit.VisibleTo | (unit.Health > 0 ? cameraAudience : 0);
+                return unit.OwnerId >= 0 ? visible | (1UL << world.PlayerById[unit.OwnerId].Slot) : visible;
+            }
+            if (!world.BuildingById.TryGetValue(id, out BuildingState building)) return 0;
+            ulong audience = 0;
+            foreach (PlayerState player in world.Players)
+                if (building.OwnerId == player.Id || player.View.CanSeePoint(building.Position)) audience |= 1UL << player.Slot;
+            return audience;
+        }
+
+        private static ulong PreviousAudience(WorldState world, int id, ObservedEntityKind kind)
+        {
+            var observed = kind == ObservedEntityKind.Building ? world.PreviousObservedBuildings : world.PreviousObservedUnits;
+            return id != 0 && observed.TryGetValue(id, out ulong audience) ? audience & world.PreviousObservationSlots : 0;
+        }
     }
 
     /// <summary>서버 군단 중심에서 계산한 카메라의 지면 시야다.</summary>
@@ -194,6 +305,11 @@ namespace ElementalLegion.Shared.Sim
             Min = Vector2.Max(Vector2.Zero, center - halfSize);
             Max = Vector2.Min(new Vector2(mapSize), center + halfSize);
         }
+
+        private CameraSight(Vector2 min, Vector2 max) { Min = min; Max = max; }
+
+        internal CameraSight Intersect(CameraSight other) =>
+            new CameraSight(Vector2.Max(Min, other.Min), Vector2.Min(Max, other.Max));
 
         internal bool Contains(Vector2 point) =>
             point.X >= Min.X && point.X <= Max.X && point.Y >= Min.Y && point.Y <= Max.Y;

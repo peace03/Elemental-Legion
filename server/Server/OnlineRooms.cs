@@ -883,7 +883,7 @@ internal sealed class OnlineRooms : BackgroundService
         for (int part = 0; part < fog.ChunkCount; part++) { fog.WriteChunk(writer, part); peer.Send(writer); }
         fog.Commit();
         gameplay.Prepare(view, fog.Revision, GameplayCodec.MaxBytes - peer.PendingBytes);
-        for (int part = 0; part < gameplay.ChunkCount; part++) { gameplay.WriteChunk(writer, part); peer.Send(writer); }
+        peer.SendGameplay(gameplay, writer);
         gameplay.Commit();
     }
 

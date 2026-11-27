@@ -167,7 +167,8 @@ namespace ElementalLegion.Shared.Sim
             MovementSystem.ResolveGuardCenters(state);
             state.Grid.Rebuild(state.Units);
             economy.TickCores(state); EconomySystem.ProduceCores(state); MarkStage(6, ref start);
-            VisibilitySystem.Refresh(state); MarkStage(7, ref start);
+            // 핵 획득과 생산은 유닛의 위치나 목록을 바꾸지 않는다.
+            VisibilitySystem.RefreshFromCurrentGrid(state); MarkStage(7, ref start);
         }
 
         public WorldView GetView(int playerId) => TryGetView(playerId, out WorldView view) ? view : throw new ArgumentException("없는 플레이어입니다.", nameof(playerId));
@@ -263,6 +264,8 @@ namespace ElementalLegion.Shared.Sim
                 RecallArrivalSlots = Array.AsReadOnly(slots),
                 ProtectionEndTick = state.ProtectionEnabled ? state.Tick + (long)Math.Ceiling(state.Rules.SpawnProtectionSeconds * state.Rules.TickRate) : 0
             };
+            // 새 참가자는 같은 슬롯에 있던 이전 참가자의 관측을 물려받지 않는다.
+            state.PreviousObservationSlots &= ~(1UL << slot);
             state.Players.Add(player); state.Players.Sort((left, right) => left.Id.CompareTo(right.Id));
             state.PlayerById.Add(player.Id, player);
             state.AddBuilding(player, BuildingKind.Base, player.BasePosition, freeOrigin: true);
@@ -412,6 +415,8 @@ namespace ElementalLegion.Shared.Sim
             state.Events.Capacity = Math.Max(state.Events.Capacity, events);
             state.Commands.Capacity = Math.Max(state.Commands.Capacity, commands);
             state.Cores.Capacity = Math.Max(state.Cores.Capacity, count);
+            state.PreviousObservedUnits.EnsureCapacity(count);
+            state.PreviousObservedBuildings.EnsureCapacity(state.Buildings.Count);
             int candidateCapacity = Math.Max(count, state.Candidates.Count);
             state.Candidates.Capacity = Math.Max(state.Candidates.Capacity, candidateCapacity);
             combat.Reserve(count); economy.Reserve(count);
@@ -426,8 +431,6 @@ namespace ElementalLegion.Shared.Sim
                 player.View.CoreBuffer.Capacity = Math.Max(player.View.CoreBuffer.Capacity, count);
                 player.View.EventBuffer.Capacity = Math.Max(player.View.EventBuffer.Capacity, events);
                 player.View.BuildingBuffer.Capacity = Math.Max(player.View.BuildingBuffer.Capacity, state.Buildings.Count);
-                player.PreviousObservedUnits.EnsureCapacity(count);
-                player.PreviousObservedBuildings.EnsureCapacity(state.Buildings.Count);
                 player.View.AreaBuffer.Capacity = Math.Max(player.View.AreaBuffer.Capacity, count);
                 player.View.CandidateBuffer.Capacity = Math.Max(player.View.CandidateBuffer.Capacity, candidateCapacity);
             }

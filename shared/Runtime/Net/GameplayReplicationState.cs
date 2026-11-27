@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Numerics;
 using ElementalLegion.Shared.Data;
@@ -10,8 +11,8 @@ namespace ElementalLegion.Shared.Net
     /// <summary>매 틱의 허용 사건을 보존하고 전송 때 다시 시야로 거른다. Prepare→전송→Commit 순서다.</summary>
     public sealed class GameplayReplicationState
     {
-        private readonly List<NetworkEvent> journal=new List<NetworkEvent>(256);
-        private readonly NetworkEvent[] outgoing=new NetworkEvent[GameplayCodec.MaxEvents];
+        private NetworkEvent[] journal = Array.Empty<NetworkEvent>();
+        private int journalCount;
         private readonly HashSet<int> conversions=new HashSet<int>();
         private readonly HashSet<ObservedEntityId> visibleIds=new HashSet<ObservedEntityId>();
         private readonly NetDataWriter body=new NetDataWriter();
@@ -21,37 +22,85 @@ namespace ElementalLegion.Shared.Net
         private ulong serial;
         private bool prepared;
         public int ChunkCount=>(body.Length+GameplayCodec.PayloadBytes-1)/GameplayCodec.PayloadBytes;
+        public int PacketBytes => body.Length + ChunkCount * GameplayCodec.HeaderBytes;
         public GameplayReplicationState(GameRules rules) {if(rules==null)throw new ArgumentNullException(nameof(rules));}
         public void Capture(WorldView view)
         {
-            Bind(view);if(view.Tick<=captured)return;captured=view.Tick;conversions.Clear();
-            foreach(SimEvent item in view.Events)if((item.Kind==SimEventKind.Converted||item.Kind==SimEventKind.Rescued)&&item.EntityId>0)conversions.Add(item.EntityId);
+            Bind(view);
+            long captureTick = view.Tick;
+            if (captureTick <= captured) return;
+            captured = captureTick;
+            List<SimEvent> events = view.EventBuffer;
+            int incoming = events.Count;
+            if (incoming == 0) return;
+
+            conversions.Clear();
+            foreach (SimEvent item in events)
+                if ((item.Kind == SimEventKind.Converted || item.Kind == SimEventKind.Rescued) && item.EntityId > 0)
+                    conversions.Add(item.EntityId);
+
             int dropIncoming = 0;
-            if (view.Events.Count > GameplayCodec.MaxEvents - journal.Count)
+            if (incoming > GameplayCodec.MaxEvents - journalCount)
             {
-                int accepted = 0;
-                foreach (SimEvent item in view.Events)
-                    if (KeepOnCapture(item)) accepted++;
-                dropIncoming = TrimJournal(journal.Count + accepted - GameplayCodec.MaxEvents);
+                incoming = 0;
+                foreach (SimEvent item in events)
+                    if (KeepOnCapture(item)) incoming++;
+                dropIncoming = TrimJournal(incoming - (GameplayCodec.MaxEvents - journalCount));
             }
-            foreach(SimEvent item in view.Events)
+            int required = journalCount + (incoming - dropIncoming);
+            if (required > journal.Length)
+            {
+                int capacity = Math.Min(GameplayCodec.MaxEvents, Math.Max(required, journal.Length * 2));
+                var replacement = new NetworkEvent[capacity];
+                Array.Copy(journal, replacement, journalCount);
+                journal = replacement;
+            }
+            foreach (SimEvent item in events)
             {
                 if (!KeepOnCapture(item)) continue;
                 if (dropIncoming > 0 && IsCosmetic(item.Kind)) { dropIncoming--; continue; }
-                if (journal.Count == GameplayCodec.MaxEvents) throw new ReplicationOverflowException();
-                journal.Add(new NetworkEvent(checked(++serial),view.Tick,item));
+                if (journalCount == GameplayCodec.MaxEvents) throw new ReplicationOverflowException();
+                journal[journalCount] = new NetworkEvent(checked(++serial), captureTick, item);
+                journalCount++;
             }
         }
 
         public void Prepare(WorldView view, uint fogRevision, int wireBudget = GameplayCodec.MaxBytes)
         {
             Bind(view);if(prepared||fogRevision==0)throw new InvalidOperationException("시야 기준 및 이전 프레임 Commit을 확인하세요.");
-            visibleIds.Clear();
-            foreach(UnitView unit in view.Units)visibleIds.Add(new ObservedEntityId(ObservedEntityKind.Unit,unit.Id));
-            foreach(BuildingView building in view.Buildings)visibleIds.Add(new ObservedEntityId(ObservedEntityKind.Building,building.Id));
-            int count=0;
-            foreach(NetworkEvent item in journal)
+            GameplayCodec.WriteObservation(body, view);
+            int capacity = GameplayCodec.EventCapacity(body.Length, Math.Min(wireBudget, GameplayCodec.MaxBytes));
+            if (journalCount == 0)
             {
+                GameplayCodec.WriteEvents(body, Array.Empty<NetworkEvent>(), 0);
+            }
+            else
+            {
+                // 직렬화를 끝내면 전송은 body만 읽으므로 임시 사건 배열을 즉시 돌려줄 수 있다.
+                NetworkEvent[] outgoing = ArrayPool<NetworkEvent>.Shared.Rent(journalCount);
+                try
+                {
+                    int count = FilterEvents(view, outgoing);
+                    if (count > capacity) count = TrimOutgoing(outgoing, count, capacity);
+                    GameplayCodec.WriteEvents(body, outgoing, count);
+                }
+                finally { ArrayPool<NetworkEvent>.Shared.Return(outgoing); }
+            }
+            tick=view.Tick;revision=fogRevision;batch=checked(batch+1);prepared=true;
+        }
+
+        private int FilterEvents(WorldView view, NetworkEvent[] outgoing)
+        {
+            visibleIds.Clear();
+            visibleIds.EnsureCapacity(view.UnitBuffer.Count + view.BuildingBuffer.Count);
+            foreach (UnitView unit in view.UnitBuffer)
+                visibleIds.Add(new ObservedEntityId(ObservedEntityKind.Unit, unit.Id));
+            foreach (BuildingView building in view.BuildingBuffer)
+                visibleIds.Add(new ObservedEntityId(ObservedEntityKind.Building, building.Id));
+            int count=0;
+            for (int index = 0; index < journalCount; index++)
+            {
+                ref readonly NetworkEvent item = ref journal[index];
                 SimEvent data=item.Data;
                 if (data.Kind == SimEventKind.CoresProduced)
                 {
@@ -89,14 +138,10 @@ namespace ElementalLegion.Shared.Net
                     source?data.SourceKind:ObservedEntityKind.Unit,target&&data.TargetId>0?data.TargetKind:ObservedEntityKind.Unit);
                 outgoing[count++]=new NetworkEvent(item.Serial,item.Tick,sanitized);
             }
-            GameplayCodec.WriteObservation(body, view);
-            int capacity = GameplayCodec.EventCapacity(body.Length, Math.Min(wireBudget, GameplayCodec.MaxBytes));
-            if (count > capacity) count = TrimOutgoing(count, capacity);
-            GameplayCodec.WriteEvents(body, outgoing, count);
-            tick=view.Tick;revision=fogRevision;batch=checked(batch+1);prepared=true;
+            return count;
         }
 
-        private bool KeepOnCapture(SimEvent item)
+        private bool KeepOnCapture(in SimEvent item)
         {
             if (item.Kind == SimEventKind.Death && item.EntityKind == ObservedEntityKind.Unit && conversions.Contains(item.EntityId)) return false;
             return item.EntityId != 0 || item.Kind != SimEventKind.Death && item.Kind != SimEventKind.Converted && item.Kind != SimEventKind.Rescued;
@@ -106,17 +151,17 @@ namespace ElementalLegion.Shared.Net
         {
             if (excess <= 0) return 0;
             int write = 0;
-            for (int read = 0; read < journal.Count; read++)
+            for (int read = 0; read < journalCount; read++)
             {
                 NetworkEvent item = journal[read];
                 if (excess > 0 && IsCosmetic(item.Data.Kind)) { excess--; continue; }
                 journal[write++] = item;
             }
-            journal.RemoveRange(write, journal.Count - write);
+            journalCount = write;
             return excess;
         }
 
-        private int TrimOutgoing(int count, int capacity)
+        private static int TrimOutgoing(NetworkEvent[] outgoing, int count, int capacity)
         {
             int excess = count - capacity, write = 0;
             for (int read = 0; read < count; read++)
@@ -135,7 +180,20 @@ namespace ElementalLegion.Shared.Net
 
         public void WriteChunk(NetDataWriter writer,int part)
         {if(!prepared)throw new InvalidOperationException("Prepare가 필요합니다.");GameplayCodec.WriteChunk(writer,body,tick,owner,revision,batch,part);}
-        public void Commit(){if(!prepared)throw new InvalidOperationException("준비한 전송이 없습니다.");journal.Clear();prepared=false;}
+
+        /// <summary>준비된 조각을 독립 배열로 복사한다. 큐에서 전송이 끝날 때까지 보관할 수 있다.</summary>
+        public byte[] CopyChunk(NetDataWriter header, int part)
+        {
+            if (!prepared) throw new InvalidOperationException("Prepare가 필요합니다.");
+            return GameplayCodec.CopyChunk(header, body, tick, owner, revision, batch, part);
+        }
+
+        public void Commit()
+        {
+            if (!prepared) throw new InvalidOperationException("준비한 전송이 없습니다.");
+            journalCount = 0;
+            prepared = false;
+        }
         private void Bind(WorldView view)
         {if(view.PlayerId<=0||owner!=0&&owner!=view.PlayerId)throw new ArgumentException("다른 수신자의 관측입니다.");owner=view.PlayerId;}
         private bool Visible(ObservedEntityKind kind,int id)=>id>0&&visibleIds.Contains(new ObservedEntityId(kind,id));

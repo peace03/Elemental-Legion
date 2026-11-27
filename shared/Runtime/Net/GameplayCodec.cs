@@ -106,6 +106,7 @@ namespace ElementalLegion.Shared.Net
         internal static void WriteEvents(NetDataWriter writer, NetworkEvent[] events, int count)
         {
             if (count > MaxEvents || writer.Length + sizeof(int) + count * EventBytes > MaxBytes) throw new ReplicationOverflowException();
+            writer.EnsureFit(sizeof(int) + count * EventBytes);
             writer.Put(count);
             for(int index=0;index<count;index++)
             {
@@ -119,9 +120,26 @@ namespace ElementalLegion.Shared.Net
 
         internal static void WriteChunk(NetDataWriter output,NetDataWriter body,long tick,int owner,uint revision,uint batch,int part)
         {
-            int offset=checked(part*PayloadBytes);if(offset<0||offset>=body.Length)throw new ArgumentOutOfRangeException(nameof(part));
-            output.Reset();output.Put((byte)PacketKind.Gameplay);output.Put(tick);output.Put(owner);output.Put(revision);output.Put(batch);output.Put(body.Length);output.Put(offset);
-            output.Put(body.Data,offset,Math.Min(PayloadBytes,body.Length-offset));
+            int offset = WriteChunkHeader(output, body.Length, tick, owner, revision, batch, part);
+            output.Put(body.Data, offset, Math.Min(PayloadBytes, body.Length - offset));
+        }
+
+        internal static byte[] CopyChunk(NetDataWriter header, NetDataWriter body, long tick, int owner, uint revision, uint batch, int part)
+        {
+            int offset = WriteChunkHeader(header, body.Length, tick, owner, revision, batch, part);
+            int payload = Math.Min(PayloadBytes, body.Length - offset);
+            var packet = new byte[HeaderBytes + payload];
+            header.AsReadOnlySpan().CopyTo(packet);
+            body.AsReadOnlySpan().Slice(offset, payload).CopyTo(packet.AsSpan(HeaderBytes));
+            return packet;
+        }
+
+        private static int WriteChunkHeader(NetDataWriter output, int bodyLength, long tick, int owner, uint revision, uint batch, int part)
+        {
+            int offset = checked(part * PayloadBytes);
+            if (offset < 0 || offset >= bodyLength) throw new ArgumentOutOfRangeException(nameof(part));
+            output.Reset();output.Put((byte)PacketKind.Gameplay);output.Put(tick);output.Put(owner);output.Put(revision);output.Put(batch);output.Put(bodyLength);output.Put(offset);
+            return offset;
         }
 
         internal static bool ReadBody(NetDataReader reader,GameRules rules,GameplayFrame frame,long tick,int owner,uint revision)

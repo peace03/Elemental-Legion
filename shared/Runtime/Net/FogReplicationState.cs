@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>한 peer에게 마지막으로 보낸 시야와 관측 ID를 보관한다. Prepare→전송→Commit은 한 틱에서 수행한다.</summary>
     public sealed class FogReplicationState
     {
-        private readonly byte[] previousCurrent, previousExplored, preparedCurrent, preparedExplored;
+        private byte[] previousCurrent, previousExplored, preparedCurrent, preparedExplored;
         private HashSet<ObservedEntityId> known = new HashSet<ObservedEntityId>(), observed = new HashSet<ObservedEntityId>();
         private readonly List<ObservedEntityId> forgotten = new List<ObservedEntityId>(Protocol.MaxUnits);
         private readonly Dictionary<int, (Vector2 Position, long Tick)> rememberedBuildings = new Dictionary<int, (Vector2, long)>();
@@ -44,42 +44,58 @@ namespace ElementalLegion.Shared.Net
             if (view.Buildings.Count > FogProtocol.MaxRememberedBuildings) throw new ReplicationOverflowException();
             owner = view.PlayerId; tick = view.Tick;
             view.Vision.Current.CopyTo(preparedCurrent); view.Vision.Explored.CopyTo(preparedExplored);
-            observed.Clear();foreach(UnitView unit in view.Units)observed.Add(new ObservedEntityId(ObservedEntityKind.Unit,unit.Id));
-            foreach(CoreView core in view.Cores)observed.Add(new ObservedEntityId(ObservedEntityKind.Core,core.Id));
-            foreach(BuildingView building in view.Buildings)observed.Add(new ObservedEntityId(ObservedEntityKind.Building,building.Id));
-            foreach(AreaView area in view.Areas)observed.Add(new ObservedEntityId(ObservedEntityKind.Area,area.Id));
-            foreach(ConversionCandidateView candidate in view.Candidates)observed.Add(new ObservedEntityId(ObservedEntityKind.Candidate,candidate.Id));
+            observed.Clear();
+            observed.EnsureCapacity(view.UnitBuffer.Count + view.CoreBuffer.Count + view.BuildingBuffer.Count +
+                view.AreaBuffer.Count + view.CandidateBuffer.Count);
+            foreach (UnitView unit in view.UnitBuffer) observed.Add(new ObservedEntityId(ObservedEntityKind.Unit, unit.Id));
+            foreach (CoreView core in view.CoreBuffer) observed.Add(new ObservedEntityId(ObservedEntityKind.Core, core.Id));
+            foreach (BuildingView building in view.BuildingBuffer) observed.Add(new ObservedEntityId(ObservedEntityKind.Building, building.Id));
+            foreach (AreaView area in view.AreaBuffer) observed.Add(new ObservedEntityId(ObservedEntityKind.Area, area.Id));
+            foreach (ConversionCandidateView candidate in view.CandidateBuffer)
+                observed.Add(new ObservedEntityId(ObservedEntityKind.Candidate, candidate.Id));
             forgotten.Clear(); foreach (ObservedEntityId id in known) if (!observed.Contains(id)) forgotten.Add(id);
             UpdateBuildingMemories(view);
+            kind = initialized ? PacketKind.FogDelta : PacketKind.FogBaseline;
+            body.Reset();
+            if (!initialized)
+            {
+                body.EnsureFit(preparedCurrent.Length + preparedExplored.Length);
+                body.Put(preparedCurrent); body.Put(preparedExplored);
+                changed = true;
+            }
+            else
+            {
+                int changes = WriteChangedCells();
+                body.Put((ushort)clearedBuildingMemories.Count);
+                foreach (int id in clearedBuildingMemories) body.Put(id);
+                changed = changes > 0 || forgotten.Count > 0 || clearedBuildingMemories.Count > 0;
+            }
+            Revision = changed ? checked(committedRevision + 1) : committedRevision;
+            prepared = true; return changed;
+        }
+
+        private int WriteChangedCells()
+        {
+            // 변경 칸을 쓰면서 세고, 격자를 다시 훑는 대신 레코드 수를 앞에 채운다.
+            body.Put(0);
             int changes = 0;
             for (int index = 0; index < previousCurrent.Length; index++)
             {
-                int difference = (previousCurrent[index] ^ preparedCurrent[index]) | (previousExplored[index] ^ preparedExplored[index]);
-                for (; difference != 0; difference >>= 1) changes += difference & 1;
-            }
-            kind = initialized ? PacketKind.FogDelta : PacketKind.FogBaseline;
-            changed = !initialized || changes > 0 || forgotten.Count > 0 || clearedBuildingMemories.Count > 0;
-            Revision = changed ? checked(committedRevision + 1) : committedRevision;
-            body.Reset();
-            if (!initialized) { body.Put(preparedCurrent); body.Put(preparedExplored); }
-            else if (changed)
-            {
-                body.Put(changes);
-                for (int index = 0; index < previousCurrent.Length; index++)
+                int current = preparedCurrent[index], explored = preparedExplored[index];
+                int difference = (previousCurrent[index] ^ current) | (previousExplored[index] ^ explored);
+                for (int bit = 0; difference != 0; bit++, difference >>= 1)
                 {
-                    int difference = (previousCurrent[index] ^ preparedCurrent[index]) | (previousExplored[index] ^ preparedExplored[index]);
-                    for (int bit = 0; difference != 0; bit++, difference >>= 1)
-                    {
-                        if ((difference & 1) == 0) continue;
-                        int mask = 1 << bit;
-                        body.Put(index * 8 + bit);
-                        body.Put((byte)(((preparedCurrent[index] & mask) != 0 ? 1 : 0) | ((preparedExplored[index] & mask) != 0 ? 2 : 0)));
-                    }
+                    if ((difference & 1) == 0) continue;
+                    int mask = 1 << bit;
+                    body.Put(index * 8 + bit);
+                    body.Put((byte)(((current & mask) != 0 ? 1 : 0) | ((explored & mask) != 0 ? 2 : 0)));
+                    changes++;
                 }
-                body.Put((ushort)clearedBuildingMemories.Count);
-                foreach (int id in clearedBuildingMemories) body.Put(id);
             }
-            prepared = true; return changed;
+            int end = body.SetPosition(0);
+            body.Put(changes);
+            body.SetPosition(end);
+            return changes;
         }
 
         private void UpdateBuildingMemories(WorldView view)
@@ -91,10 +107,14 @@ namespace ElementalLegion.Shared.Net
                     clearedBuildingMemories.Add(entry.Key);
             foreach (int id in clearedBuildingMemories) rememberedBuildings.Remove(id);
 
-            int incoming = 0;
-            foreach (BuildingView building in view.Buildings)
-                if (building.OwnerId != owner && !rememberedBuildings.ContainsKey(building.Id)) incoming++;
-            int overflow = rememberedBuildings.Count + incoming - FogProtocol.MaxRememberedBuildings;
+            int overflow = 0;
+            if (rememberedBuildings.Count + view.BuildingBuffer.Count > FogProtocol.MaxRememberedBuildings)
+            {
+                int incoming = 0;
+                foreach (BuildingView building in view.BuildingBuffer)
+                    if (building.OwnerId != owner && !rememberedBuildings.ContainsKey(building.Id)) incoming++;
+                overflow = rememberedBuildings.Count + incoming - FogProtocol.MaxRememberedBuildings;
+            }
             if (overflow > 0)
             {
                 evictionCandidates.Clear();
@@ -110,7 +130,7 @@ namespace ElementalLegion.Shared.Net
                 }
             }
 
-            foreach (BuildingView building in view.Buildings)
+            foreach (BuildingView building in view.BuildingBuffer)
                 if (building.OwnerId != owner) rememberedBuildings[building.Id] = (building.Position, view.Tick);
             clearedBuildingMemories.Sort();
         }
@@ -132,7 +152,8 @@ namespace ElementalLegion.Shared.Net
         public void Commit()
         {
             if (!prepared) throw new InvalidOperationException("준비한 시야 전송이 없습니다.");
-            Array.Copy(preparedCurrent, previousCurrent, previousCurrent.Length); Array.Copy(preparedExplored, previousExplored, previousExplored.Length);
+            (previousCurrent, preparedCurrent) = (preparedCurrent, previousCurrent);
+            (previousExplored, preparedExplored) = (preparedExplored, previousExplored);
             var swap = known; known = observed; observed = swap;
             committedRevision = Revision; initialized = true; prepared = false;
         }
