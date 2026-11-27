@@ -16,7 +16,7 @@ namespace ElementalLegion.Client.Bootstrap
         private const int MaxAddressBytes = 128;
         private const string DnsLabel = @"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
         private static readonly Regex WorkerAddress = new Regex(@"\Ahttps://elemental-legion-relay\." + DnsLabel + @"\.workers\.dev/relay\z");
-        private static readonly Regex CloudRelayAddress = new Regex(@"\Ahttps://elemental-legion-online\." + DnsLabel + @"\.workers\.dev\z");
+        private static readonly Regex CloudRelayAddress = new Regex(@"\Ahttps://elemental-legion-online(?:-v[1-9][0-9]{0,4})?\." + DnsLabel + @"\.workers\.dev\z");
         private static readonly Regex TestRelayAddress = new Regex(@"\Ahttps://" + DnsLabel + @"\.trycloudflare\.com\z");
         private static readonly HttpClient Http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 

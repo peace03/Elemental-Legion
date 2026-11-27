@@ -8,8 +8,10 @@ $repositoryRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..'
 $profile = & node (Join-Path $PSScriptRoot 'profile.mjs')
 if ($LASTEXITCODE -ne 0) { throw '중계 프로토콜 설정을 읽지 못했습니다.' }
 
-$arguments = @('deploy', '--config', (Join-Path $PSScriptRoot 'wrangler.toml'))
-foreach ($setting in ($profile | ConvertFrom-Json).PSObject.Properties) {
+$settings = $profile | ConvertFrom-Json
+$workerName = 'elemental-legion-online-v{0}' -f $settings.PROTOCOL_VERSION
+$arguments = @('deploy', '--config', (Join-Path $PSScriptRoot 'wrangler.toml'), '--name', $workerName)
+foreach ($setting in $settings.PSObject.Properties) {
     $value = [Convert]::ToString($setting.Value, [Globalization.CultureInfo]::InvariantCulture)
     $arguments += @('--var', ('{0}:{1}' -f $setting.Name, $value))
 }
@@ -36,7 +38,7 @@ try {
 if ($DryRun) { return }
 
 $deployment = [regex]::Match(($lines -join "`n"),
-    '(?m)^\s*(https://elemental-legion-online\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev)\s*$')
+    ('(?m)^\s*(https://{0}\.[a-z0-9](?:[a-z0-9-]{{0,61}}[a-z0-9])?\.workers\.dev)\s*$' -f [regex]::Escape($workerName)))
 if (!$deployment.Success) { throw 'Cloudflare가 배포 주소를 반환하지 않았습니다.' }
 $address = $deployment.Groups[1].Value
 $available = $false

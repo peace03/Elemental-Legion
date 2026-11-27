@@ -1,4 +1,4 @@
-name = "elemental-legion-online"
+# 배포 도구가 통신 버전을 읽어 Worker 이름을 지정한다.
 main = "worker.mjs"
 compatibility_date = "2026-11-18"
 compatibility_flags = ["nodejs_compat"]

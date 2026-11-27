@@ -30,7 +30,7 @@ if (Test-Path -LiteralPath $cloudRelayFile) {
     $file = Get-Item -LiteralPath $cloudRelayFile
     if ($file.PSIsContainer -or $file.Length -gt 128) { throw 'Cloudflare 중계 주소 설정 파일이 올바르지 않습니다.' }
     $cloudUrl = ([string](Get-Content -LiteralPath $cloudRelayFile -Raw -Encoding UTF8)).Trim()
-    if ($cloudUrl -cnotmatch '\Ahttps://elemental-legion-online\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev\z') {
+    if ($cloudUrl -cnotmatch '\Ahttps://elemental-legion-online(?:-v[1-9][0-9]{0,4})?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev\z') {
         throw 'Cloudflare 중계 주소 설정이 올바르지 않습니다.'
     }
     Set-Content -LiteralPath $playerCloudRelayFile -Value $cloudUrl -Encoding Ascii
