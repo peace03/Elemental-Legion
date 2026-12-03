@@ -16,7 +16,7 @@ namespace ElementalLegion.Client.Camera
         [SerializeField, Min(1), Tooltip("군단 위 카메라 높이(m)입니다. 원근 모드에서는 뒤쪽 거리와 함께 각도를 정합니다.")] private float height = 48;
         [SerializeField, Min(0), Tooltip("군단 뒤쪽 카메라 거리(m)입니다. 원근 모드에서는 높이와 함께 각도를 정합니다.")] private float backward = 25;
         [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최대 반높이(m)입니다. 서버 시야에 맞춰 더 낮아질 수 있습니다.")] private float viewSize = 30;
-        [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최소 반높이(m)입니다.")] private float minimumViewSize = 10;
+        [SerializeField, Min(1), Tooltip("군단 중심을 지나는 화면의 최소 반높이(m)입니다.")] private float minimumViewSize = 6.7f;
         [SerializeField, Range(15f, 80f), Tooltip("최대 확대에서 지면을 내려다보는 각도(도)입니다. 서버 시야가 좁을 때는 더 높은 각도를 사용합니다.")]
         private float closeZoomPitch = 34f;
         [SerializeField, Range(.05f, .5f), Tooltip("마우스 휠 한 단계의 배율 변화입니다.")] private float zoomStep = .2f;
