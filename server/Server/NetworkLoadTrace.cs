@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 
 namespace ElementalLegion.Server;
 

@@ -18,11 +18,13 @@ namespace ElementalLegion.Client.UI
         private readonly Button sendButton;
         private readonly ScrollRect scroll;
         private Func<string, bool> send;
-        private bool available;
+        private readonly GameObject root;
+        private bool available, hidden;
 
         internal LobbyChat(ObservatoryUi ui, Transform parent)
         {
             RectTransform panel = ObservatoryUi.Panel(parent, "Lobby chat", 24, 331, 672, 211, MenuUiArt.Surface);
+            root = panel.gameObject;
             panel.GetComponent<LegionUiFrame>().Style(8, 1, MenuUiArt.Rule);
             ui.Label(panel, "Chat heading", "채팅", 18, 13, 4, 178, 30, MenuUiArt.Gold);
             status = ui.Label(panel, "Lobby chat status", "", 13, 204, 4, 455, 30, MenuUiArt.Muted);
@@ -71,13 +73,21 @@ namespace ElementalLegion.Client.UI
 
         internal void SetAvailable(bool enabled)
         {
-            enabled &= send != null;
+            enabled &= send != null && !hidden;
             if (available == enabled) return;
             available = enabled;
             input.interactable = enabled;
             if (!enabled) input.DeactivateInputField();
             status.text = enabled ? "" : "채팅 연결을 기다리는 중…";
             RefreshSendButton();
+        }
+
+        /// <summary>싱글플레이처럼 대화 상대가 없는 방에서 채팅 영역 전체를 숨긴다.</summary>
+        internal void Hide()
+        {
+            hidden = true;
+            SetAvailable(false);
+            root.SetActive(false);
         }
 
         internal bool ConsumeCancel(bool escapePressed)

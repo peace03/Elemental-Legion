@@ -142,7 +142,7 @@ namespace ElementalLegion.Shared.Net
             return offset;
         }
 
-        internal static bool ReadBody(NetDataReader reader,GameRules rules,GameplayFrame frame,long tick,int owner,uint revision)
+        internal static bool ReadBody(NetDataReader reader,GameRules rules,GameplayFrame frame,long tick,int owner,uint revision,bool allowOverPopulationCap=false)
         {
             if(reader.AvailableBytes<OwnStateBytes+rules.Elements.Count*4+28)return false;
             frame.Tick=tick;frame.PlayerId=owner;frame.Revision=revision;frame.BasePosition=Point(reader);frame.MainElement=reader.GetInt();frame.BaseLevel=reader.GetInt();frame.CoreBalance=reader.GetLong();
@@ -186,9 +186,11 @@ namespace ElementalLegion.Shared.Net
             int waiting=reader.GetUShort();
             if (frame.GarrisonArrivals < 0 || frame.OwnBuildingCount < 0 || frame.OwnBuildingCount > MaxBuildings ||
                 frame.BattleWins < 0 || frame.BattleWins > int.MaxValue) return false;
-            if(!ValidPoint(frame.BasePosition,rules)||!rules.StartingElements.Contains(frame.MainElement)||frame.BaseLevel<1||frame.BaseLevel>rules.MaxBaseLevel||frame.CoreBalance<0||frame.Population<0||frame.Population>rules.MaxPopulation||frame.PopulationCap<frame.Population||frame.PopulationCap>rules.MaxPopulation||frame.GarrisonCount<0||frame.GarrisonCount>frame.Population||frame.TrainedCount<0||frame.ConvertedCount<0||frame.TrainedCount>long.MaxValue-frame.ConvertedCount)return false;
+            if(!ValidPoint(frame.BasePosition,rules)||!rules.StartingElements.Contains(frame.MainElement)||frame.BaseLevel<1||frame.BaseLevel>rules.MaxBaseLevel||frame.CoreBalance<0||frame.Population<0||frame.Population>rules.MaxPopulation||(!allowOverPopulationCap&&frame.PopulationCap<frame.Population)||frame.PopulationCap>rules.MaxPopulation||frame.GarrisonCount<0||frame.GarrisonCount>frame.Population||frame.TrainedCount<0||frame.ConvertedCount<0||frame.TrainedCount>long.MaxValue-frame.ConvertedCount)return false;
             if (frame.TrainingElement < -1 || frame.TrainingElement >= rules.Elements.Count || frame.ReservedPopulation < 0 ||
-                frame.ReservedPopulation > frame.PopulationCap - frame.Population ||
+                // 상한 초과 인구는 싱글플레이 치트 경로에서만 허용하고, 그때도 예약은 플레이어 최대 인구 이하로 제한한다.
+                (allowOverPopulationCap && frame.Population > frame.PopulationCap ? frame.ReservedPopulation > rules.MaxPopulation
+                    : frame.ReservedPopulation > frame.PopulationCap - frame.Population) ||
                 waiting>rules.MaxPopulation||(frame.TrainingElement<0&&waiting!=0)||
                 waiting+(frame.TrainingElement>=0?1:0)>frame.ReservedPopulation||
                 (frame.TrainingElement>=0 ? frame.TrainingTargetSquad<1||frame.TrainingTargetSquad>4 : frame.TrainingTargetSquad!=0)) return false;

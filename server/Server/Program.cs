@@ -120,49 +120,27 @@ internal static class Program
         try
         {
             var settings = new NetworkSettings(data);
-            bool persistent = options.LanRoom || options.Scenario is "normal" or "m5-demo";
-            string directory = options.SaveDirectory ?? (options.LanRoom
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ElementalLegion", "LanServer")
-                : Path.Combine(Environment.CurrentDirectory, ".server-data", options.Scenario));
+            bool persistent = options.Scenario is "normal" or "m5-demo";
+            string directory = options.SaveDirectory ?? Path.Combine(Environment.CurrentDirectory, ".server-data", options.Scenario);
             IWorldStore? worlds = persistent ? new FileWorldStore(Path.Combine(directory, "worlds"), rules) : null;
-            string worldId = options.LanRoom ? options.RestoreLanRoom ?? Guid.NewGuid().ToString("N") : options.Scenario;
+            string worldId = options.Scenario;
             WorldSave? saved = worlds?.Load(worldId);
-            LanRoomOptions? room = null;
-            if (options.RestoreLanRoom != null)
-            {
-                if (saved?.Title == null || saved.LanPort == 0 || saved.MinimumPlayers < 2)
-                    throw new InvalidDataException("복원할 LAN 방을 찾지 못했습니다.");
-                room = new LanRoomOptions(saved.Title, saved.MinimumPlayers, saved.Capacity, rules.MaxPlayers, new byte[Protocol.AccountKeyBytes]);
-            }
-            else if (options.LanRoom)
-            {
-                string? proof = Console.ReadLine();
-                if (proof?.Length != Protocol.AccountKeyBytes * 2) throw new ArgumentException("LAN 방장 확인 값이 필요합니다.");
-                byte[] key = Convert.FromHexString(proof);
-                room = new LanRoomOptions(options.RoomTitle!, options.Minimum, options.Capacity, rules.MaxPlayers, key);
-                CryptographicOperations.ZeroMemory(key);
-            }
             IAccountStore? accounts = persistent ? new FileAccountStore(Path.Combine(directory, "accounts")) : null;
-            NetworkWorld? restored = saved == null ? null : new NetworkWorld(rules, settings, saved, options.Scenario);
+            NetworkWorld? restored = saved?.ToNetworkWorld(rules, settings, options.Scenario);
             using var trace = NetworkLoadTrace.Open(rules, "udp");
-            using var server = new UdpGameServer(rules, settings, options.Scenario, restored, accounts, saved?.Players, room, mainMap: true) { LoadTrace = trace };
-            server.Start(options.RestoreLanRoom != null ? saved!.LanPort : options.Port ??
-                (options.LanRoom ? 0 : options.Scenario == "m5-demo" ? settings.DemoPort : settings.Port));
-            if (options.LanRoom) { Console.WriteLine($"ROOM_PORT={server.Port}"); Console.Out.Flush(); }
-            else
-            {
-                Console.WriteLine($"M5 UDP 서버: protocol={Protocol.Version}; scenario={options.Scenario}; port={server.Port}; tickRate={rules.TickRate}; maxPlayers={rules.MaxPlayers}");
-                Console.WriteLine($"gamedata SHA-256: {rules.DataHash}");
-            }
+            using var server = new UdpGameServer(rules, settings, options.Scenario, restored, accounts, saved?.Players, mainMap: true) { LoadTrace = trace };
+            server.Start(options.Port ?? (options.Scenario == "m5-demo" ? settings.DemoPort : settings.Port));
+            Console.WriteLine($"M5 UDP 서버: protocol={Protocol.Version}; scenario={options.Scenario}; port={server.Port}; tickRate={rules.TickRate}; maxPlayers={rules.MaxPlayers}");
+            Console.WriteLine($"gamedata SHA-256: {rules.DataHash}");
             Task? saving = null;
             long saveInterval = (long)settings.SaveIntervalSeconds * rules.TickRate;
-            long lastSave = room != null && saved == null ? -saveInterval : server.Simulation.World.Metrics.Tick;
+            long lastSave = server.Simulation.World.Metrics.Tick;
             WorldSave Capture() => new WorldSave(worldId, server.Simulation.World.CaptureCheckpoint(),
-                server.CaptureAccounts(), server.Simulation.NextPlayerId, room?.Title, room?.Minimum ?? 0,
-                room?.Capacity ?? 0, room != null ? server.Port : 0, server.Simulation.CaptureAiOwners(), server.Simulation.CaptureAiDifficulties());
+                server.CaptureAccounts(), server.Simulation.NextPlayerId, null, 0,
+                0, 0, server.Simulation.CaptureAiOwners(), server.Simulation.CaptureAiDifficulties());
             void ScheduleSave()
             {
-                if (worlds == null || room != null && (!server.RoomStarted || server.RoomClosed) || saving is { IsCompleted: false }) return;
+                if (worlds == null || saving is { IsCompleted: false }) return;
                 long tick = server.Simulation.World.Metrics.Tick;
                 if (tick - lastSave < saveInterval) return;
                 if (saving?.IsFaulted == true) { _ = saving.Exception; Console.Error.WriteLine("주기 월드 저장에 실패했습니다."); }
@@ -172,15 +150,14 @@ internal static class Program
             }
             server.Run(cancellation.Token, options.ReportNetwork ? Console.Out : null, options.ReportGameplay ? Console.Out : null,
                 persistent ? ScheduleSave : null);
-            if (worlds != null && (room == null || server.RoomStarted))
+            if (worlds != null)
             {
                 try { saving?.GetAwaiter().GetResult(); }
                 catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
                 { Console.Error.WriteLine("주기 저장이 실패해 종료 시 다시 저장합니다."); }
-                if (server.RoomClosed) worlds.Close(worldId);
-                else worlds.Save(Capture());
+                worlds.Save(Capture());
             }
-            if (!options.LanRoom) Console.WriteLine($"종료: ticks={server.Simulation.World.Metrics.Tick}; payloadBytes={server.SentPayloadBytes}");
+            Console.WriteLine($"종료: ticks={server.Simulation.World.Metrics.Tick}; payloadBytes={server.SentPayloadBytes}");
             if (options.ReportNetwork) server.WriteNetworkReport(Console.Out);
             if (options.ReportGameplay) server.WriteGameplayReport(Console.Out);
             return 0;

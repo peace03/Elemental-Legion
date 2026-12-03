@@ -29,7 +29,6 @@ namespace ElementalLegion.Client.Bootstrap
         [SerializeField, Tooltip("기존 Input Actions를 사용하는 입력 컴포넌트입니다.")] private LegionInput input;
         [SerializeField, Tooltip("관측 유닛 표시 컴포넌트입니다.")] private LegionPresentation presentation;
         [SerializeField, Tooltip("내 군단을 따라갈 카메라입니다.")] private LegionCamera legionCamera;
-        [SerializeField, Tooltip("접속 화면입니다.")] private ConnectionPanel panel;
         [SerializeField, Tooltip("전장 지형을 가리지 않도록 비활성화할 카메라 연무입니다.")] private FogPresentation fog;
         [SerializeField,Tooltip("전투·경제·양성·집결 HUD입니다.")] private CombatHud hud;
         [SerializeField,Tooltip("확정 전투 표현입니다.")] private ElementalVisuals visuals;
@@ -60,10 +59,10 @@ namespace ElementalLegion.Client.Bootstrap
         private int localPreviewPort;
         private bool ready;
         private bool previousBackground;
-        private Coroutine resolving;
         private ClientFlow flow;
         private FieldChat chat;
-        private bool managedPanel, inputBlocked, chatBlocking, defeated, victorious, migrationRebase;
+        private DeveloperCheatPanel cheats;
+        private bool managedSession, inputBlocked, chatBlocking, defeated, victorious, migrationRebase;
         private int rallyingCount, waitingGarrisonCount;
         private long garrisonArrivals;
         private ulong pendingRally;
@@ -100,16 +99,14 @@ namespace ElementalLegion.Client.Bootstrap
         {
             try
             {
-                if (gameData == null || input == null || presentation == null || legionCamera == null || panel == null || fog == null || hud==null || visuals==null || audioPool==null) throw new InvalidOperationException("ClientBootstrap 필수 참조가 없습니다.");
+                if (gameData == null || input == null || presentation == null || legionCamera == null || fog == null || hud==null || visuals==null || audioPool==null) throw new InvalidOperationException("ClientBootstrap 필수 참조가 없습니다.");
                 if (battlefieldExplorationMusic == null || battlefieldCombatMusic == null)
                     Debug.LogError("ClientBootstrap의 전장 일반·전투 BGM 참조를 확인하세요.", this);
                 var document = new GameDataDocument(gameData.text);
                 previousBackground = Application.runInBackground; Application.runInBackground = true;
                 rules = new GameRules(document); settings = new NetworkSettings(document);
                 fog.enabled = false;
-                var names = new string[rules.StartingElements.Count];
-                for (int index = 0; index < names.Length; index++) names[index] = (string)document.Root["elements"][rules.StartingElements[index]]["displayName"];
-                input.Initialize(); presentation.ValidateReferences(); presentation.ConfigureGround(rules.MapSize); panel.Configure(names);
+                input.Initialize(); presentation.ValidateReferences(); presentation.ConfigureGround(rules.MapSize);
                 visuals.SetBuildingMemory(buildingMemory);
                 hud.PlayUiCue = PlayBattleUiCue;
                 hud.Configure(document,rules);hud.TrainRequested+=Train;
@@ -125,7 +122,6 @@ namespace ElementalLegion.Client.Bootstrap
                 hud.MapMovePointerChanged += OnMapMovePointer;
                 hud.CameraCenterRequested += CenterCamera;
                 hud.BaseFocusRequested += FocusBase;
-                panel.ConnectRequested += Connect; panel.DisconnectRequested += Disconnect;
                 ready = true;
             }
             catch (Exception exception) { Debug.LogException(exception, this); enabled = false; }
@@ -134,22 +130,27 @@ namespace ElementalLegion.Client.Bootstrap
         private void Start()
         {
             if (ready && flow == null && !SceneManager.GetSceneByName("Bootstrap").isLoaded && menuFont != null)
+            {
                 ClientFlow.AttachStandalone(this, gameData, menuFont, menuPreview, input.Controls, audioPool.Catalog);
+                // Legion.unity를 단독 Play하면 서버 없이 바로 싱글플레이 전장에서 조작과 F1 치트를 확인한다.
+                if (flow != null && gameObject.scene.name == "Legion") StartStandaloneSingleplayer();
+            }
         }
 
-        internal void AttachFlow(ClientFlow navigation, ObservatoryUi ui, bool hideConnectionPanel)
+        internal void AttachFlow(ClientFlow navigation, ObservatoryUi ui, bool managedSession)
         {
             flow = navigation;
-            managedPanel = hideConnectionPanel;
+            this.managedSession = managedSession;
             hud.BuildObservatory(ui, connection?.WorldRules ?? rules, visuals);
             hud.Map?.SetBuildingMemory(buildingMemory);
             hud.SetBattlefieldLayout(mapLayout);
             chat = new FieldChat(transform, ui, settings, chatVisibleSeconds, chatBackgroundAlpha,
                 () => PlayBattleUiCue("chat_message_received"));
             if (connection != null) chat.Attach(connection);
+            cheats = new DeveloperCheatPanel(transform, ui);
+            cheats.Bind(connection);
             ui.ApplyMotion(hud.transform);
             hud.DashboardRequested += flow.OpenDashboard;
-            panel.gameObject.SetActive(!managedPanel && displayedState != ConnectionState.Connected);
         }
 
         internal void ApplyPreferences(ClientPreferences preferences, ControlBindings controls)
@@ -159,6 +160,7 @@ namespace ElementalLegion.Client.Bootstrap
             ApplyBattleMusicPreferences(preferences);
             hud.ApplyPreferences(controls, preferences.Display.UiPercent);
             chat?.Scale(preferences.Display.UiPercent);
+            cheats?.Scale(preferences.Display.UiPercent);
         }
 
         internal void SetInputBlocked(bool value)
@@ -236,65 +238,26 @@ namespace ElementalLegion.Client.Bootstrap
             return consumed;
         }
 
+        private void StartStandaloneSingleplayer()
+        {
+            var transport = new ClientConnection(rules, settings);
+            transport.ConnectSingleplayer(rules.StartingElements[0], ClientPreferences.LoadNickname(),
+                startImmediately: true, initialAiCount: 1, openingEnabled: false);
+            if (transport.State != ConnectionState.Connected)
+            {
+                Debug.LogError("단독 싱글플레이를 시작하지 못했습니다: " + FailureText(transport.JoinFailure, transport.Error), this);
+                transport.Dispose();
+                return;
+            }
+            flow.MarkSingleplayerSession();
+            AdoptConnection(transport);
+        }
+
         internal void AdoptConnection(ClientConnection transport)
         {
             SetupTransport(transport);
             transport.DeferGameplay = false;
             Show(ConnectionState.Connected, string.Empty);
-        }
-
-        private void Connect(string host, int selected) => Connect(host, selected, ClientPreferences.LoadNickname());
-
-        private void Connect(string host, int selected, string nickname)
-        {
-            Disconnect();
-            FinalJourney = default;
-            if (selected < 0 || selected >= rules.StartingElements.Count)
-            {
-                Show(ConnectionState.Disconnected, "시작 원소 선택이 잘못됐습니다.");
-                return;
-            }
-            if (IPAddress.TryParse(host, out IPAddress address))
-            {
-                ConnectAddress(address.ToString(), selected, nickname);
-                return;
-            }
-            if (Uri.CheckHostName(host) != UriHostNameType.Dns)
-            {
-                Show(ConnectionState.Disconnected, "올바른 IP 또는 서버 이름을 입력하세요.");
-                return;
-            }
-            Show(ConnectionState.Connecting, "서버 주소 확인 중…");
-            resolving = StartCoroutine(ResolveAddress(host, selected, nickname));
-        }
-
-        private IEnumerator ResolveAddress(string host, int selected, string nickname)
-        {
-            Task<IPAddress[]> lookup;
-            try { lookup = Dns.GetHostAddressesAsync(host); }
-            catch (Exception exception) when (exception is ArgumentException || exception is SocketException)
-            {
-                resolving = null;
-                Show(ConnectionState.Disconnected, "서버 주소를 확인하지 못했습니다.");
-                yield break;
-            }
-            // 취소 이후 완료된 DNS 작업의 예외도 관찰하되 연결에는 반영하지 않는다.
-            _ = lookup.ContinueWith(task => { _ = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-            double until = Time.unscaledTimeAsDouble + 8;
-            while (!lookup.IsCompleted && Time.unscaledTimeAsDouble < until) yield return null;
-            resolving = null;
-            if (lookup.Status == TaskStatus.RanToCompletion)
-            {
-                IPAddress[] candidates = lookup.Result;
-                IPAddress found = Array.Find(candidates, candidate => candidate.AddressFamily == AddressFamily.InterNetwork)
-                    ?? Array.Find(candidates, candidate => candidate.AddressFamily == AddressFamily.InterNetworkV6);
-                if (found != null)
-                {
-                    ConnectAddress(found.ToString(), selected, nickname);
-                    yield break;
-                }
-            }
-            Show(ConnectionState.Disconnected, "서버 주소를 확인하지 못했습니다.");
         }
 
         /// <summary>MapTest에서 실행 중인 로컬 데모 서버에 첫 시작 원소로 접속한다.</summary>
@@ -339,6 +302,7 @@ namespace ElementalLegion.Client.Bootstrap
             connection.FogChanged += OnFogChanged; connection.UnitsForgotten += OnForgotten;
             connection.GameplayReceived += OnGameplay; connection.EntitiesForgotten += OnEntitiesForgotten; connection.CommandResponse += OnCommandResponse;
             chat?.Attach(connection);
+            cheats?.Bind(connection);
             sequence = 0; accumulator = 0; latestServerTick = -1;
             squadControl = new SquadControlState(); baseFocus = false; Array.Clear(squadPoses, 0, squadPoses.Length);
             ResetMovementDispatch();
@@ -365,6 +329,8 @@ namespace ElementalLegion.Client.Bootstrap
         {
             if (!ready || connection == null) { squadControl.CancelPoint(); return; }
             connection.Poll();
+            // F1 치트는 싱글플레이 전장에서 입력이 열려 있을 때만 쓸 수 있다.
+            cheats?.Tick(!inputBlocked && !defeated && !victorious && !connection.IsMigrating && !OpeningInProgress, chat?.Composing == true);
             FlushJourneyAcknowledgment();
             hud.ShowMigrationNotice(connection.AwaitingHostLeave || !connection.Opening.IsHolding && connection.IsOnline &&
                 connection.LastPoseAgeSeconds >= settings.MigrationNoticeSeconds,
@@ -382,8 +348,8 @@ namespace ElementalLegion.Client.Bootstrap
                 {
                     DisconnectTransport(); presentation.Clear();
                     if (defeated) audioPool.PlayUi("primordial_core_destroyed");
-                    else if (!managedPanel && !victorious && wasInBattle) audioPool.PlayUi("connection_lost");
-                    else if (!managedPanel && !victorious) audioPool.PlayUi("room_join_rejected");
+                    else if (!managedSession && !victorious && wasInBattle) audioPool.PlayUi("connection_lost");
+                    else if (!managedSession && !victorious) audioPool.PlayUi("room_join_rejected");
                     return;
                 }
             }
@@ -1212,11 +1178,6 @@ namespace ElementalLegion.Client.Bootstrap
             pendingJourneyId = 0;
             evacuationCommand = evacuationCancelCommand = 0;
             hud?.ResetEvacuation();
-            if (resolving != null)
-            {
-                StopCoroutine(resolving);
-                resolving = null;
-            }
             pendingRally = 0;
             pendingConstruction = 0;
             recallCommand = 0;
@@ -1225,6 +1186,7 @@ namespace ElementalLegion.Client.Bootstrap
             rallyNoticeUntil = 0;
             if(hud!=null)hud.ResetHud();if(visuals!=null)visuals.Clear();
             chat?.Reset();
+            cheats?.Bind(null);
             if (connection == null) return;
             if (connection.FinalJourney.Id > 0) FinalJourney = connection.FinalJourney;
             connection.FogChanged -= OnFogChanged; connection.UnitsForgotten -= OnForgotten;
@@ -1242,18 +1204,15 @@ namespace ElementalLegion.Client.Bootstrap
                 openingEntryAudioPending = OpeningHidesBattlefieldUi;
                 if (OpeningInProgress) TickOpening();
                 if (!openingEntryAudioPending) BeginBattleAudio(firstConnection: true);
-                if (!managedPanel && connection?.Resumed == true) audioPool.PlayUi("reconnection_succeeded");
+                if (!managedSession && connection?.Resumed == true) audioPool.PlayUi("reconnection_succeeded");
             }
             displayedState = state;
             displayedDetail = detail;
-            if (flow != null) panel.gameObject.SetActive(!managedPanel && !defeated && state != ConnectionState.Connected);
-            if (panel.gameObject.activeSelf) panel.Show(state, detail);
         }
 
         private void OnDisable()
         {
             ready = false;
-            if (panel != null) { panel.ConnectRequested -= Connect; panel.DisconnectRequested -= Disconnect; }
             if(hud!=null)
             {
                 hud.PlayUiCue = null;

@@ -168,15 +168,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (previous.IsValid()) yield return SceneManager.UnloadSceneAsync(previous);
             SetMenuEnvironment(true);
             screen = null;
-            if (name == "Title")
-            {
-                PlayMenuBackgroundMusic();
-                NewScreen();
-                screen.BuildTitle(preferences.Nickname, preferences.SaveNickname, null,
-                    () => Navigate("ServerBrowser"), OpenSettings,
-                    () => screen.ShowMatchups(rules, document, elementNames), Quit);
-                screen.Focus();
-            }
+            if (name == "Title") ShowTitle();
             else
                 ShowBrowser(detail);
             busy = false;
@@ -235,7 +227,8 @@ namespace ElementalLegion.Client.Bootstrap
                 game = null;
                 yield return SceneManager.UnloadSceneAsync(legion);
                 SetMenuEnvironment(true);
-                ShowBrowser(string.IsNullOrEmpty(reason) ? "서버 접속에 실패했습니다." : reason);
+                if (singleplayerSession) ShowTitle();
+                else ShowBrowser(string.IsNullOrEmpty(reason) ? "서버 접속에 실패했습니다." : reason);
             }
             else
             {
@@ -298,7 +291,7 @@ namespace ElementalLegion.Client.Bootstrap
             defeat.Scale(preferences.Display.UiPercent);
             int resultElement = game.LastObservedMainElement >= 0 ? game.LastObservedMainElement : rules.StartingElements[element];
             defeat.ResultElement = rules.Elements[resultElement].Id;
-            defeat.BuildResult(game.Victorious, () => Navigate("ServerBrowser"), game.FinalJourney);
+            defeat.BuildResult(game.Victorious, () => Navigate(singleplayerSession ? "Title" : "ServerBrowser"), game.FinalJourney);
             if (game.BattlefieldAudioEnabled)
                 SetMenuMusic(varcoCatalog?.Find(game.Victorious ? "match_won" : "match_lost_or_eliminated"),
                     loop: false, gain: 1f);
@@ -493,7 +486,7 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 if (!standalone)
                 {
-                    StartCoroutine(OpenMain("ServerBrowser", game.ConnectionDetail));
+                    StartCoroutine(singleplayerSession ? OpenMain("Title") : OpenMain("ServerBrowser", game.ConnectionDetail));
                     return;
                 }
                 if (dashboard != null || settings != null)

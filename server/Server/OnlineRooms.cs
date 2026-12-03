@@ -238,7 +238,7 @@ internal sealed class OnlineRooms : BackgroundService
                     !M5Protocol.IsSafeText(saved.Title, M5Protocol.TitleLimit)) throw new InvalidDataException("온라인 방 저장 형식 오류입니다.");
                 var room = new Room(id, saved.Title, saved.MinimumPlayers, saved.Capacity, "", default, settings)
                 {
-                    World = new NetworkWorld(rules, settings, saved),
+                    World = saved.ToNetworkWorld(rules, settings),
                     Players = new Dictionary<string, int>(saved.Players, StringComparer.Ordinal)
                 };
                 room.AiDifficulties.AddRange(saved.AiDifficulties ?? Enumerable.Repeat(AiDifficulty.Normal, saved.AiOwners?.Length ?? 0).ToArray());
@@ -272,7 +272,7 @@ internal sealed class OnlineRooms : BackgroundService
             var room = new Room(PersistentWorldId, title, 1, Math.Min(15, rules.MaxPlayers), "", default, settings)
             {
                 World = saved == null ? new NetworkWorld(rules, settings, "normal", false, mainMapEnabled)
-                    : new NetworkWorld(rules, settings, saved),
+                    : saved.ToNetworkWorld(rules, settings),
                 Players = saved == null ? new(StringComparer.Ordinal) : new(saved.Players, StringComparer.Ordinal)
             };
             rooms.Add(room.Id, room);

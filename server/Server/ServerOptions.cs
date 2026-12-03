@@ -15,23 +15,17 @@ public sealed class ServerOptions
     public bool RelayTest { get; private set; }
     public bool HostRoom { get; private set; }
     public string? RevokeAccount { get; private set; }
-    private bool createLanRoom;
-    public bool LanRoom => createLanRoom || RestoreLanRoom != null;
-    public string? RestoreLanRoom { get; private set; }
-    public string? RoomTitle { get; private set; }
     public string? SaveDirectory { get; private set; }
     public string? MigrationSource { get; private set; }
     public string? MigrationOutput { get; private set; }
     public string? SourceDataPath { get; private set; }
     public string? TargetDataPath { get; private set; }
     public int? Port { get; private set; }
-    public int Minimum { get; private set; } = 2;
-    public int Capacity { get; private set; }
 
     public static ServerOptions Parse(string[] args, int maxPlayers)
     {
         ArgumentNullException.ThrowIfNull(args);
-        var options = new ServerOptions { Capacity = maxPlayers };
+        var options = new ServerOptions();
         var parameters = new HashSet<string>();
         bool scenarioSpecified=false;
         for (int i = 0; i < args.Length; i++)
@@ -55,23 +49,12 @@ public sealed class ServerOptions
                 case "--relay-test":
                     if (options.RelayTest) throw new ArgumentException("--relay-test가 중복됐습니다.");
                     options.RelayTest = true; break;
-                case "--lan-room":
-                    if (options.createLanRoom) throw new ArgumentException("--lan-room이 중복됐습니다.");
-                    options.createLanRoom = true; break;
-                case "--resume-lan-room":
-                    options.RestoreLanRoom = ReadId(args, ref i, parameters); break;
                 case "--revoke-account":
                     options.RevokeAccount = ReadId(args, ref i, parameters); break;
-                case "--title":
-                    options.RoomTitle = ReadValue(args, ref i, parameters); break;
                 case "--save-dir":
                     options.SaveDirectory = ReadValue(args, ref i, parameters); break;
                 case "--port":
                     options.Port = ReadInt(args, ref i, parameters, 0, ushort.MaxValue); break;
-                case "--minimum":
-                    options.Minimum = ReadInt(args, ref i, parameters, 2, maxPlayers); break;
-                case "--capacity":
-                    options.Capacity = ReadInt(args, ref i, parameters, 2, maxPlayers); break;
                 case "--scenario":
                     if (scenarioSpecified || ++i >= args.Length || args[i] is not ("normal" or "m3-demo" or "m4-demo" or "m5-demo") && !ScenarioFactory.TryParseMainWorld(args[i], out _))
                         throw new ArgumentException("--scenario에는 normal, m3-demo, m4-demo, m5-demo 또는 main-world-defense/recovery/dense 중 하나를 한 번 지정하세요.");
@@ -112,15 +95,6 @@ public sealed class ServerOptions
             throw new ArgumentException("--online은 별도 실행 모드이며 고정 포트를 사용합니다.");
         if (options.RelayTest && (!options.Online || options.Port.HasValue || options.SaveDirectory == null))
             throw new ArgumentException("--relay-test에는 --online과 별도 --save-dir이 필요합니다. 로컬 포트는 자동으로 배정합니다.");
-        if (options.LanRoom && (!options.Listen || options.Scenario != "normal"))
-            throw new ArgumentException("LAN 방에는 --listen이 필요합니다.");
-        if (options.createLanRoom && (options.RestoreLanRoom != null || options.Minimum > options.Capacity ||
-            !ElementalLegion.Shared.Net.M5Protocol.IsSafeText(options.RoomTitle, ElementalLegion.Shared.Net.M5Protocol.TitleLimit)))
-            throw new ArgumentException("--lan-room에는 --listen, --title과 유효한 인원이 필요합니다.");
-        if (!options.createLanRoom && (parameters.Contains("--title") || parameters.Contains("--minimum") || parameters.Contains("--capacity")))
-            throw new ArgumentException("방 제목과 인원은 LAN 대기실에서만 사용합니다.");
-        if (options.RestoreLanRoom != null && options.Port.HasValue)
-            throw new ArgumentException("LAN 방을 복원할 때는 저장된 포트를 사용합니다.");
         if (options.RevokeAccount != null && (options.Listen || options.Online || options.Bots != 0 || options.Port.HasValue))
             throw new ArgumentException("--revoke-account는 온라인 저장 경로만 지정해 별도로 실행하세요.");
         if ((options.Port.HasValue || options.SaveDirectory != null) && !options.Listen && !options.Online && options.RevokeAccount == null)

@@ -284,6 +284,40 @@ namespace ElementalLegion.Shared.Sim
             return true;
         }
 
+        /// <summary>싱글플레이 개발자 치트. 멀티플레이 명령 경로(SimCommand·패킷)에는 연결하지 않고 인프로세스 세션만 호출한다.</summary>
+        public bool TryCheatAddCores(int playerId, int amount)
+        {
+            if (amount <= 0 || !state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0) return false;
+            player.GainCores(amount);
+            return true;
+        }
+
+        /// <summary>
+        /// 싱글플레이 개발자 치트. 인구 상한·해금·양성소 조건은 무시하고 원소 종류별 1기씩 1분대 위치에 즉시 소환한다.
+        /// 월드 전체 유닛 상한은 지켜서 가능한 만큼만 생성한다.
+        /// </summary>
+        public bool TryCheatSpawnAllElementsToSquad1(int playerId, out int spawnedCount)
+        {
+            spawnedCount = 0;
+            if (!state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0) return false;
+            Vector2 center = player.Squads[0].Position;
+            Vector2 mapMax = new Vector2(state.Rules.MapSize);
+            float spacing = state.Rules.SlotSpacing;
+            const int columns = 4;
+            // 인구 상한은 무시하지만 복제 형식이 허용하는 플레이어당 최대 인구(MaxPopulation)와 월드 유닛 상한은 지킨다.
+            for (int element = 0; element < state.Rules.Elements.Count && state.AvailableUnitSlots > 0 && player.Population < state.Rules.MaxPopulation; element++)
+            {
+                var offset = new Vector2(element % columns - (columns - 1) * 0.5f, element / columns - 1.5f) * spacing;
+                UnitState unit = state.AddUnit(playerId, element, Vector2.Clamp(center + offset, Vector2.Zero, mapMax));
+                unit.SquadId = 1; unit.Garrison = false; unit.IsReinforcing = false; unit.DestinationSquadId = 0;
+                spawnedCount++;
+            }
+            player.FormationDirty = true;
+            player.Squads[0].FormationDirty = true;
+            VisibilitySystem.Refresh(state);
+            return true;
+        }
+
         /// <summary>유령이 쓰는 색도 유지하며 새 플레이어에게 배정할 수 있는지 확인한다.</summary>
         public bool IsColorAvailable(int colorId) => PlayerPalette.IsValid(colorId) && ChooseColor(colorId) == colorId;
 

@@ -22,6 +22,8 @@ namespace ElementalLegion.Client.Bootstrap
         private ClientConnection pendingConnection;
         private JoinTarget pendingRoomTarget;
         private bool showingRoomForm;
+        /// <summary>true면 현재 대기실·전장이 인프로세스 싱글플레이라서 종료 시 서버 목록 대신 타이틀로 돌아간다.</summary>
+        private bool singleplayerSession;
 
         private static string ReadRelayTestUrl()
         {
@@ -85,6 +87,19 @@ namespace ElementalLegion.Client.Bootstrap
             NewScreen();
             screen.BuildRoomIndex(roomCards, ShowRoomForm, RefreshRooms, ServerBack);
             if (detail.Length > 0) screen.SetConnecting(false, detail);
+            screen.Focus();
+        }
+
+        /// <summary>타이틀 화면을 새로 만든다. 싱글플레이 취소·종료 후 복귀에도 쓴다.</summary>
+        private void ShowTitle()
+        {
+            singleplayerSession = false;
+            PlayMenuBackgroundMusic();
+            showingRoomForm = false;
+            NewScreen();
+            screen.BuildTitle(preferences.Nickname, preferences.SaveNickname, null,
+                StartSingleplayer, () => Navigate("ServerBrowser"), OpenSettings,
+                () => screen.ShowMatchups(rules, document, elementNames), Quit);
             screen.Focus();
         }
 
@@ -195,23 +210,40 @@ namespace ElementalLegion.Client.Bootstrap
             }
         }
 
-        private IEnumerator ConnectToRoom(JoinTarget target)
+        /// <summary>타이틀의 싱글플레이: 서버 프로세스 없이 로컬 대기실에 들어가 인터넷 방과 같은 대기실 화면을 쓴다.</summary>
+        internal void MarkSingleplayerSession() => singleplayerSession = true;
+
+        private void StartSingleplayer()
+        {
+            if (busy) return;
+            var transport = new ClientConnection(rules, network) { DeferGameplay = true };
+            transport.ConnectSingleplayer(rules.StartingElements[element], preferences.Nickname,
+                startImmediately: false, initialAiCount: 1, openingEnabled: true);
+            StartCoroutine(ConnectToRoom(null, transport));
+        }
+
+        /// <summary>target이 null이고 local이 있으면 싱글플레이 연결이다.</summary>
+        private IEnumerator ConnectToRoom(JoinTarget target, ClientConnection local = null)
         {
             using var lifetime = target;
             pendingRoomTarget = target;
             busy = joining = true;
             cancelled = false;
-            screen.SetConnecting(true, "서버에 접속 중…");
-            var transport = new ClientConnection(rules, network) { DeferGameplay = true };
+            singleplayerSession = local != null;
+            if (local == null) screen.SetConnecting(true, "서버에 접속 중…");
+            ClientConnection transport = local ?? new ClientConnection(rules, network) { DeferGameplay = true };
             pendingConnection = transport;
-            if (target.PlayerHosted) EnableHostMigration(transport, target.ServiceUrl);
+            if (target?.PlayerHosted == true) EnableHostMigration(transport, target.ServiceUrl);
             string error = null;
-            try
+            if (local == null)
             {
-                transport.ConnectOnline(target.Endpoint, target.Secret, supportsReports: !target.PlayerHosted);
+                try
+                {
+                    transport.ConnectOnline(target.Endpoint, target.Secret, supportsReports: !target.PlayerHosted);
+                }
+                catch (Exception exception) { error = RoomRequestError(exception); }
+                finally { target.ClearSecret(); }
             }
-            catch (Exception exception) { error = RoomRequestError(exception); }
-            finally { target.ClearSecret(); }
 
             LobbyMember[] members = null;
             LobbyError? lobbyError = null;
@@ -226,7 +258,7 @@ namespace ElementalLegion.Client.Bootstrap
                 {
                     transport.Poll();
                     if (!cancelled && transport.State is ConnectionState.Lobby or ConnectionState.Connected)
-                        target.DetachHost();
+                        target?.DetachHost();
                     if (transport.Lobby is LobbyState lobby && (lobby.Members != members || confirmedOpening != lobby.OpeningEnabled ||
                         lobbyError != transport.LastLobbyError || shownMigration != transport.MigrationStatus))
                     {
@@ -240,7 +272,8 @@ namespace ElementalLegion.Client.Bootstrap
                                 transport.SetLobbyReady(rules.StartingElements[chosen], ready);
                             },
                                 transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
-                            screen.ConfigureLobbyChat(network.ChatMaxLength, transport.SendLobbyChat);
+                            if (singleplayerSession) screen.ConfigureLobbySingleplayer();
+                            else screen.ConfigureLobbyChat(network.ChatMaxLength, transport.SendLobbyChat);
                             screen.Focus();
                             if (rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)
                                 transport.SetLobbyReady(rules.StartingElements[element], false);
@@ -280,7 +313,13 @@ namespace ElementalLegion.Client.Bootstrap
             }
             else
             {
-                if (cancelled) ShowBrowser("접속을 취소했습니다.");
+                if (singleplayerSession)
+                {
+                    if (error == null && !cancelled && !string.IsNullOrEmpty(transport.Error))
+                        Debug.LogWarning("싱글플레이 시작 실패: " + transport.Error);
+                    ShowTitle();
+                }
+                else if (cancelled) ShowBrowser("접속을 취소했습니다.");
                 else
                 {
                     ShowBrowser();
