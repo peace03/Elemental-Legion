@@ -36,6 +36,8 @@ Shader "ElementalLegion/ElementMatterParticles"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "MapTestTravelDust.hlsl"
+            #include "LegionBurstBacklight.hlsl"
+            float _LegionElementDetail;
             TEXTURE2D(_BaseMap);SAMPLER(sampler_BaseMap);
             TEXTURE2D(_NormalMap);SAMPLER(sampler_NormalMap);
             CBUFFER_START(UnityPerMaterial)
@@ -106,38 +108,47 @@ Shader "ElementalLegion/ElementMatterParticles"
                 return float4(flame * _EmissionStrength * particle.b * (.60 + .58 * heat), alpha);
             }
 
-            float4 GasBody(float density, float coverage, float2 cellUV, float3 normalTS,
-                float lit, float back, float shadow, float2 lightOnSheet, half4 particle)
+            struct GasInput
             {
-                float soot = sqrt(saturate(density));
-                float relief = dot(normalTS.xy, float2(.65, -.76));
-                if (_Element == 2)
-                {
-                    // 렌더러가 입자의 가로축을 공전 접선에 맞춘다. 엷은 안개와 먼지 결이 같은 호를 따른다.
-                    float x = cellUV.x - .5;
-                    float arc = cellUV.y - (.39 + .86 * x * x + .043 * relief);
-                    float width = .042 + min(fwidth(arc), .14) * .4;
-                    float stream = exp2(-abs(arc) / width);
-                    float secondary = exp2(-abs(arc - .19 - .16 * x) / (width * .68));
-                    float strands = max(stream, secondary * .74);
-                    float dust = smoothstep(.035, .31, soot + soot * relief * .16);
-                    float taper = 1 - smoothstep(.23, .49, abs(x));
-                    float alpha = coverage * saturate(_Density * (soot * .11 + dust * taper * strands * 3.1));
-                    float scatter = saturate(.38 + lit * .37 + back * .11 + strands * .30);
-                    return float4(lerp(_BaseColor.rgb, _SecondColor.rgb, scatter) * float3(1.12, 1.01, .86)
-                        * (.7 + .3 * shadow) * particle.b, alpha);
-                }
+                float3 world;
+                float3 viewWS;
+                float3x3 tbn;
+                float3 sunTS; // 태양 방향을 시트 접선·종접선·법선 기준으로 바꾼 값
+                float4 d;     // x 중심, y +u 이웃, z +v 이웃, w 빛 방향 이웃의 밀도(알파)
+                float lum;    // 플립북 휘도
+            };
 
-                // 낱 연기 덩어리에서 빛을 향한 면만 밝힌다. 짙은 중심과 겹치는 층은 숯빛을 유지한다.
-                float thickness = soot * _Density * max(.25, 3.55 + relief * 1.45);
-                float transmission = exp2(-thickness);
-                float facing = dot((cellUV - .5) * 2, lightOnSheet) + dot(normalTS.xy, lightOnSheet) * .50;
-                float litLobe = smoothstep(-.24, .41, facing + (lit - .5) * .36);
+            float4 GasBody(GasInput g, float coverage, float2 cellUV, float lit, float back, float shadow, half4 particle)
+            {
+                // 낱 연기 덩어리: 중성 회색. 짙은 중심은 어두운 회색, 얇은 바깥은 은회색이다.
+                float dC = g.d.x;
+                float soot = sqrt(saturate(dC));
+                float transmission = exp2(-soot * _Density * 3.55);
                 float outerLayer = smoothstep(.075, .58, transmission);
-                float scatter = litLobe * (.16 + outerLayer * .68) * lerp(.53, 1, shadow);
-                scatter += back * back * outerLayer * .07;
-                float3 smoke = lerp(_BaseColor.rgb * .53, _SecondColor.rgb, saturate(scatter));
-                return float4(smoke * lerp(.58, 1, particle.b), coverage * (1 - transmission));
+                float3 nTS = float3(0, 0, 1);
+                float lightDepth = soot * _Density * .55; // 전투 거리: 이웃 샘플 없이 자기 밀도로 근사
+                [branch] if (_LegionElementDetail > .01)
+                {
+                    nTS = normalize(float3(-(g.d.yz - dC) * 6, 1));
+                    lightDepth = (g.d.w * .8 + max(0, g.d.w - dC) * 3) * _Density;
+                }
+                float direct = saturate(dot(nTS, g.sunTS) * .5 + .5);
+                // Beer–Powder(Schneider, SIGGRAPH 2015): 빛 쪽 감쇠 × 얇은 곳의 내부 산란 부족.
+                float beerPowder = saturate(2 * exp(-lightDepth) * (1 - exp(-2 * (soot * _Density + .15))));
+                // Henyey–Greenstein 전방 산란(g=.55). back=1(완전 역광)에서 1이 되도록 정규화한다.
+                float cosine = back * 2 - 1;
+                float forward = pow(.2025 / max(1.3025 - 1.1 * cosine, .05), 1.5);
+                float scatter = smoothstep(.25, .9, direct) * beerPowder * lerp(.6, 1, shadow) * .7 + outerLayer * .55;
+                float3 smoke = lerp(_BaseColor.rgb, _SecondColor.rgb, saturate(scatter));
+                smoke += _SecondColor.rgb * forward * outerLayer * .6 * lerp(.5, 1, shadow);
+                // 은빛 테두리: 덮임이 옅어지는 외곽 띠를 밝혀 전투 거리에서도 뭉게구름 윤곽이 뜬다.
+                float rim = smoothstep(.02, .2, coverage) * (1 - smoothstep(.22, .65, coverage));
+                smoke += _SecondColor.rgb * rim * (.45 + .55 * forward);
+                float2 q = (cellUV - .5) * 2;
+                float3 radialWS = normalize(g.tbn[2] * .6 + g.tbn[0] * q.x + g.tbn[1] * q.y);
+                smoke += LegionBurstBacklight(g.world, radialWS, g.viewWS) * max(outerLayer, rim) * .9;
+                smoke *= lerp(.75, 1, particle.b) * lerp(.85, 1.12, g.lum);
+                return float4(smoke, coverage * (1 - transmission));
             }
 
             half4 Frag(Varyings input):SV_Target
@@ -150,15 +161,18 @@ Shader "ElementalLegion/ElementMatterParticles"
                 float2 nextUV=input.uv.zw;
                 float2 cellUV=body?frac(uv*_BodySheet.xy):uv;
                 float4 frame=0;
+                float2 flow=0;
+                float cur=0;
                 if (!ember&&_Element!=7)
                 {
                     if (body)
                     {
                         // 프레임 경계 안에서 소용돌이를 흐트러뜨려 옆 칸의 픽셀이 새지 않게 한다.
-                        float time=_Time.y*(_Element==2?4.2:2.1)+input.color.b*17;
-                        float2 flow=.026*float2(sin(cellUV.y*12+time),cos(cellUV.x*10-time));
+                        float time=_Time.y*2.1+input.color.b*17;
+                        flow=.026*float2(sin(cellUV.y*12+time),cos(cellUV.x*10-time));
                         uv=FlowingFrameUV(uv,cellUV,flow);
                         frame=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
+                        cur=frame.a;
                         if (_BodySheet.w>.5)
                         {
                             nextUV=FlowingFrameUV(input.uv.zw,frac(input.uv.zw*_BodySheet.xy),flow);
@@ -201,8 +215,9 @@ Shader "ElementalLegion/ElementMatterParticles"
                 }
                 else
                 {
-                    float3 normalTS=UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap,sampler_NormalMap,uv));
-                    if (realisticBody && _BodySheet.w > .5)
+                    bool gasSheet=realisticBody&&_Element==3; // 8x8 플립북은 5x5 노멀 맵과 맞지 않아 밀도 기울기를 쓴다
+                    float3 normalTS=gasSheet?float3(0,0,1):UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap,sampler_NormalMap,uv));
+                    if (realisticBody && !gasSheet && _BodySheet.w > .5)
                     {
                         float3 nextNormal = UnpackNormal(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, nextUV));
                         normalTS = lerp(normalTS, nextNormal, input.fogAndBlend.y * _BodyRealism);
@@ -224,11 +239,22 @@ Shader "ElementalLegion/ElementMatterParticles"
                         lightFactor*=lerp(.52,1,sun.shadowAttenuation);
                         lightFactor+=(dust?.17:.26)*back*back*(1-saturate(thickness));
                         color=lerp(_BaseColor.rgb,_SecondColor.rgb,saturate(lightFactor))*lerp(.39,1,input.color.b);
-                        if (realisticBody && (dust || _Element == 3))
+                        if (realisticBody && _Element == 3)
                         {
-                            float2 lightOnSheet = float2(dot(sun.direction, input.tangent), dot(sun.direction, input.bitangent));
-                            float4 gas = GasBody(density, frame.a, cellUV, normalTS, lit, back,
-                                sun.shadowAttenuation, lightOnSheet, input.color);
+                            GasInput gi;
+                            gi.world = input.world;
+                            gi.viewWS = GetWorldSpaceNormalizeViewDir(input.world);
+                            gi.tbn = float3x3(normalize(input.tangent), normalize(input.bitangent), normalize(input.normal));
+                            gi.sunTS = float3(dot(sun.direction, gi.tbn[0]), dot(sun.direction, gi.tbn[1]), dot(sun.direction, gi.tbn[2]));
+                            gi.lum = frame.r;
+                            gi.d = cur;
+                            [branch] if (_LegionElementDetail > .01)
+                            {
+                                gi.d.y = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + float2(.04, 0))).a;
+                                gi.d.z = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + float2(0, .04))).a;
+                                gi.d.w = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + gi.sunTS.xy * .1)).a;
+                            }
+                            float4 gas = GasBody(gi, frame.a, cellUV, lit, back, sun.shadowAttenuation, input.color);
                             color = lerp(color, gas.rgb, _BodyRealism);
                             alpha = lerp(alpha, gas.a, _BodyRealism);
                         }

@@ -31,14 +31,14 @@ namespace ElementalLegion.Client.Tests
         public void TearDown() => Object.DestroyImmediate(root);
 
         [Test]
-        public void PoolSelectsAtMostFourCurrentlyDisplayedNonGhostEmitters()
+        public void PoolSelectsAtMostSixCurrentlyDisplayedNonGhostEmitters()
         {
             var profiles = Read<ElementArtProfile[]>("profiles");
             int fire = Array.FindIndex(profiles, profile => profile.ElementId == "fire");
-            int water = Array.FindIndex(profiles, profile => profile.ElementId == "water");
+            int ice = Array.FindIndex(profiles, profile => profile.ElementId == "ice");
             for (int index = 0; index < 8; index++) Display(index, index + 1, fire, false);
             Display(8, 99, fire, true);
-            Display(9, 100, water, false);
+            Display(9, 100, ice, false);
             UpdateLocalLights(10);
             var lights = Read<Light[]>("localLights");
             var sources = Read<ObservedEntityId[]>("localLightSources");
@@ -55,9 +55,28 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(lights[slot].transform.position, Is.EqualTo(new Vector3(source.Id - 1, Read<float>("bodyHeight"), 0)));
                 for (int other = 0; other < slot; other++) Assert.That(sources[other], Is.Not.EqualTo(source));
             }
-            Assert.That(active, Is.EqualTo(4));
+            Assert.That(active, Is.EqualTo(6));
             UpdateLocalLights(0);
             AssertLightsOff();
+        }
+
+        [TestCase("light")]
+        [TestCase("fire")]
+        [TestCase("lightning")]
+        [TestCase("decay")]
+        [TestCase("magnetism")]
+        [TestCase("life")]
+        [TestCase("crystal")]
+        [TestCase("water")]
+        public void EveryEmittingElementLightsItsSurroundings(string id)
+        {
+            int element = Array.FindIndex(Read<ElementArtProfile[]>("profiles"), profile => profile.ElementId == id);
+            Display(0, 5, element, false);
+            UpdateLocalLights(1);
+            var light = Array.Find(Read<Light[]>("localLights"), item => item != null && item.enabled);
+            Assert.That(light, Is.Not.Null, id);
+            // 붕괴는 베이지 알베도가 아니라 우라늄 초록으로 비춰야 한다.
+            if (id == "decay") Assert.That(light.color.g, Is.GreaterThan(Mathf.Max(light.color.r, light.color.b) * 2));
         }
 
         [Test]
@@ -75,11 +94,11 @@ namespace ElementalLegion.Client.Tests
             AssertLightsOff();
             Invoke("InitializeLocalLights");
             Invoke("InitializeLocalLights");
-            Assert.That(Read<GameObject>("poolRoot").GetComponentsInChildren<Light>(true).Length, Is.EqualTo(4));
+            Assert.That(Read<GameObject>("poolRoot").GetComponentsInChildren<Light>(true).Length, Is.EqualTo(6));
             root.SetActive(false);
             root.SetActive(true);
             visuals.Initialize();
-            Assert.That(Read<GameObject>("poolRoot").GetComponentsInChildren<Light>(true).Length, Is.EqualTo(4));
+            Assert.That(Read<GameObject>("poolRoot").GetComponentsInChildren<Light>(true).Length, Is.EqualTo(6));
             AssertLightsOff();
         }
 

@@ -46,31 +46,32 @@ Material:
     m_Ints: []
     m_Floats:
     - _BodyRealism: 1
-    - _Absorption: 1.24
+    - _Absorption: 0.6
     - _AmbientFill: 0.4
     - _CoreOpacity: 0.81
     - _DeformationStrength: 1.2
-    - _DepthWrite: 0
+    - _DepthWrite: 1
     - _Distortion: 0.026
     - _Element: 0
     - _EmissionStrength: 0.8
     - _Flow: 0.85
-    - _FoamStrength: 0.26
+    - _FoamStrength: 0
     - _Metallic: 0
     - _NormalStrength: 0.34
     - _Opacity: 1
     - _OrbitSpeed: 0.75
     - _OwnershipTint: 0
     - _ReflectionMipCount: 8
-    - _ReflectionStrength: 0.72
+    - _ReflectionStrength: 0
     - _Roughness: 0.055
     - _SurfaceExposure: 1
     - _SurfaceReflection: 0.39
     - _SurfaceSaturation: 1
     - _SurfaceScale: 2.2
     - _Transmission: 0.67
+    - _WaterLensDepth: 3
     m_Colors:
-    - _BaseColor: {r: 0.045, g: 0.32, b: 0.55, a: 1}
+    - _BaseColor: {r: 0.055, g: 0.561, b: 0.639, a: 1}
     - _SecondColor: {r: 0.61, g: 0.87, b: 0.98, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

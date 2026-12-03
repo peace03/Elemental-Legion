@@ -45,15 +45,16 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BacklightAlbedoMix: 0.85
     - _BodyRealism: 1
     - _Absorption: 1.48
     - _AmbientFill: 0.32
     - _CoreOpacity: 0.9
     - _DeformationStrength: 0.35
-    - _DepthWrite: 0
+    - _DepthWrite: 1
     - _Distortion: 0.008
     - _Element: 8
-    - _EmissionStrength: 0.8
+    - _EmissionStrength: 0.85
     - _Flow: 0.85
     - _FoamStrength: 0
     - _Metallic: 0
@@ -62,7 +63,7 @@ Material:
     - _OrbitSpeed: 0.75
     - _OwnershipTint: 0
     - _ReflectionMipCount: 8
-    - _ReflectionStrength: 0.61
+    - _ReflectionStrength: 0
     - _Roughness: 0.055
     - _SurfaceExposure: 1
     - _SurfaceReflection: 0.35
@@ -70,7 +71,8 @@ Material:
     - _SurfaceScale: 1.4
     - _Transmission: 0.62
     m_Colors:
-    - _BaseColor: {r: 0.39, g: 0.22, b: 0.52, a: 1}
-    - _SecondColor: {r: 0.88, g: 0.72, b: 0.99, a: 1}
+    - _CrystalSigma: {r: 2.6, g: 7.5, b: 2.2, a: 0}
+    - _BaseColor: {r: 0.42, g: 0.12, b: 0.74, a: 1}
+    - _SecondColor: {r: 0.86, g: 0.52, b: 1.15, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

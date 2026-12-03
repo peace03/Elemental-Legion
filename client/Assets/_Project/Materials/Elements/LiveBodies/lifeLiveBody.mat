@@ -29,7 +29,7 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalMap:
-        m_Texture: {fileID: 2800000, guid: a730b992fc380a743853cd8febfbbaf6, type: 3}
+        m_Texture: {fileID: 2800000, guid: 37ae0311a0bf66c443e08af30dfa9822, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _ReflectionCube:
@@ -37,41 +37,42 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _RoughnessTex:
-        m_Texture: {fileID: 2800000, guid: 1280a527389958a4a8ceafa3f4c5d25e, type: 3}
+        m_Texture: {fileID: 2800000, guid: 95c464aa5d019441cb07122e1852b241, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _SurfaceTex:
-        m_Texture: {fileID: 2800000, guid: 8a604df41ce87b64ab18a520d96904b5, type: 3}
+        m_Texture: {fileID: 2800000, guid: 53e5452b371f76171844e00c9fe6d57e, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _ReadabilityFill: 0.14
     - _BodyRealism: 1
     - _Absorption: 0.7
-    - _AmbientFill: 0.49
+    - _AmbientFill: 0.42
     - _CoreOpacity: 1
     - _DeformationStrength: 1
     - _DepthWrite: 1
     - _Distortion: 0.008
     - _Element: 13
-    - _EmissionStrength: 0.8
+    - _EmissionStrength: 1
     - _Flow: 0.85
     - _FoamStrength: 0
     - _Metallic: 0
-    - _NormalStrength: 0.85
+    - _NormalStrength: 0.75
     - _Opacity: 1
     - _OrbitSpeed: 0.75
     - _OwnershipTint: 0
     - _ReflectionMipCount: 0
     - _ReflectionStrength: 0
-    - _Roughness: 0.92
-    - _SurfaceExposure: 1.48
+    - _Roughness: 0.85
+    - _SurfaceExposure: 1.35
     - _SurfaceReflection: 0.08
     - _SurfaceSaturation: 1
-    - _SurfaceScale: 1.5
+    - _SurfaceScale: 1
     - _Transmission: 0
     m_Colors:
-    - _BaseColor: {r: 0.26, g: 0.48, b: 0.095, a: 1}
-    - _SecondColor: {r: 0.73, g: 0.81, b: 0.31, a: 1}
+    - _BaseColor: {r: 0.12, g: 0.45, b: 0.22, a: 1}
+    - _SecondColor: {r: 1, g: 0.604, b: 0.104, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

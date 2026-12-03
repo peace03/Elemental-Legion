@@ -19,7 +19,8 @@ MonoBehaviour:
   unitBodyOverride: {fileID: 2100000, guid: d20ec51434935b378cfa4a778f5e6aef, type: 2}
   particleBody: 0
   particles: {fileID: 2100000, guid: 510bbd6018c29cc43a7ae917acf85b5e, type: 2}
-  mesh: {fileID: 4300000, guid: ac279b4127120f44f82f1115a36ba7d4, type: 2}
+  mesh: {fileID: 4300000, guid: 762dd30bac7ec735b79ef741f62bf823, type: 3}
+  detailMesh: {fileID: 4300000, guid: 4da9fd0cfd533c4698d588baa828664f, type: 3}
   fragmentMesh: {fileID: 4300000, guid: 743bf69839d59de4188cfb89e51c4ef5, type: 2}
   tint: {r: 0.6975, g: 0.42949998, b: 0.99300003, a: 1}
   size: 1

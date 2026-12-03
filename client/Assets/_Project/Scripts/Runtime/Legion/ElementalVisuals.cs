@@ -30,6 +30,8 @@ namespace ElementalLegion.Client.Legion
         [SerializeField,Min(0.1f),Tooltip("기본 몸체 크기(m)입니다.")] private float bodySize=1.9f;
         [SerializeField,Min(0.1f),Tooltip("전장 원소 몸체의 최대 가로 표시 반경(m)입니다.")] private float unitFootprintRadius=1f;
         [SerializeField,Min(0),Tooltip("몸체 중심 높이(m)입니다.")] private float bodyHeight=1.1f;
+        [SerializeField,Tooltip("원소 몸체 반경이 화면에서 차지하는 픽셀 범위입니다. x 이하에서는 전투용 LOD1, y 이상에서는 근접용 LOD0이며 사이는 연속으로 섞습니다.")]
+        private Vector2 elementDetailPixels = new Vector2(36, 56);
         [SerializeField,Min(0.01f),Tooltip("이동 흔적 방출 간격(초)입니다.")] private float trailInterval=0.12f;
         [SerializeField,Range(0,1),Tooltip("유령 원소와 기지의 불투명도입니다.")] private float ghostOpacity=0.25f;
         [SerializeField,Range(0,1),Tooltip("건설 미리보기의 불투명도입니다.")] private float previewOpacity=0.4f;
@@ -42,8 +44,9 @@ namespace ElementalLegion.Client.Legion
         private static readonly int Opacity=Shader.PropertyToID("_Opacity"), ElementStyle=Shader.PropertyToID("_Element");
         private static readonly int CoreOpacity=Shader.PropertyToID("_CoreOpacity");
         private static readonly int BaseColor=Shader.PropertyToID("_BaseColor"), SecondColor=Shader.PropertyToID("_SecondColor");
-        private static readonly int OrbitSpeed=Shader.PropertyToID("_OrbitSpeed");
         private static readonly int UnitBodyAction=Shader.PropertyToID("_UnitBodyAction");
+        private static readonly int ElementDetailId=Shader.PropertyToID("_LegionElementDetail");
+        private static readonly int UnitBodyLag=Shader.PropertyToID("_UnitBodyLag");
         private static readonly List<ParticleSystemVertexStream> effectStreams=new List<ParticleSystemVertexStream>
         {ParticleSystemVertexStream.Position,ParticleSystemVertexStream.Normal,ParticleSystemVertexStream.Tangent,ParticleSystemVertexStream.Color,ParticleSystemVertexStream.UV};
         private Matrix4x4[][] matrices;
@@ -51,6 +54,7 @@ namespace ElementalLegion.Client.Legion
         private byte[][] bodySquadIds;
         private float[][] bodyFootprints;
         private Vector4[][] bodyActionStates;
+        private Vector3[][] bodyTrailLags;
         private readonly int[] liveBodyCounts = new int[14];
         private readonly Bounds[] squadScreenBounds = new Bounds[4];
         private readonly bool[] squadHasBounds = new bool[4];
@@ -61,6 +65,7 @@ namespace ElementalLegion.Client.Legion
         private readonly int[] counts=new int[UnitShadows+1];
         private readonly Matrix4x4[] draw=new Matrix4x4[1023];
         private readonly Vector4[] drawBodyActions=new Vector4[1023];
+        private readonly Vector4[] drawBodyLags=new Vector4[1023];
         private MaterialPropertyBlock unitBodyProperties;
         private Effect[] pool;
         private GameObject poolRoot;
@@ -93,7 +98,14 @@ namespace ElementalLegion.Client.Legion
         public int MaxEffects=>maxEffects;
         public UnityEngine.Camera TargetCamera=>targetCamera;
         private bool renderingSubscribed;
-        private void OnValidate() { candidateSize = Mathf.Clamp(candidateSize, .1f, 2); squadBadgeGap = Mathf.Clamp(squadBadgeGap, .05f, .8f); }
+        private void OnValidate()
+        {
+            candidateSize = Mathf.Clamp(candidateSize, .1f, 2); squadBadgeGap = Mathf.Clamp(squadBadgeGap, .05f, .8f);
+            ApplyElementKeyLight();
+        }
+
+        /// <summary>유닛마다 고정된 0~1 위상. 본체 셰이더의 _UnitBodyAction.w로 넘긴다.</summary>
+        private static float UnitPhase(int unitId) => (unchecked((uint)unitId * 2654435761u) & 0xffffu) / 65535f;
 #if UNITY_EDITOR
         internal static Action<ElementalVisuals, List<UnityEngine.Camera>> CollectSceneViewCameras { get; set; }
         private readonly List<UnityEngine.Camera> sceneViewCameras = new List<UnityEngine.Camera>();
@@ -156,6 +168,7 @@ namespace ElementalLegion.Client.Legion
             bodySquadIds = new byte[profiles.Length][];
             bodyFootprints = new float[profiles.Length][];
             bodyActionStates = new Vector4[profiles.Length][];
+            bodyTrailLags = new Vector3[profiles.Length][];
             unitBodyProperties = new MaterialPropertyBlock();
             for (int index = 0; index < matrices.Length; index++)
             {
@@ -175,6 +188,7 @@ namespace ElementalLegion.Client.Legion
                     bodySquadIds[index] = new byte[capacity];
                     bodyFootprints[index] = new float[capacity];
                     bodyActionStates[index] = new Vector4[capacity];
+                    bodyTrailLags[index] = new Vector3[capacity];
                 }
             }
             InitializeOwnership();
@@ -195,10 +209,10 @@ namespace ElementalLegion.Client.Legion
                 pool[index]=new Effect{System=ps,Renderer=renderer};
             }
             InitializeGlow();
-            InitializeCosmicBodies();
             audioPool.Initialize();
             InitializeBodyParticleLayers();
             InitializeLocalLights();
+            ApplyElementKeyLight();
             if(!renderingSubscribed){RenderPipelineManager.beginCameraRendering+=BeginCamera;renderingSubscribed=true;}
         }
         public void Observe(GameplayFrame frame)
@@ -244,6 +258,7 @@ namespace ElementalLegion.Client.Legion
                         lineOrigin:position, cue:SimEventKind.Attack, source:entity);
                 }
             }
+            UpdateElementDetail();
             DrawBodyParticles(seconds);
             DrawBodyMeshes(seconds);
             for(int relation=0;relation<3;relation++)DrawBatch(ring,ownership[relation],14+relation);
@@ -286,13 +301,14 @@ namespace ElementalLegion.Client.Legion
             evacuationFacilityWarp = pull.Facilities;
             bool groundBodies = PreviewGroundActive && !previewHasSurroundingPlane;
             if (groundBodies && bodySupports == null) PrepareBodySupports();
-            float minimumFootprint = unitFootprint * Mathf.Clamp(crowdedFootprintMinimum, .2f, 1f);
             for (int index = 0; index < displayCount; index++)
             {
                 ref DisplayUnit item = ref displayUnits[index];
                 NetworkUnit unit = item.Unit;
                 var location = item.Position;
-                float footprint = FitDisplayFootprint(index, minimumFootprint);
+                // 표시 반경은 서버 최소 간격의 절반으로 고정한다. 같은 편은 서버가 이 간격을 지켜 겹치지 않고,
+                // 이웃 거리에 따라 줄이면 이동·교전 중 몸체와 소유원이 순간적으로 작아진다.
+                float footprint = unitRingRadius;
                 float ground = GroundHeight(location.X, location.Y);
                 Quaternion groundRotation = GroundRotation(location.X, location.Y, footprint * .5f);
                 Vector3 position=new Vector3(location.X,ground + bodyHeight,location.Y);ElementArtProfile profile=profiles[unit.Element];
@@ -312,22 +328,15 @@ namespace ElementalLegion.Client.Legion
                 renderedUnitBounds[index] = new Bounds(pose.GetColumn(3), Vector3.one * (2 * visualFootprint));
                 AddBodyPose(unit.Element, unit.Id, pose, visualFootprint, unit.Ghost,
                     unit.OwnerId == owner && !unit.IsReinforcing ? unit.SquadId : (byte)0,
-                    new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0));
+                    new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0), trailLag: motion.TrailLag);
                 Matrix4x4 ownerRing = Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y),
                     groundRotation, Vector3.one * Mathf.Min(unitRingRadius, footprint));
-                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing));
+                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing), unit.Health / maxHealth[unit.Element]);
                 if (!unit.Ghost && groundShadow != null)
                 {
                     Matrix4x4 shadow = Matrix4x4.TRS(new Vector3(location.X, ground + .025f, location.Y),
                         groundRotation, Vector3.one * (footprint * .85f));
                     matrices[UnitShadows][counts[UnitShadows]++] = warp.TransformPose(shadow);
-                }
-                if(unit.Health<maxHealth[unit.Element])
-                {
-                    float ratio=Mathf.Clamp01(unit.Health/maxHealth[unit.Element]);
-                    Matrix4x4 bar = Matrix4x4.TRS(position + new Vector3((ratio - 1) * .6f, 1, -.8f),
-                        Quaternion.identity, new Vector3(ratio * 1.2f, .055f, .11f));
-                    matrices[19][counts[19]++] = warp.TransformPose(bar);
                 }
                 if (unit.Ghost) continue;
                 if (!pulled) RecordUnitActionMotion(unit, position, footprint, seconds, ref motion);
@@ -365,6 +374,7 @@ namespace ElementalLegion.Client.Legion
             }
             DrawRememberedBuildings();
             DrawFacilityGroundGlows();
+            UpdateElementDetail();
             DrawBodyParticles(seconds);
             if (groundShadow != null) DrawBatch(constructionRangeFill, groundShadow, UnitShadows);
             DrawBodyMeshes(seconds, groundBodies);
@@ -381,8 +391,24 @@ namespace ElementalLegion.Client.Legion
             DrawMoveDestination();
         }
 
+        /// <summary>
+        /// 원소 몸체가 화면에서 보이는 크기로 LOD 디테일(0=전투, 1=근접)을 정해 모든 원소 셰이더에 넘긴다.
+        /// 전투 화면의 원소는 거의 같은 크기로 보이므로 유닛별이 아닌 화면 단위 값 하나를 쓴다.
+        /// </summary>
+        internal float ElementDetail { get; private set; }
+
+        private void UpdateElementDetail()
+        {
+            if (targetCamera == null) return;
+            float halfHeight = MapTestSpacePreview.ReadViewSize(targetCamera);
+            float pixels = unitFootprint * targetCamera.pixelHeight * .5f / Mathf.Max(.01f, halfHeight);
+            float low = Mathf.Max(1f, elementDetailPixels.x), high = Mathf.Max(low + 1f, elementDetailPixels.y);
+            ElementDetail = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(low, high, pixels));
+            Shader.SetGlobalFloat(ElementDetailId, ElementDetail);
+        }
+
         private void AddBodyPose(int element, int unitId, Matrix4x4 pose, float footprint, bool ghost = false,
-            byte squadId = 0, Vector4 action = default, bool facility = false)
+            byte squadId = 0, Vector4 action = default, bool facility = false, Vector3 trailLag = default)
         {
             int group = ghost ? GhostUnits + element : element;
             int slot = counts[group]++;
@@ -394,35 +420,30 @@ namespace ElementalLegion.Client.Legion
                 bodySquadIds[element][slot] = squadId;
                 bodyFootprints[element][slot] = footprint;
                 bodyActionStates[element][slot] = action;
+                bodyTrailLags[element][slot] = trailLag;
             }
         }
 
+
         private void DrawBodyMeshes(float seconds, bool groundBodies = false)
         {
-            cosmicBodyProperties?.SetFloat(CosmicTime, seconds);
             for (int element = 0; element < profiles.Length; element++)
             {
                 var profile = profiles[element];
                 bool particleFallback = profile.ParticleBody && !particleBodiesEnabled;
-                // 바람의 가는 흐름이 먼지 입자에 묻히지 않도록 소용돌이 면도 함께 그린다.
-                if (!profile.ParticleBody || particleFallback || element == windIndex)
+                if (!profile.ParticleBody || particleFallback)
                 {
                     var properties = particleFallback ? particleFallbackProperties : null;
                     int unitCount = liveBodyCounts[element];
-                    Material cosmic = cosmicBodyMaterials?[element];
-                    if (cosmic != null)
-                        DrawBatch(cosmicBodyMesh, cosmic, element, cosmicBodyProperties, end: unitCount);
-                    else
-                        DrawBodyBatch(profile.Mesh, profile.UnitBody, element, properties, element, groundBodies, end: unitCount);
+                    // 같은 실루엣의 근접용 메시로 바꾼다. 디테일이 절반을 넘는 순간에만 바뀌어 형태가 튀지 않는다.
+                    DrawBodyBatch(ElementDetail >= .5f && profile.DetailMesh != null ? profile.DetailMesh : profile.Mesh,
+                        profile.UnitBody, element, properties, element, groundBodies, end: unitCount);
                     DrawBodyBatch(profile.Mesh, profile.FacilityBody, element, properties, element, groundBodies, start: unitCount);
-                    float cosmeticScale = cosmic != null ? cosmic.GetFloat(CosmicScale) : 1f;
                     for (int unit = 0; unit < counts[element]; unit++)
                     {
                         byte squad = bodySquadIds[element][unit];
                         if (squad >= 1 && squad <= 4)
-                            IncludeSquadBounds(squad, cosmic != null && unit < unitCount
-                                ? ProjectedCosmicBodyBounds(element, unit, cosmeticScale)
-                                : ProjectedMeshBounds(profile.Mesh, matrices[element][unit]));
+                            IncludeSquadBounds(squad, ProjectedMeshBounds(profile.Mesh, matrices[element][unit]));
                     }
                 }
                 var ghost = profile.ParticleBody ? particleGhostProperties : ghostProperties;
@@ -771,11 +792,6 @@ namespace ElementalLegion.Client.Legion
             effect.Renderer.mesh=fragment?profile.FragmentMesh:null;
             effect.Renderer.alignment=fragment?ParticleSystemRenderSpace.World:ParticleSystemRenderSpace.View;
             effect.Renderer.SetPropertyBlock(null);
-            if(fragment&&profile.Style==11)
-            {
-                // CPU 입자 메시의 월드 위치는 공전시키지 않고 원래 입자 궤적을 따른다.
-                effectProperties.Clear();effectProperties.SetFloat(OrbitSpeed,0);effect.Renderer.SetPropertyBlock(effectProperties);
-            }
             effect.Renderer.sharedMaterial=material!=null?material:fragment?profile.Body:profile.Particles;
             var particleMain=effect.System.main;
             particleMain.maxParticles=append?maxParticles:256;
@@ -900,22 +916,27 @@ namespace ElementalLegion.Client.Legion
             int start = 0, int end = -1)
         {
             // 본체의 압축·반동과 재질 반응에 같은 위상을 쓰고 유령·파편에는 값을 넘기지 않는다.
-            bool drawCosmic = cosmicBodyMesh != null && mesh == cosmicBodyMesh;
-            bool drawLiveAction = drawCosmic || (group < profiles.Length &&
-                profiles[group].HasUnitBodyOverride && material == profiles[group].UnitBody);
+            bool drawLiveAction = group < profiles.Length &&
+                profiles[group].HasUnitBodyOverride && material == profiles[group].UnitBody;
             if (drawLiveAction) properties ??= unitBodyProperties;
             int limit = end < 0 ? counts[group] : end;
             for (int offset = start; offset < limit; offset += draw.Length)
             {
                 int count = Math.Min(draw.Length, limit - offset);
-                if (drawCosmic)
-                    CopyCosmicBodyBatch(group, offset, count);
-                else
-                    Array.Copy(matrices[group], offset, draw, 0, count);
+                Array.Copy(matrices[group], offset, draw, 0, count);
                 if (drawLiveAction)
                 {
-                    if (!drawCosmic) Array.Copy(bodyActionStates[group], offset, drawBodyActions, 0, count);
+                    Array.Copy(bodyActionStates[group], offset, drawBodyActions, 0, count);
+                    for (int index = 0; index < count; index++)
+                        drawBodyActions[index].w = UnitPhase(bodyUnitIds[group][offset + index]);
                     properties.SetVectorArray(UnitBodyAction, drawBodyActions);
+                    // 상단 관성은 바람만 받는다. 속성 블록을 공유하므로 다른 원소도 0으로 덮어쓴다.
+                    for (int index = 0; index < count; index++)
+                    {
+                        Vector3 lag = group == windIndex ? bodyTrailLags[group][offset + index] : Vector3.zero;
+                        drawBodyLags[index] = new Vector4(lag.x, lag.y, lag.z, drawBodyActions[index].z);
+                    }
+                    properties.SetVectorArray(UnitBodyLag, drawBodyLags);
                 }
                 int layer = gameObject.layer;
                 Graphics.DrawMeshInstanced(mesh, 0, material, draw, count, properties, ShadowCastingMode.Off, false, layer, targetCamera);
@@ -971,7 +992,8 @@ namespace ElementalLegion.Client.Legion
 
         private Bounds ProjectedMeshBounds(Mesh mesh, Matrix4x4 pose)
         {
-            Bounds local = mesh.bounds;
+            // 바람 메시의 전체 bounds는 상단 지연 여백만큼 넓다(ElementWindImport). 화면 표식은 실제 몸체를 쓴다.
+            Bounds local = mesh == profiles[windIndex].Mesh ? mesh.GetSubMesh(0).bounds : mesh.bounds;
             var result = new Bounds(targetCamera.WorldToScreenPoint(pose.MultiplyPoint3x4(local.min)), Vector3.zero);
             for (int corner = 1; corner < 8; corner++)
             {
@@ -1029,7 +1051,6 @@ namespace ElementalLegion.Client.Legion
             ReleasePreviewGround();
             Clear();
             ReleaseUnitActions();
-            ReleaseCosmicBodies();
             ReleaseGlow();
             ReleaseOwnership();
             if (poolRoot != null)
@@ -1051,6 +1072,7 @@ namespace ElementalLegion.Client.Legion
             bodySquadIds = null;
             bodyFootprints = null;
             bodyActionStates = null;
+            bodyTrailLags = null;
             unitBodyProperties = null;
             facilityProperties = null;
             facilityPreview = null;

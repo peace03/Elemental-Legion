@@ -10,6 +10,8 @@ namespace ElementalLegion.Client.Legion
     {
         [SerializeField, Range(.06f, .4f), Tooltip("유닛 바닥 링의 두께입니다. 외반경을 유지하고 안쪽으로 넓힙니다(외반경 대비 비율).")]
         private float unitRingThickness = .08f;
+        [SerializeField, Tooltip("원소 소유 링에 체력을 호로 표시하는 머티리얼입니다. 비우면 체력 없이 기본 소유 링을 그립니다.")]
+        private Material unitHealthRing;
         [SerializeField, Range(.005f, .05f), Tooltip("건설 범위와 건물 소속 링의 두께입니다(반경 대비 비율).")]
         private float constructionRangeThickness = .01f;
         [SerializeField, Tooltip("건설 가능한 지면 범위 테두리의 색입니다.")]
@@ -19,7 +21,11 @@ namespace ElementalLegion.Client.Legion
         private const int OwnershipStart = Projectiles + 14, OwnershipKinds = 7;
         private const int OwnerRing = 0, OwnerGhostRing = 1, OwnerBuilding = 2, OwnerGhostBuilding = 3, OwnerDome = 4,
             OwnerUnitRing = 5, OwnerGhostUnitRing = 6, OwnerUnfinished = 7;
+        private static readonly int RingLost = Shader.PropertyToID("_RingLost");
         private readonly PlayerColorCache ownerColors = new PlayerColorCache();
+        // 그룹별 유닛 링의 잃은 체력 비율. 행렬 배열과 같은 순서·용량을 유지한다.
+        private float[][] unitRingLost;
+        private readonly float[] drawRingLost = new float[1023];
         private MaterialPropertyBlock[][] ownershipProperties;
         private Mesh unitOwnershipRing;
         private Mesh constructionRangeFill, constructionRangeOutline;
@@ -119,8 +125,16 @@ namespace ElementalLegion.Client.Legion
             DrawOne(ring, ownership[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionOutlineProperties);
         }
 
-        private void AddUnitOwnership(int owner, bool ghost, Matrix4x4 matrix) =>
-            AddOwnership(owner, ghost ? OwnerGhostUnitRing : OwnerUnitRing, matrix);
+        private void AddUnitOwnership(int owner, bool ghost, Matrix4x4 matrix, float health)
+        {
+            int group = AddOwnership(owner, ghost ? OwnerGhostUnitRing : OwnerUnitRing, matrix);
+            if (ghost) return;
+            unitRingLost ??= new float[matrices.Length][];
+            float[] lost = unitRingLost[group];
+            if (lost == null || lost.Length < matrices[group].Length)
+                Array.Resize(ref unitRingLost[group], matrices[group].Length);
+            unitRingLost[group][counts[group] - 1] = 1f - Mathf.Clamp01(health);
+        }
 
         private void ReleaseOwnership()
         {
@@ -144,9 +158,10 @@ namespace ElementalLegion.Client.Legion
             constructionRangeOutline = null;
             constructionFillProperties = constructionOutlineProperties = null;
             ownershipProperties = null;
+            unitRingLost = null;
         }
 
-        private void AddOwnership(int owner, int kind, Matrix4x4 matrix)
+        private int AddOwnership(int owner, int kind, Matrix4x4 matrix)
         {
             int group = OwnershipStart + ownerColors.Slot(owner) * OwnershipKinds + kind;
             int count = counts[group];
@@ -160,6 +175,32 @@ namespace ElementalLegion.Client.Legion
             }
             matrices[group][count] = matrix;
             counts[group] = count + 1;
+            return group;
+        }
+
+        // 유닛마다 잃은 체력을 인스턴스 값으로 넘겨 소유 색 링 하나로 소속과 체력을 함께 표시한다.
+        private void DrawUnitHealthRings(int group, MaterialPropertyBlock properties)
+        {
+            if (unitHealthRing == null || unitRingLost?[group] == null)
+            {
+                DrawBatch(unitOwnershipRing, ownership[0], group, properties);
+                return;
+            }
+            int limit = counts[group];
+            for (int offset = 0; offset < limit; offset += draw.Length)
+            {
+                int count = Math.Min(draw.Length, limit - offset);
+                Array.Copy(matrices[group], offset, draw, 0, count);
+                Array.Copy(unitRingLost[group], offset, drawRingLost, 0, count);
+                properties.SetFloatArray(RingLost, drawRingLost);
+                Graphics.DrawMeshInstanced(unitOwnershipRing, 0, unitHealthRing, draw, count, properties,
+                    UnityEngine.Rendering.ShadowCastingMode.Off, false, gameObject.layer, targetCamera);
+#if UNITY_EDITOR
+                foreach (var camera in sceneViewCameras)
+                    Graphics.DrawMeshInstanced(unitOwnershipRing, 0, unitHealthRing, draw, count, properties,
+                        UnityEngine.Rendering.ShadowCastingMode.Off, false, gameObject.layer, camera);
+#endif
+            }
         }
 
         private void DrawOwnership()
@@ -173,7 +214,7 @@ namespace ElementalLegion.Client.Legion
                 DrawBatch(crystal, profiles[crystalIndex].Body, group + OwnerBuilding, properties[OwnerBuilding]);
                 DrawBatch(crystal, profiles[crystalIndex].Body, group + OwnerGhostBuilding, properties[OwnerGhostBuilding]);
                 DrawBatch(domeMesh, profiles[lightIndex].Body, group + OwnerDome, domeProperties);
-                DrawBatch(unitOwnershipRing, ownership[0], group + OwnerUnitRing, properties[OwnerUnitRing]);
+                DrawUnitHealthRings(group + OwnerUnitRing, properties[OwnerUnitRing]);
                 DrawBatch(unitOwnershipRing, profiles[lightIndex].Body, group + OwnerGhostUnitRing, properties[OwnerGhostUnitRing]);
             }
         }

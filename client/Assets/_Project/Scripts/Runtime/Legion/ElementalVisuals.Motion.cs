@@ -10,6 +10,7 @@ namespace ElementalLegion.Client.Legion
         private struct MotionState
         {
             internal Vector3 Position, Velocity;
+            internal Vector3 TrailLag; // 이동 반대 방향으로 늦게 따라오는 수평 관성 오프셋(m)
             internal Vector3 AttackDirection, HitDirection, ActionDirection;
             internal ObservedEntityId AttackTarget, HitSource;
             internal float LastTime, AttackAt, HitAt, ConversionAt, FacingYaw;
@@ -26,6 +27,13 @@ namespace ElementalLegion.Client.Legion
         private float facingTurnDegreesPerSecond = 360;
         [SerializeField, Range(0, 1.5f), Tooltip("공격과 피격 때 원소 재질별 몸체 변형을 더하는 강도입니다.")]
         private float actionBodyDeformation = 1;
+        [Header("바람 상단 관성")]
+        [SerializeField, Range(0, 3), Tooltip("바람 원소가 움직인 거리에 대해 윗부분이 뒤로 밀리는 비율입니다. 0이면 끕니다.")]
+        private float windLagResponse = 1;
+        [SerializeField, Range(.5f, 20), Tooltip("뒤처진 바람 윗부분이 제자리로 돌아오는 속도(1/초)입니다.")]
+        private float windLagRecovery = 5;
+        [SerializeField, Range(0, 1.5f), Tooltip("바람 윗부분이 뒤처지는 최대 거리(m)입니다. 순수 표현이며 게임 판정에는 쓰지 않습니다.")]
+        private float windMaxLag = .5f;
         private readonly Dictionary<int, MotionState> motions = new Dictionary<int, MotionState>(Protocol.MaxUnits * 2);
         private readonly List<int> unseenMotion = new List<int>(Protocol.MaxUnits);
         private int motionVersion;
@@ -60,6 +68,10 @@ namespace ElementalLegion.Client.Legion
                 velocity.y = 0;
                 state.Velocity = Vector3.Lerp(state.Velocity, Vector3.ClampMagnitude(velocity, 12), 1 - Mathf.Exp(-elapsed * 14));
                 state.FacingYaw = AdvanceFacingYaw(state.FacingYaw, state.Velocity, spin, elapsed, facingTurnDegreesPerSecond);
+                Vector3 delta = position - state.Position;
+                delta.y = 0;
+                state.TrailLag = Vector3.ClampMagnitude(state.TrailLag - delta * windLagResponse, windMaxLag) *
+                    Mathf.Exp(-elapsed * windLagRecovery);
             }
             state.Position = position;
             state.LastTime = seconds;
@@ -170,7 +182,9 @@ namespace ElementalLegion.Client.Legion
             float breath = Mathf.Sin(seconds * profile.MotionFrequency + phase);
             float height = 1 + breath * profile.PulseAmplitude + attack * profile.AttackRecoil - hit * .22f + conversion * .24f;
             height += movement * (profile.Style == 1 || profile.Style == 2 ? .18f : .06f);
-            float scale = bodySize * profile.Size;
+            // 정지 상태의 기본 배율은 가로·세로·깊이에 똑같이 쓴다. 가로만 유닛 자리에 맞춰 줄이고 세로를 그대로 두면
+            // 메시 비율이 깨져 몸체가 가늘고 길게 눌린다. 이동·공격·피격의 늘고 줄어드는 변형만 축마다 따로 준다.
+            float scale = Mathf.Min(bodySize * profile.Size, footprint / bodyRadii[element]);
             float stretch=1+movement*Mathf.Clamp(profile.MovementStretch,0,1.6f);
             float width = Mathf.Min(scale * (1 - attack * .18f - movement * .08f), footprint / (bodyRadii[element]*stretch));
             float recoil = attack * .08f - hit * .05f;
@@ -237,22 +251,37 @@ namespace ElementalLegion.Client.Legion
             float height = Mathf.Sin(angle * 1.7f) * .2f;
             switch (style)
             {
-                case 0: radius = .38f+phase*.14f; size = .035f+.055f*(1-phase); height = Mathf.Sin(angle * 1.8f) * .35f; break;
+                case 0:
+                    // 물구슬을 비스듬히 도는 물방울 고리. 방울마다 다른 위상으로 반짝이며 잠깐 부푼다.
+                    radius = .44f + phase * .08f;
+                    float twinkle = Mathf.Max(0, Mathf.Sin(seconds * 5.3f + index * 2.4f));
+                    size = .055f + .035f * (1 - phase) + .05f * twinkle * twinkle * twinkle;
+                    height = Mathf.Sin(angle) * .17f + Mathf.Sin(index * GoldenAngle) * .05f;
+                    break;
                 case 1: radius = .08f + phase * .14f; size = .62f * (1 - phase) + .24f; height = -.32f + phase * .95f; break;
-                case 2: radius = .04f+phase*.2f; angle += phase*Mathf.PI*4; size=.3f+phase*.28f; height=-.26f+phase*.75f; break;
+                case 2:
+                    // 3D 회오리 깔때기 바깥을 반시계로 감아 오르는 미세 공기 티끌.
+                    radius = .28f + phase * .3f; angle += phase * Mathf.PI * 2;
+                    size = .03f + .025f * Mathf.Sin(phase * Mathf.PI); height = -.38f + phase * .82f; break;
                 case 3: radius = .1f+Mathf.Sin(phase*Mathf.PI)*.15f; size=.65f+Mathf.Sin(phase*Mathf.PI)*.1f; height=Mathf.Sin(angle*1.7f)*.22f+phase*.1f; break;
                 case 4: radius = .42f; size = .1f + .06f * Mathf.Sin(phase * Mathf.PI); height = Mathf.Sin(angle * 2) * .3f; break;
                 case 5: radius = .46f; size = .08f; height = -.4f + phase * .35f; break;
                 case 6: radius = .24f + .18f * Mathf.Sin(Mathf.Floor(seconds * 13) + index); size = .08f + .08f * (1 - phase); height = Mathf.Sin(angle * 3 + seconds * 17) * .45f; break;
                 case 7: radius = index<2?0:.08f+phase*.22f; size = index<2?.3f:.055f; height = index<2?0:Mathf.Sin(angle)*.2f; break;
                 case 8: radius = .4f; size = .1f; height = Mathf.Sin(angle + seconds) * .45f; break;
-                case 9: radius = .15f + phase * .35f; size = .1f * (1 - phase) + .04f; height = Mathf.Sin(angle * 2) * .35f; break;
+                case 9:
+                    // 파쇄암 틈에서 부드럽게 흩어지는 미세 방사능 먼지와 광점.
+                    radius = .24f + phase * .32f; size = .025f + .05f * Mathf.Sin(phase * Mathf.PI);
+                    height = Mathf.Sin(index * GoldenAngle) * .22f + phase * .2f; break;
                 case 10: radius = .18f + phase * .32f; angle -= seconds * 3; size = .018f+.04f*(1-phase); height = Mathf.Sin(angle)*.08f; break;
                 case 11: radius = index==0?0:.15f+(1-phase)*.3f; size=index==0?.14f:.012f+.025f*(1-phase); height=index==0?0:Mathf.Sin(angle*1.7f)*.24f; break;
                 case 12:
                     offset = new Vector3(Mathf.Sin(angle) * .45f, Mathf.Sin(angle * 2) * .3f, Mathf.Cos(angle) * .2f);
                     return;
-                case 13: radius = .2f + phase * .25f; size = .06f + .07f * Mathf.Sin(phase * Mathf.PI); height = -.25f + phase * .95f; break;
+                case 13:
+                    // 꽃 위에서 천천히 피어오르는 황금 꽃가루·포자.
+                    angle -= seconds * 1.1f; radius = .07f + phase * .24f + .05f * Mathf.Sin(index * GoldenAngle);
+                    size = .028f + .05f * Mathf.Sin(phase * Mathf.PI); height = .08f + phase * .68f; break;
             }
             offset = new Vector3(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);
         }

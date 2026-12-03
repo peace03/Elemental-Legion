@@ -37,6 +37,7 @@ Shader "ElementalLegion/SpaceFacility"
             #pragma fragment FacilityFrag
             #include "SpaceFacilityCommon.hlsl"
             #include "SpaceFacilityShapes.hlsl"
+            #include "LegionBurstBacklight.hlsl"
 
             TEXTURE2D(_NucleusSteelMap);
             SAMPLER(sampler_NucleusSteelMap);
@@ -368,7 +369,13 @@ Shader "ElementalLegion/SpaceFacility"
                         output.color = float4(gray.xxx, 1.0);
                     }
                     else
-                        output.color = float4(ShadeFacility(hitPosition, normal, -direction, hit.y, shape, footprint), 1.0);
+                    {
+                        float3 shaded = ShadeFacility(hitPosition, normal, -direction, hit.y, shape, footprint);
+                        float3 normalWS = normalize(RotateVectorByQuat(_FacilityRotation, normal));
+                        float3 viewWS = normalize(RotateVectorByQuat(_FacilityRotation, -direction));
+                        shaded += LegionBurstBacklight(FacilityLocalToWorld(hitPosition), normalWS, viewWS);
+                        output.color = float4(shaded, 1.0);
+                    }
                 }
                 else
                 {

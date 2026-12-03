@@ -5,8 +5,10 @@ using ElementalLegion.Client.Legion;
 using ElementalLegion.Shared.Data;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using Object=UnityEngine.Object;
 
 namespace ElementalLegion.Client.Tests
@@ -31,11 +33,16 @@ namespace ElementalLegion.Client.Tests
                     Assert.That(profile.UnitBody.enableInstancing, Is.True, profile.ElementId);
                     Assert.That(profile.UnitBody.shader, Is.SameAs(profile.Body.shader), profile.ElementId);
                     Assert.That(profile.UnitBody.GetFloat("_BodyRealism"), Is.GreaterThan(0), profile.ElementId);
-                    Assert.That(profile.Body.GetFloat("_BodyRealism"), Is.Zero, profile.ElementId);
-                    Assert.That(profile.FacilityBody.GetFloat("_BodyRealism"), Is.Zero, profile.ElementId);
+                    // 대지의 굳은 흙 재질은 유령·시설·파편에도 같은 표면을 쓴다.
+                    float shared = profile.ElementId == "earth" ? 1 : 0;
+                    Assert.That(profile.Body.GetFloat("_BodyRealism"), Is.EqualTo(shared), profile.ElementId);
+                    Assert.That(profile.FacilityBody.GetFloat("_BodyRealism"), Is.EqualTo(shared), profile.ElementId);
 
-                    bool opaque = profile.Style is 5 or 9 or 13;
-                    Assert.That(profile.UnitBody.GetFloat("_DepthWrite"), Is.EqualTo(opaque ? 1 : 0), profile.ElementId);
+                    // 대지·붕괴·생명·자기장(크롬 구)은 불투명 고체다.
+                    bool opaque = profile.Style is 5 or 9 or 12 or 13;
+                    // 사실풍 얼음·물방울·결정은 굴절된 배경까지 담아 알파 1로 그리므로 앞면만 남도록 깊이를 기록한다.
+                    bool writesDepth = opaque || profile.Style == 4 || profile.Style == 0 || profile.Style == 8;
+                    Assert.That(profile.UnitBody.GetFloat("_DepthWrite"), Is.EqualTo(writesDepth ? 1 : 0), profile.ElementId);
                     if (opaque) Assert.That(profile.UnitBody.renderQueue, Is.EqualTo((int)RenderQueue.Geometry), profile.ElementId);
                 }
                 Assert.That(dedicated.Count, Is.EqualTo(14));
@@ -58,34 +65,124 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void CosmicBodiesAreOptInAndUseTheMatchingTexturelessInstancedMaterial()
+        public void CosmicElementsDrawTheirAuthoredMeshesWithTheElementBodyShader()
         {
-            var visuals = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath).GetComponent<ElementalVisuals>();
-            var profiles = new SerializedObject(visuals).FindProperty("profiles");
-            var referencedMaterials = new System.Collections.Generic.HashSet<Material>();
-            for (int index = 0; index < profiles.arraySize; index++)
+            // Phase 2: 빛·암흑물질·중력·자기장은 2D 판(ElementCosmicBody) 대신 3D 메시 + 본체 셰이더로 그린다.
+            Assert.That(Shader.Find("ElementalLegion/ElementCosmicBody"), Is.Null);
+            Assert.That(AssetDatabase.FindAssets("CosmicBody t:Material"), Is.Empty);
+            Assert.That(typeof(ElementArtProfile).GetField("proceduralUnitBody", BindingFlags.Instance | BindingFlags.NonPublic), Is.Null);
+            foreach (string id in new[] { "light", "dark_matter", "gravity", "magnetism" })
             {
-                var profile = (ElementArtProfile)profiles.GetArrayElementAtIndex(index).objectReferenceValue;
-                var procedural = profile.ProceduralUnitBody;
-                bool expected = profile.ElementId is "light" or "decay" or "dark_matter" or "gravity" or "magnetism";
-                if (!expected)
-                {
-                    Assert.That(procedural, Is.Null, profile.ElementId);
-                    continue;
-                }
-
-                Assert.That(procedural, Is.Not.Null, profile.ElementId);
-                Assert.That(referencedMaterials.Add(procedural), Is.True, profile.ElementId);
-                Assert.That(procedural.shader.name, Is.EqualTo(ElementalVisuals.CosmicBodyShader), profile.ElementId);
-                Assert.That(procedural.enableInstancing, Is.True, profile.ElementId);
-                Assert.That(procedural.renderQueue, Is.EqualTo((int)RenderQueue.Transparent), profile.ElementId);
-                Assert.That(procedural.GetFloat("_CosmicStyle"), Is.EqualTo(profile.Style), profile.ElementId);
-                Assert.That(procedural.GetFloat("_CosmicMotion"), Is.GreaterThan(0), profile.ElementId);
-                Assert.That(procedural.GetTexturePropertyNames(), Is.Empty, profile.ElementId);
-                Assert.That(profile.UnitBody, Is.Not.SameAs(procedural), profile.ElementId);
-                Assert.That(profile.FacilityBody, Is.Not.SameAs(procedural), profile.ElementId);
+                var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
+                Assert.That(AssetDatabase.GetAssetPath(profile.Mesh), Does.EndWith("Battle.fbx"), id);
+                Assert.That(AssetDatabase.GetAssetPath(profile.DetailMesh), Does.EndWith("Detail.fbx"), id);
+                Material live = profile.UnitBody;
+                Assert.That(live.shader.name, Is.EqualTo("ElementalLegion/ElementBody"), id);
+                Assert.That(live.enableInstancing, Is.True, id);
+                Assert.That(live.GetFloat("_Element"), Is.EqualTo(profile.Style), id);
+                Assert.That(live.GetFloat("_BodyRealism"), Is.EqualTo(1), id);
             }
-            Assert.That(referencedMaterials.Count, Is.EqualTo(5));
+        }
+
+        // (원소 ID, 폴더, LOD1 상한, LOD0 상한, 정점색 R 부위 값)
+        [TestCase("earth", "Earth", 650, 2500, new[] { .20f, .50f, .85f })]
+        [TestCase("water", "Water", 500, 1800, new[] { .20f, .85f })]
+        [TestCase("light", "Light", 650, 2200, new[] { .20f, .85f, .95f })]
+        [TestCase("dark_matter", "DarkMatter", 680, 2400, new[] { .20f, .55f, .85f })]
+        [TestCase("gravity", "Gravity", 680, 2400, new[] { .20f, .55f, .85f })]
+        [TestCase("magnetism", "Magnetism", 650, 2400, new[] { .20f, .85f })]
+        public void PhaseTwoMeshesKeepTheirBudgetImportAndVertexContract(string id, string folder, int battleMax, int detailMax, float[] parts)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
+            foreach (var entry in new[] { (mesh: profile.Mesh, lod: "Battle", max: battleMax), (mesh: profile.DetailMesh, lod: "Detail", max: detailMax) })
+            {
+                string path = "Assets/_Project/Art/Elements/" + folder + "/" + folder + entry.lod + ".fbx";
+                Assert.That(AssetDatabase.GetAssetPath(entry.mesh), Is.EqualTo(path));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                Assert.That(importer.bakeAxisConversion && importer.isReadable, Is.True, path);
+                Assert.That(importer.importTangents, Is.EqualTo(ModelImporterTangents.CalculateMikk), path);
+                // 중심 구 → 바깥 부품 순서로 그려야 하는 메시는 면 순서를 바꾸지 않는다.
+                if (folder is "Light" or "DarkMatter" or "Gravity")
+                    Assert.That((int)importer.meshOptimizationFlags, Is.Zero, path);
+                Mesh mesh = entry.mesh;
+                Assert.That(mesh.triangles.Length / 3, Is.LessThanOrEqualTo(entry.max), path);
+                Vector3[] points = mesh.vertices;
+                Color[] colors = mesh.colors;
+                Assert.That(new[] { colors.Length, mesh.uv.Length, mesh.uv2.Length, mesh.uv3.Length, mesh.tangents.Length }, Is.All.EqualTo(points.Length), path);
+                var seen = new System.Collections.Generic.HashSet<float>();
+                for (int index = 0; index < points.Length; index++)
+                {
+                    // 소유 링 안: 수평 반경 0.62m 이하.
+                    Assert.That(new Vector2(points[index].x, points[index].z).magnitude, Is.LessThanOrEqualTo(.62f), path);
+                    float part = parts.OrderBy(value => Mathf.Abs(value - colors[index].r)).First();
+                    Assert.That(colors[index].r, Is.EqualTo(part).Within(.02f), path);
+                    seen.Add(part);
+                }
+                Assert.That(seen, Is.EquivalentTo(parts), path);
+            }
+        }
+
+        [Test]
+        public void WaterSatellitesCarryTheirOwnLensAndTheMainDropMatchesTheShaderSphere()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/water.asset");
+            // ElementBody.shader의 WaterDropletCenterOS(0,-.0479,0)·WaterDropletRadiusOS(.3868)
+            var center = new Vector3(0, -.0479f, 0);
+            foreach (Mesh mesh in new[] { profile.Mesh, profile.DetailMesh })
+            {
+                Vector3[] points = mesh.vertices;
+                Color[] colors = mesh.colors;
+                Vector2[] uv2 = mesh.uv2, uv3 = mesh.uv3;
+                float sum = 0;
+                int main = 0, satellites = 0;
+                for (int index = 0; index < points.Length; index++)
+                {
+                    if (colors[index].r < .5f)
+                    {
+                        float radius = Vector3.Distance(points[index], center);
+                        Assert.That(radius, Is.InRange(.32f, .46f), mesh.name);
+                        sum += radius; main++;
+                        continue;
+                    }
+                    satellites++;
+                    // 위성: UV3.y = 반지름(m), 피벗은 자기 정점에서 반지름 안팎(축 변환이 틀리면 멀어진다).
+                    Vector3 pivot = new Vector3(uv2[index].x, uv2[index].y, uv3[index].x) * 2 - Vector3.one;
+                    Assert.That(uv3[index].y, Is.InRange(.04f, .07f), mesh.name);
+                    Assert.That(Vector3.Distance(points[index], pivot), Is.LessThan(uv3[index].y * 1.2f), mesh.name);
+                }
+                Assert.That(sum / main, Is.EqualTo(.3868f).Within(.012f), mesh.name);
+                Assert.That(satellites, Is.GreaterThan(0), mesh.name);
+            }
+        }
+
+        [Test]
+        public void PhaseTwoLiveBodiesUseTheSharedKeyLightAndKeepTheirSpecifiedLook()
+        {
+            Material Live(string id) => AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset").UnitBody;
+            var earth = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/earth.asset");
+            Assert.That(earth.HoverAmplitude, Is.EqualTo(.03f).Within(.001f));
+            Assert.That(earth.UnitBody.GetFloat("_KeyLightGain"), Is.GreaterThan(0));
+            Assert.That(earth.UnitBody.GetFloat("_BacklightAlbedoMix"), Is.EqualTo(.7f).Within(.001f));
+            Assert.That(earth.UnitBody.GetFloat("_ReadabilityFill"), Is.EqualTo(.2f).Within(.001f));
+            var magnetism = Live("magnetism");
+            Assert.That(magnetism.GetFloat("_Metallic"), Is.EqualTo(1));
+            Assert.That(magnetism.GetFloat("_KeyLightGain"), Is.GreaterThan(0));
+            // 공용 키라이트는 고체 표면만 받는다. 스스로 빛나는 원소와 투명 원소는 기존 색·명암을 유지한다.
+            foreach (string id in new[] { "water", "fire", "wind", "smoke", "ice", "lightning", "light", "crystal", "decay", "dark_matter", "gravity", "life" })
+                Assert.That(Live(id).GetFloat("_KeyLightGain"), Is.Zero, id);
+            Color water = Live("water").GetColor("_BaseColor");
+            Assert.That(new[] { water.r, water.g, water.b }, Is.EqualTo(new[] { .055f, .561f, .639f }).Within(.002f));
+            // 셰이더 전역 키라이트는 ElementalVisuals가 넘긴다(방향 길이가 0이면 셰이더가 기본 방향을 쓴다).
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                root.GetComponent<ElementalVisuals>().Initialize();
+                Vector4 direction = Shader.GetGlobalVector("_LegionElementKeyDir");
+                Assert.That(((Vector3)direction).magnitude, Is.EqualTo(1).Within(.001f));
+                Assert.That(direction.y, Is.GreaterThan(0));
+                Assert.That(Shader.GetGlobalVector("_LegionElementKeyColor").x, Is.GreaterThan(0));
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [Test]
@@ -107,6 +204,278 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(states.All(group => group[0].x == 0 && group[0].y > 0), Is.True);
                 visuals.RenderGallery(14, 7.25f, false);
                 Assert.That(states.All(group => group[0] == Vector4.zero), Is.True);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [TestCase("life", "Life")]
+        [TestCase("decay", "Decay")]
+        public void FlowerAndFractureMeshesKeepTheShaderVertexContract(string id, string name)
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
+            foreach (var entry in new[] { (mesh: profile.Mesh, lod: "Battle"), (mesh: profile.DetailMesh, lod: "Detail") })
+            {
+                string path = "Assets/_Project/Art/Elements/" + name + "/" + name + entry.lod + ".fbx";
+                Assert.That(AssetDatabase.GetAssetPath(entry.mesh), Is.EqualTo(path));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                Assert.That(importer.bakeAxisConversion && importer.isReadable, Is.True, path);
+                Mesh mesh = entry.mesh;
+                Vector3[] points = mesh.vertices;
+                Color[] colors = mesh.colors;
+                Vector2[] uv2 = mesh.uv2, uv3 = mesh.uv3;
+                Assert.That(new[] { colors.Length, uv2.Length, uv3.Length }, Is.All.EqualTo(points.Length), path);
+                Assert.That(mesh.tangents.Length, Is.EqualTo(points.Length), path);
+                for (int index = 0; index < points.Length; index++)
+                {
+                    Assert.That(points[index].magnitude, Is.LessThanOrEqualTo(.641f), path);
+                    if (id == "decay")
+                    {
+                        // 축이 뒤집히면 조각 피벗이 자기 정점에서 멀어진다.
+                        if (colors[index].r > .75f) { Assert.That(uv3[index].y, Is.Zero.Within(.001f)); continue; }
+                        Vector3 pivot = new Vector3(uv2[index].x, uv2[index].y, uv3[index].x) * 2 - Vector3.one;
+                        Assert.That(uv3[index].y, Is.InRange(.49f, 1.001f), path);
+                        Assert.That(Vector3.Distance(points[index], pivot), Is.LessThan(.36f), path);
+                    }
+                    else if (colors[index].r < .75f && uv2[index].x > .9f)
+                    {
+                        Vector2 outward = uv3[index] * 2 - Vector2.one;
+                        Assert.That(Vector2.Dot(outward, new Vector2(points[index].x, points[index].z)), Is.GreaterThan(0), path);
+                    }
+                }
+            }
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void CrystalAxisDecodesPerpendicularToItsPrismSides(string lod)
+        {
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/Crystal/Crystal" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Vector2[] shape = mesh.uv2, encoded = mesh.uv3;
+            int[] triangles = mesh.triangles;
+            float weighted = 0, total = 0;
+            for (int index = 0; index < triangles.Length; index += 3)
+            {
+                int a = triangles[index], b = triangles[index + 1], c = triangles[index + 2];
+                // 반경 비율이 세 꼭짓점 모두 1인 면이 육각 기둥의 측면이다.
+                if (shape[a].y < .99f || shape[b].y < .99f || shape[c].y < .99f) continue;
+                Vector3 cross = Vector3.Cross(points[b] - points[a], points[c] - points[a]);
+                // ElementBody.shader의 c-축 해석과 같은 식이다.
+                float x = 2 * encoded[a].x - 1, z = 1 - 2 * encoded[a].y;
+                var axis = new Vector3(x, Mathf.Sqrt(Mathf.Clamp01(1 - x * x - z * z)), z);
+                weighted += Mathf.Abs(Vector3.Dot(cross, axis));
+                total += cross.magnitude;
+            }
+            Assert.That(total, Is.GreaterThan(0));
+            Assert.That(weighted / total, Is.LessThan(.1f));
+        }
+
+        [Test]
+        public void CrystalAndDecayTintTheBigBangBacklightWithTheirOwnColor()
+        {
+            Material Live(string id) => AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset").UnitBody;
+            var crystal = Live("crystal");
+            Assert.That(crystal.HasProperty("_BacklightAlbedoMix") && crystal.HasProperty("_CrystalSigma"), Is.True);
+            Assert.That(crystal.GetFloat("_BacklightAlbedoMix"), Is.InRange(.7f, 1f));
+            // 모암의 스튜디오 HDR 반사는 우주에서 회색 막이 된다.
+            Assert.That(crystal.GetFloat("_ReflectionStrength"), Is.Zero);
+            // 자수정: 녹색을 가장 강하게 흡수하고 적·청은 비슷하게 통과시켜야 보라가 된다.
+            Vector4 sigma = crystal.GetVector("_CrystalSigma");
+            Assert.That(sigma.y, Is.GreaterThan(2 * Mathf.Max(sigma.x, sigma.z)));
+            Assert.That(Mathf.Abs(sigma.x - sigma.z), Is.LessThan(1f));
+            Assert.That(Mathf.Min(sigma.x, sigma.z), Is.GreaterThan(0));
+
+            var decay = Live("decay");
+            Assert.That(decay.GetFloat("_BacklightAlbedoMix"), Is.InRange(.7f, 1f));
+            Assert.That(decay.GetFloat("_ReadabilityFill"), Is.InRange(.18f, .22f));
+            // 물·얼음·바람은 시안 역광이 정체성과 맞으므로 혼합하지 않는다. 빛은 역광 대신 스스로 빛난다.
+            foreach (string id in new[] { "water", "ice", "wind", "light" })
+                Assert.That(Live(id).GetFloat("_BacklightAlbedoMix"), Is.Zero, id);
+        }
+
+        [Test]
+        public void LegionSceneLeavesBloomToTheElementGlowVolume()
+        {
+            // Bloom 원본은 ElementalVisuals.Glow.cs 하나다. 씬에 켜진 Bloom 볼륨이 남으면 우선순위로 그 값을 덮는다.
+            var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
+            try
+            {
+                var active = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Volume>(true))
+                    .Where(volume => volume.enabled && volume.gameObject.activeSelf && volume.sharedProfile != null
+                        && volume.sharedProfile.TryGet<Bloom>(out var bloom) && bloom.active)
+                    .Select(volume => volume.name).ToArray();
+                Assert.That(active, Is.Empty);
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void DecayGeodeShowsItsCoreToTheBattleCameraAtEveryYaw(string lod)
+        {
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/Decay/Decay" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Color[] colors = mesh.colors;
+            int[] triangles = mesh.triangles;
+            Assert.That(triangles.Length / 3, Is.LessThanOrEqualTo(lod == "Battle" ? 600 : 2400));
+            float coreRadius = 0, outerLow = 1, outerHigh = 0;
+            for (int index = 0; index < points.Length; index++)
+            {
+                float part = colors[index].r, mask = colors[index].b;
+                if (part > .75f) { coreRadius = Mathf.Max(coreRadius, points[index].magnitude); Assert.That(mask, Is.EqualTo(1).Within(.002f)); }
+                else if (part > .3f) Assert.That(mask, Is.LessThanOrEqualTo(.501f), "파편");
+                else
+                {
+                    // 파쇄암: 바깥 껍질 .15~.40(균열 근접), 안쪽 균열벽·핵 쪽 면 .6~1
+                    Assert.That(mask is >= .149f and <= .401f or >= .599f and <= 1.001f, Is.True, "B=" + mask);
+                    if (mask < .5f) { outerLow = Mathf.Min(outerLow, mask); outerHigh = Mathf.Max(outerHigh, mask); }
+                }
+            }
+            Assert.That(outerHigh - outerLow, Is.GreaterThan(.15f), "바깥 껍질 균열 마스크가 변해야 한다");
+
+            // 프리팹 카메라의 내려다보는 각도로 yaw 8방향에서 핵 원판을 향해 광선을 쏜다. 첫 교차가 핵이면 보인다.
+            var rig = new SerializedObject(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath)
+                .GetComponentInChildren<ElementalLegion.Client.Camera.LegionCamera>(true));
+            Vector3 look = new Vector3(0, -rig.FindProperty("height").floatValue, rig.FindProperty("backward").floatValue).normalized;
+            for (int yaw = 0; yaw < 360; yaw += 45)
+            {
+                Vector3 direction = Quaternion.Euler(0, yaw, 0) * look;
+                Vector3 right = Vector3.Cross(direction, Vector3.up).normalized, up = Vector3.Cross(right, direction);
+                int inside = 0, visible = 0;
+                for (int i = 0; i < 20; i++)
+                    for (int j = 0; j < 20; j++)
+                    {
+                        float x = (i + .5f) / 10 - 1, y = (j + .5f) / 10 - 1;
+                        if (x * x + y * y > 1) continue;
+                        inside++;
+                        int hit = FirstHit((right * x + up * y) * coreRadius - direction * 2, direction, points, triangles);
+                        if (hit >= 0 && colors[triangles[hit]].r > .75f) visible++;
+                    }
+                // 이전 메시는 yaw 225°에서 약 2%만 보여 검은 구멍으로 읽혔다. 목표는 30~45%다.
+                Assert.That(visible / (float)inside, Is.GreaterThan(.25f), lod + " yaw " + yaw);
+            }
+        }
+
+        // 가장 가까운 교차 삼각형의 첫 인덱스 위치(Möller–Trumbore). 없으면 -1.
+        private static int FirstHit(Vector3 origin, Vector3 direction, Vector3[] points, int[] triangles)
+        {
+            int best = -1;
+            float nearest = float.MaxValue;
+            for (int index = 0; index < triangles.Length; index += 3)
+            {
+                Vector3 a = points[triangles[index]], ab = points[triangles[index + 1]] - a, ac = points[triangles[index + 2]] - a;
+                Vector3 p = Vector3.Cross(direction, ac);
+                float det = Vector3.Dot(ab, p);
+                if (Mathf.Abs(det) < 1e-9f) continue;
+                Vector3 s = origin - a;
+                float u = Vector3.Dot(s, p) / det;
+                if (u < 0 || u > 1) continue;
+                Vector3 q = Vector3.Cross(s, ab);
+                float v = Vector3.Dot(direction, q) / det;
+                if (v < 0 || u + v > 1) continue;
+                float t = Vector3.Dot(ac, q) / det;
+                if (t > 0 && t < nearest) { nearest = t; best = index; }
+            }
+            return best;
+        }
+
+        [Test]
+        public void WindUsesItsAuthoredVortexAsTheMainBodyWithRoomForTheTrailingTop()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/wind.asset");
+            Assert.That(profile.ParticleBody, Is.False);
+            Assert.That(profile.UnitBody.GetFloat("_Element"), Is.EqualTo(2));
+            Assert.That(profile.UnitBody.GetFloat("_BodyRealism"), Is.EqualTo(1));
+            Assert.That(profile.UnitBody.GetTexture("_NoiseTex").wrapMode, Is.EqualTo(TextureWrapMode.Repeat));
+            foreach (var entry in new[] { (mesh: profile.Mesh, lod: "Battle"), (mesh: profile.DetailMesh, lod: "Detail") })
+            {
+                string path = "Assets/_Project/Art/Elements/Wind/Wind" + entry.lod + ".fbx";
+                Assert.That(AssetDatabase.GetAssetPath(entry.mesh), Is.EqualTo(path));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                Assert.That(importer.bakeAxisConversion && importer.isReadable, Is.True, path);
+                Mesh mesh = entry.mesh;
+                Vector3[] points = mesh.vertices;
+                Vector2[] shape = mesh.uv2;
+                Color[] colors = mesh.colors;
+                Assert.That(new[] { shape.Length, colors.Length }, Is.All.EqualTo(points.Length), path);
+                var layers = new System.Collections.Generic.HashSet<float>();
+                for (int index = 0; index < points.Length; index++)
+                {
+                    Assert.That(shape[index].x, Is.InRange(-.001f, 1.001f), path);
+                    // uv2.x는 높이다. 축 변환이 틀리면 높이 대응이 깨진다.
+                    Assert.That(shape[index].x, Is.EqualTo((points[index].y + .46f) / .94f).Within(.01f), path);
+                    layers.Add(Mathf.Round(shape[index].y * 2) / 2);
+                }
+                Assert.That(layers, Is.EquivalentTo(new[] { 0f, .5f, 1f }), path);
+                // COLOR.r은 띠 끝의 알파 페이드다.
+                Assert.That(colors.Min(color => color.r), Is.InRange(0f, .05f), path);
+                Assert.That(colors.Max(color => color.r), Is.InRange(.95f, 1.001f), path);
+                Bounds body = mesh.GetSubMesh(0).bounds;
+                Assert.That(mesh.bounds.extents.x, Is.GreaterThan(body.extents.x + .8f), path);
+                Assert.That(mesh.bounds.extents.z, Is.GreaterThan(body.extents.z + .8f), path);
+            }
+        }
+
+        [Test]
+        public void EarthSoilMeshesKeepTheCrumbPivotAndPartContract()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/earth.asset");
+            foreach (var entry in new[] { (mesh: profile.Mesh, lod: "Battle"), (mesh: profile.DetailMesh, lod: "Detail") })
+            {
+                string path = "Assets/_Project/Art/Elements/Earth/Earth" + entry.lod + ".fbx";
+                Assert.That(AssetDatabase.GetAssetPath(entry.mesh), Is.EqualTo(path));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                Assert.That(importer.bakeAxisConversion && importer.isReadable, Is.True, path);
+                Mesh mesh = entry.mesh;
+                Vector3[] points = mesh.vertices;
+                Color[] colors = mesh.colors;
+                Vector2[] uv2 = mesh.uv2, uv3 = mesh.uv3;
+                Assert.That(new[] { colors.Length, uv2.Length, uv3.Length, mesh.tangents.Length }, Is.All.EqualTo(points.Length), path);
+                var parts = new System.Collections.Generic.HashSet<int>();
+                for (int index = 0; index < points.Length; index++)
+                {
+                    Assert.That(points[index].magnitude, Is.LessThanOrEqualTo(.641f), path);
+                    float r = colors[index].r;
+                    // COLOR.r: 0.20 윗면 / 0.50 층리면·뿌리 / 0.85 부유 자갈.
+                    int part = r < .35f ? 0 : r < .70f ? 1 : 2;
+                    parts.Add(part);
+                    Assert.That(r, Is.EqualTo(new[] { .20f, .50f, .85f }[part]).Within(.02f), path);
+                    if (part < 2) { Assert.That(uv3[index].y, Is.Zero.Within(.001f), path); continue; }
+                    // 부유 자갈: 진폭 0.6~1.0, 피벗은 자기 정점 가까이(축이 뒤집히면 멀어진다).
+                    Vector3 pivot = new Vector3(uv2[index].x, uv2[index].y, uv3[index].x) * 2 - Vector3.one;
+                    Assert.That(uv3[index].y, Is.InRange(.59f, 1.001f), path);
+                    Assert.That(Vector3.Distance(points[index], pivot), Is.LessThan(.2f), path);
+                }
+                Assert.That(parts, Is.EquivalentTo(new[] { 0, 1, 2 }), path);
+            }
+        }
+
+        [Test]
+        public void OnlyWindPassesItsTrailingTopOffsetToTheBodyShader()
+        {
+            GameObject root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var type = typeof(ElementalVisuals);
+                var rules = new GameRules(new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json").text));
+                var lags = (Vector4[])type.GetField("drawBodyLags", flags).GetValue(visuals);
+                var counts = (int[])type.GetField("counts", flags).GetValue(visuals);
+                var live = (int[])type.GetField("liveBodyCounts", flags).GetValue(visuals);
+                var add = type.GetMethod("AddBodyPose", flags);
+                var draw = type.GetMethod("DrawBodyMeshes", flags);
+                var lag = new Vector3(-.4f, 0, .2f);
+                foreach (string id in new[] { "wind", "earth" })
+                {
+                    System.Array.Clear(counts, 0, counts.Length);
+                    System.Array.Clear(live, 0, live.Length);
+                    add.Invoke(visuals, new object[] { rules.ElementIndex(id), 1, Matrix4x4.identity, 1f, false, (byte)0, new Vector4(0, 0, .6f, 0), false, lag });
+                    draw.Invoke(visuals, new object[] { 0f, false });
+                    Vector4 expected = id == "wind" ? new Vector4(lag.x, lag.y, lag.z, .6f) : new Vector4(0, 0, 0, .6f);
+                    Assert.That(lags[0], Is.EqualTo(expected), id);
+                }
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -317,8 +686,8 @@ namespace ElementalLegion.Client.Tests
             finally{Object.DestroyImmediate(root);}
         }
 
-        [TestCase("fire",12,6)]
-        [TestCase("smoke",5,5)]
+        [TestCase("fire",16,4)]
+        [TestCase("smoke",8,8)]
         public void ReusedEffectsResetDebrisRenderingBeforePlayingFlipbooks(string id,int columns,int rows)
         {
             GameObject root=Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));

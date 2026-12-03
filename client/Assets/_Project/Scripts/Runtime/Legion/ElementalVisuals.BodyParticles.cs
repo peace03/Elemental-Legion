@@ -20,6 +20,9 @@ namespace ElementalLegion.Client.Legion
             ParticleSystemVertexStream.AnimBlend
         };
         private bool particleBodiesEnabled;
+        // 바람 회오리 메시의 최저·최고 높이(WindBattle/Detail.fbx, uv2.x의 h와 같은 기준).
+        private const float WindBottom = -.46f, WindTop = .48f;
+        private Vector3 currentTrailLag;
 
         private void InitializeBodyParticleLayers()
         {
@@ -31,7 +34,9 @@ namespace ElementalLegion.Client.Legion
             {
                 ElementArtProfile profile = profiles[index];
                 bodyLayers[index] = CreateBodyParticleLayer(profile, profile.UnitParticles,
-                    " Body Particles", out bodyRenderers[index]);
+                    " Body Particles", out bodyRenderers[index],
+                    // 3D 본체를 쓰는 원소의 전용 보조 입자는 플립북이 아닌 광점이다.
+                    profile.ParticleBody || !profile.HasBodyParticleOverride);
                 if (profile.HasBodyParticleOverride)
                     facilityBodyLayers[index] = CreateBodyParticleLayer(profile, profile.Particles,
                         " Facility Body Particles", out facilityBodyRenderers[index]);
@@ -39,7 +44,7 @@ namespace ElementalLegion.Client.Legion
         }
 
         private ParticleSystem CreateBodyParticleLayer(ElementArtProfile profile, Material material, string suffix,
-            out ParticleSystemRenderer renderer)
+            out ParticleSystemRenderer renderer, bool flipbook = true)
         {
             var root = new GameObject(profile.ElementId + suffix);
             root.transform.SetParent(poolRoot.transform, false);
@@ -58,7 +63,7 @@ namespace ElementalLegion.Client.Legion
             renderer.sharedMaterial = material;
             renderer.shadowCastingMode = ShadowCastingMode.Off;
             renderer.receiveShadows = false;
-            ConfigureParticleSheet(layer, profile, profile.ParticleColumns > 1 && profile.ParticleRows > 1);
+            ConfigureParticleSheet(layer, profile, flipbook && profile.ParticleColumns > 1 && profile.ParticleRows > 1);
             ConfigureBodyParticleRenderer(renderer, profile);
             return layer;
         }
@@ -110,6 +115,7 @@ namespace ElementalLegion.Client.Legion
             for (int unit = first; unit < end; unit++)
             {
                 int start = written;
+                currentTrailLag = bodyTrailLags[element][unit];
                 WriteBodyParticles(profile, matrices[element][unit], bodyUnitIds[element][unit], amount,
                     seconds, bodyFootprints[element][unit], viewRight, viewUp, ref written,
                     react ? bodyActionStates[element][unit] : Vector4.zero);
@@ -186,7 +192,7 @@ namespace ElementalLegion.Client.Legion
             bool hasTrail = movement > .01f && profile.ParticleTrailLength > .001f;
             bool live = profile.ParticleBody;
             int style = profile.Style;
-            float baseAspect = live && style == 2 ? 2.25f : Mathf.Clamp(profile.ParticleAspect, .1f, 4);
+            float baseAspect = Mathf.Clamp(profile.ParticleAspect, .1f, 4);
             float baseHalfWidth = Mathf.Sqrt(1 + baseAspect * baseAspect) * .5f;
             float particleScale = Mathf.Min(1.6f, Mathf.Sqrt(sideScale * forwardScale)) * profile.Size * profile.BodyParticleSize;
             float clock = seconds * profile.MotionFrequency * .35f;
@@ -213,11 +219,6 @@ namespace ElementalLegion.Client.Legion
                     if (action.x > 0 || action.y > 0)
                         ReactLiveParticle(style, phase, action, ref local, ref size, ref opacity, ref tint);
                     if (style == 1) rotation += tilt;
-                    if (style == 2)
-                    {
-                        Vector3 tangent = pose.MultiplyVector(new Vector3(-local.z, 0, local.x));
-                        rotation = Mathf.Atan2(Vector3.Dot(tangent, viewUp), Vector3.Dot(tangent, viewRight)) * Mathf.Rad2Deg;
-                    }
                     opacity *= tint.a;
                 }
                 else
@@ -254,6 +255,12 @@ namespace ElementalLegion.Client.Legion
                 offset.z *= fit;
                 tint.a = profile.BodyParticleOpacity * opacity;
                 ref ParticleSystem.Particle particle = ref bodyParticles[written++];
+                if (style == 2)
+                {
+                    // 하단은 유닛을 바로 따르고 위로 갈수록(h²) 늦게 따라온다. 표시 반경 밖으로 나가는 순수 표현이다.
+                    float h = Mathf.Clamp01((local.y - WindBottom) / (WindTop - WindBottom));
+                    offset += currentTrailLag * (h * h);
+                }
                 particle.position = center + offset;
                 particle.startColor = tint;
                 particle.startSize3D = new Vector3(size * aspect, size, size);
@@ -276,12 +283,6 @@ namespace ElementalLegion.Client.Legion
                 local.z += attack * .15f;
                 local.x *= 1 + hit * .8f;
                 tint.g = Mathf.Clamp01(tint.g + attack * .3f);
-            }
-            else if (style == 2)
-            {
-                local.z += attack * .19f;
-                local.x *= 1 + hit * .53f;
-                size *= 1 - .16f * hit;
             }
             else
             {
@@ -309,23 +310,16 @@ namespace ElementalLegion.Client.Legion
                 rotation = variance * (ember ? 26 : 10) + Mathf.Sin(angle * 1.2f) * 9;
                 tint = new Color(ember ? 1 : 0, 1 - age * .58f, .69f + variance * .27f, ember ? .88f : 1);
             }
-            else if (style == 2)
-            {
-                bool skirt = index % 4 == 0;
-                angle += age * 10;
-                radius = skirt ? .36f + age * .12f : .10f + age * age * .32f;
-                height = skirt ? -.37f + age * .20f : -.29f + age * .97f;
-                size = (skirt ? .29f : .19f + age * .24f) * (1 + .12f * variance);
-                tint = new Color(1, 1, .80f + variance * .18f, skirt ? .85f : .96f);
-            }
             else
             {
                 bool billow = index % 3 == 0;
-                angle += age * (2.9f + variance * 1.6f);
-                radius = smokeWisp ? .12f + age * .31f : billow ? .18f + age * .21f : .12f + age * .24f;
+                // 겹마다 반대로 돌고 숨 쉬듯 부풀어 뭉게뭉게 피어오른다.
+                angle += age * (2.9f + variance * 1.6f) * (billow ? -.8f : 1);
+                radius = smokeWisp ? .12f + age * .31f : billow ? .18f + age * .24f : .10f + age * .26f;
+                radius *= 1 + .12f * Mathf.Sin(angle * 2 + index);
                 height = (smokeWisp ? .12f + age * .65f : -.27f + age * .57f) + variance * .10f;
-                size = (smokeWisp ? .25f + age * .35f : billow ? .51f + age * .36f : .38f + age * .34f) * (1 + variance * .17f);
-                rotation = angle * Mathf.Rad2Deg + variance * 21;
+                size = (smokeWisp ? .25f + age * .35f : billow ? .48f + age * .50f : .36f + age * .42f) * (1 + variance * .17f);
+                rotation = angle * Mathf.Rad2Deg * (billow ? .7f : 1) + variance * 21;
                 tint = new Color(1, 1, smokeWisp ? .88f : .60f + variance * .33f, smokeWisp ? .70f : 1 - age * .16f);
             }
             offset = new Vector3(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);

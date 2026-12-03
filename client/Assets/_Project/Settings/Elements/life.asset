@@ -19,9 +19,10 @@ MonoBehaviour:
   unitBodyOverride: {fileID: 2100000, guid: 1770c536795f599691b85ff26c782ba1, type: 2}
   particleBody: 0
   particles: {fileID: 2100000, guid: 25e30191f2e8a244986f259581054f65, type: 2}
-  mesh: {fileID: 4300000, guid: 9a8cd241130e8e04dbb1a092af93281e, type: 2}
+  mesh: {fileID: 4300000, guid: d36c046aacf94a47b19a51e5806b561e, type: 3}
+  detailMesh: {fileID: 4300000, guid: 07c51604ac954cc98fcf51c43589e6df, type: 3}
   fragmentMesh: {fileID: 4300000, guid: 89c1a0f8e91797e4bb225ccdb98a4ddd, type: 2}
-  tint: {r: 0.54150003, g: 0.653, b: 0.186, a: 1}
+  tint: {r: 1, g: 0.78, b: 0.3, a: 1}
   size: 1
   emission: 1
   lifetime: 0.65
@@ -32,12 +33,12 @@ MonoBehaviour:
   attackRecoil: 0.18
   attackDuration: 0.22
   projectileSpeed: 24
-  bodyParticleCount: 8
+  bodyParticleCount: 10
   deformationPadding: 0.18
   movementStretch: 0.65
   particleTrailLength: 0.55
-  bodyParticleSize: 0.85
-  bodyParticleOpacity: 0.7
+  bodyParticleSize: 0.9
+  bodyParticleOpacity: 0.85
   particleColumns: 1
   particleRows: 1
   particleAspect: 1

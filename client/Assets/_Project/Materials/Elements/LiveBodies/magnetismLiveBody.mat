@@ -16,8 +16,9 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: -1
-  stringTagMap: {}
+  m_CustomRenderQueue: 2000
+  stringTagMap:
+    RenderType: Opaque
   disabledShaderPasses: []
   m_LockedProperties: 
   m_SavedProperties:
@@ -50,25 +51,26 @@ Material:
     - _AmbientFill: 0.45
     - _CoreOpacity: 1
     - _DeformationStrength: 0.35
-    - _DepthWrite: 0
+    - _DepthWrite: 1
     - _Distortion: 0.008
     - _Element: 12
     - _EmissionStrength: 1
     - _Flow: 0.85
     - _FoamStrength: 0
-    - _Metallic: 0.91
+    - _Metallic: 1
     - _NormalStrength: 0.22
     - _Opacity: 1
     - _OrbitSpeed: 0.75
     - _OwnershipTint: 0
     - _ReflectionMipCount: 8
     - _ReflectionStrength: 0.73
-    - _Roughness: 0.23
+    - _Roughness: 0.2
     - _SurfaceExposure: 1
     - _SurfaceReflection: 0.08
     - _SurfaceSaturation: 1
     - _SurfaceScale: 1.4
     - _Transmission: 0
+    - _KeyLightGain: 1
     m_Colors:
     - _BaseColor: {r: 0.56, g: 0.6, b: 0.64, a: 1}
     - _SecondColor: {r: 0.73, g: 0.84, b: 1, a: 1}

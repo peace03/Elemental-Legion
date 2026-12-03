@@ -2105,13 +2105,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.ElementalVisuals
   facilityModels: {fileID: 0}
   facilityTeamBrightness: 1
-  glowIntensity: 0.55
-  glowThreshold: 0.85
-  glowScatter: 0.55
+  glowIntensity: 0.7
+  glowThreshold: 0.95
+  glowScatter: 0.62
   exposure: 0.05
   contrast: 10
-  saturation: -3
-  maxLocalLights: 4
+  saturation: 0
+  maxLocalLights: 6
   localLightIntensity: 1.2
   localLightRange: 3.5
   facingTurnDegreesPerSecond: 360
@@ -2130,7 +2130,6 @@ MonoBehaviour:
   constructionRangeThickness: 0.01
   constructionRangeTint: {r: 0.3, g: 0.92, b: 0.78, a: 1}
   constructionFillOpacity: 0.12
-  crowdedFootprintMinimum: 0.35
   profiles:
   - {fileID: 11400000, guid: a0c1cafb19d479a439a277d8f1b8cae5, type: 2}
   - {fileID: 11400000, guid: 7aaaeb5137b9b544896b038bb5743060, type: 2}

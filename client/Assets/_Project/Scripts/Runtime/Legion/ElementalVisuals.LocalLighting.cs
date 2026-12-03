@@ -7,8 +7,8 @@ namespace ElementalLegion.Client.Legion
     // 현재 관측되는 원소와 시설이 같은 점광원 예산을 공유한다.
     public sealed partial class ElementalVisuals
     {
-        [SerializeField, Range(0, 4), Tooltip("바닥과 시설을 비추는 원소 점광원 개수의 상한입니다. 초기화할 때 적용합니다.")]
-        private int maxLocalLights = 4;
+        [SerializeField, Range(0, 8), Tooltip("바닥과 시설을 비추는 원소 점광원 개수의 상한입니다. 초기화할 때 적용합니다.")]
+        private int maxLocalLights = 6;
         [SerializeField, Min(0), Tooltip("원소 점광원의 밝기입니다. 게임 판정에는 영향을 주지 않습니다.")]
         private float localLightIntensity = 1.2f;
         [SerializeField, Min(.1f), Tooltip("원소 점광원이 바닥과 주변 시설을 비추는 거리(m)입니다.")]
@@ -17,11 +17,47 @@ namespace ElementalLegion.Client.Legion
         private float spaceFacilityLightIntensity = 1.45f;
         [SerializeField, Range(.5f, 2), Tooltip("우주 시설 외형 반경에 곱하는 점광원 도달 거리입니다.")]
         private float spaceFacilityLightRange = 1.3f;
-        private readonly Light[] localLights = new Light[4];
-        private readonly ObservedEntityId[] localLightSources = new ObservedEntityId[4];
-        private readonly LocalLightCandidate[] localLightCandidates = new LocalLightCandidate[4];
+        [SerializeField, Tooltip("점광원을 내는 원소의 발광색과 세기 배율입니다. 몸체 알베도가 아니라 실제 발광색을 씁니다. 초기화할 때 적용합니다.")]
+        private LocalEmitter[] localEmitters =
+        {
+            new LocalEmitter("light", new Color(1f, .91f, .66f), 1f),
+            new LocalEmitter("fire", new Color(1f, .45f, .12f), 1f),
+            new LocalEmitter("lightning", new Color(.72f, .55f, 1f), 1f),
+            new LocalEmitter("decay", new Color(.28f, 1f, .2f), .9f),
+            new LocalEmitter("magnetism", new Color(.15f, .45f, 1f), .65f),
+            new LocalEmitter("life", new Color(1f, .76f, .28f), .6f),
+            new LocalEmitter("crystal", new Color(.68f, .3f, 1f), .35f),
+            new LocalEmitter("water", new Color(.2f, .85f, 1f), .35f)
+        };
+        [SerializeField, Tooltip("모든 원소 본체가 함께 받는 키라이트 방향(표면에서 광원 쪽, 세계 공간)입니다. 기본은 왼쪽 위 앞입니다.")]
+        private Vector3 elementKeyDirection = new Vector3(-.55f, .65f, -.5f);
+        [SerializeField, ColorUsage(false), Tooltip("원소 키라이트 색입니다. 기본은 약 5200K의 따뜻한 중성광입니다.")]
+        private Color elementKeyColor = new Color(1f, .894f, .808f);
+        [SerializeField, Range(0, 4), Tooltip("원소 키라이트 세기입니다. 재질의 _KeyLightGain과 곱해집니다(흙·자기장 고체 표면).")]
+        private float elementKeyIntensity = 1.1f;
+        private static readonly int ElementKeyDirId = Shader.PropertyToID("_LegionElementKeyDir");
+        private static readonly int ElementKeyColorId = Shader.PropertyToID("_LegionElementKeyColor");
+        private const int LocalLightCapacity = 8;
+        private readonly Light[] localLights = new Light[LocalLightCapacity];
+        private readonly ObservedEntityId[] localLightSources = new ObservedEntityId[LocalLightCapacity];
+        private readonly LocalLightCandidate[] localLightCandidates = new LocalLightCandidate[LocalLightCapacity];
         private Color[] localLightColors;
         private float[] localLightStrengths;
+
+        [System.Serializable]
+        private struct LocalEmitter
+        {
+            [Tooltip("공유 데이터의 원소 ID입니다.")] public string ElementId;
+            [Tooltip("점광원 색입니다.")] public Color Color;
+            [Range(0, 2), Tooltip("점광원 밝기와 선택 우선순위 배율입니다.")] public float Strength;
+
+            public LocalEmitter(string elementId, Color color, float strength)
+            {
+                ElementId = elementId;
+                Color = color;
+                Strength = strength;
+            }
+        }
 
         private struct LocalLightCandidate
         {
@@ -33,6 +69,14 @@ namespace ElementalLegion.Client.Legion
             public float Score;
         }
 
+        /// <summary>원소 공용 키라이트 전역값을 셰이더에 넘긴다. 방향이 0이면 셰이더가 기본 방향을 쓴다.</summary>
+        private void ApplyElementKeyLight()
+        {
+            Vector3 direction = elementKeyDirection.sqrMagnitude > 1e-6f ? elementKeyDirection.normalized : Vector3.zero;
+            Shader.SetGlobalVector(ElementKeyDirId, direction);
+            Shader.SetGlobalVector(ElementKeyColorId, (Vector4)(elementKeyColor.linear * elementKeyIntensity));
+        }
+
         private void InitializeLocalLights()
         {
             maxLocalLights = Mathf.Clamp(maxLocalLights, 0, localLights.Length);
@@ -40,13 +84,14 @@ namespace ElementalLegion.Client.Legion
             localLightStrengths = new float[profiles.Length];
             for (int element = 0; element < profiles.Length; element++)
             {
-                var profile = profiles[element];
-                string id = profile.ElementId;
-                if (id != "fire" && id != "lightning" && id != "light" && id != "decay") continue;
-                var material = profile.UnitBody;
-                Color color = material != null && material.HasProperty(BaseColor) ? material.GetColor(BaseColor) : profile.Tint;
-                localLightColors[element] = color;
-                localLightStrengths[element] = Mathf.Max(0, color.maxColorComponent);
+                string id = profiles[element].ElementId;
+                foreach (LocalEmitter emitter in localEmitters)
+                {
+                    if (emitter.ElementId != id) continue;
+                    localLightColors[element] = emitter.Color;
+                    localLightStrengths[element] = Mathf.Max(0, emitter.Strength);
+                    break;
+                }
             }
             ClearLocalLights();
             for (int slot = 0; slot < localLights.Length; slot++)
@@ -90,7 +135,7 @@ namespace ElementalLegion.Client.Legion
                     Source = new ObservedEntityId(ObservedEntityKind.Unit, item.Unit.Id),
                     Position = position,
                     Color = localLightColors[element],
-                    Intensity = localLightIntensity * scale,
+                    Intensity = localLightIntensity * localLightStrengths[element] * scale,
                     Range = Mathf.Max(.1f, localLightRange * scale),
                     Score = localLightStrengths[element] * scale / (1 + dx * dx + dz * dz)
                 });

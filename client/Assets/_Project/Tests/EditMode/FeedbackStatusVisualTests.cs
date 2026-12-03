@@ -11,13 +11,13 @@ using Object = UnityEngine.Object;
 
 namespace ElementalLegion.Client.Tests
 {
-    /// <summary>밀집할 때 상태 껍질이 유닛 표시 크기를 따르는지 확인한다.</summary>
+    /// <summary>밀집해도 상태 껍질이 고정된 유닛 표시 크기를 유지하는지 확인한다.</summary>
     public sealed class FeedbackStatusVisualTests
     {
         private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Instance;
 
         [Test]
-        public void CrowdedStatusShellsFollowFootprintWithoutShieldOwnerRings()
+        public void CrowdedStatusShellsKeepFixedFootprintWithoutShieldOwnerRings()
         {
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
             try
@@ -32,13 +32,12 @@ namespace ElementalLegion.Client.Tests
                 float iceWidth = matrices[ice][0].GetColumn(0).magnitude;
                 float shieldWidth = matrices[shield][0].GetColumn(0).magnitude;
                 visuals.Render(Timeline(rules, 2), 1, new System.Numerics.Vector2(100), 1);
-                float minimum = new SerializedObject(visuals).FindProperty("crowdedFootprintMinimum").floatValue;
                 Assert.That(counts[ice], Is.EqualTo(2));
                 Assert.That(counts[shield], Is.EqualTo(2));
                 for (int index = 0; index < 2; index++)
                 {
-                    Assert.That(matrices[ice][index].GetColumn(0).magnitude, Is.EqualTo(iceWidth * minimum).Within(.0001f));
-                    Assert.That(matrices[shield][index].GetColumn(0).magnitude, Is.EqualTo(shieldWidth * minimum).Within(.0001f));
+                    Assert.That(matrices[ice][index].GetColumn(0).magnitude, Is.EqualTo(iceWidth).Within(.0001f));
+                    Assert.That(matrices[shield][index].GetColumn(0).magnitude, Is.EqualTo(shieldWidth).Within(.0001f));
                 }
                 int start = Constant("OwnershipStart"), kinds = Constant("OwnershipKinds");
                 for (int slot = 0; slot <= PlayerPalette.Count; slot++)

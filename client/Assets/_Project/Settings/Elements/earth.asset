@@ -19,13 +19,14 @@ MonoBehaviour:
   unitBodyOverride: {fileID: 2100000, guid: b30e5a3d9314543281a8852487ede9a2, type: 2}
   particleBody: 0
   particles: {fileID: 2100000, guid: 792f870f3a167ce499728d36dd71a614, type: 2}
-  mesh: {fileID: 4300000, guid: d84b1716e5c502243bc1b301d8e9ff43, type: 2}
+  mesh: {fileID: 4300000, guid: 4c6f5a5498d8f7562bd9ec8cf04388c7, type: 3}
+  detailMesh: {fileID: 4300000, guid: 52194e0c8f2809e11b0dd653d3912b53, type: 3}
   fragmentMesh: {fileID: 4300000, guid: 5797fe50fe2172b4092d5202e6984006, type: 2}
-  tint: {r: 0.6445, g: 0.66999996, b: 0.65999997, a: 1}
+  tint: {r: 0.62, g: 0.44, b: 0.28, a: 1}
   size: 1
   emission: 1
   lifetime: 0.65
-  hoverAmplitude: 0.08
+  hoverAmplitude: 0.03
   motionFrequency: 1.7
   spinSpeed: 9
   pulseAmplitude: 0.06
