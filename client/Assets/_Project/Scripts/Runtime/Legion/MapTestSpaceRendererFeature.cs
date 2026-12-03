@@ -14,8 +14,16 @@ namespace ElementalLegion.Client.Legion
 
         private static readonly int SphereId = Shader.PropertyToID("_MapSphere");
         private static readonly int WorldSizeId = Shader.PropertyToID("_MapTestSpaceWorldSize");
+        private static readonly int LayoutSizeId = Shader.PropertyToID("_LegionLayoutWorldSize");
         private static readonly int BurstId = Shader.PropertyToID("_BurstLayer");
+        private static readonly int BurstImageOffsetId = Shader.PropertyToID("_BurstImageOffset");
         private static readonly int TimeId = Shader.PropertyToID("_SpaceTime");
+        private static readonly int BacklightSourceId = Shader.PropertyToID("_LegionBacklightSource");
+        private static readonly int BacklightWaveId = Shader.PropertyToID("_LegionBacklightWave");
+        private static readonly int BacklightGainId = Shader.PropertyToID("_BurstBacklightGain");
+        private static readonly int CrossLightId = Shader.PropertyToID("_BurstCrossLight");
+        private static readonly int ParticleSettingsId = Shader.PropertyToID("_BurstParticleSettings");
+        private static readonly int AmbientRimId = Shader.PropertyToID("_BurstAmbientRim");
         private static readonly int OpeningId = Shader.PropertyToID("_SpaceOpening");
         private static readonly int DepthId = Shader.PropertyToID("_MapTestDustDepth");
         private static readonly int DustFlowId = Shader.PropertyToID("_MapTestDustFlow");
@@ -28,12 +36,14 @@ namespace ElementalLegion.Client.Legion
         private SpacePass pass;
         private DustGeometryPass dustGeometry;
         private VolumetricLightingPass volumetricLighting;
+        private BurstParticlePass burstParticles;
         private ClearDustPass clearDust;
 
         public override void Create()
         {
             pass = new SpacePass();
             dustGeometry = new DustGeometryPass();
+            burstParticles = new BurstParticlePass();
             volumetricLighting = enableVolumetricLighting && SystemInfo.IsFormatSupported(
                 VolumetricLightingPass.BufferFormat, GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample)
                 ? new VolumetricLightingPass() : null;
@@ -48,19 +58,28 @@ namespace ElementalLegion.Client.Legion
                 || !cameraData.isDefaultViewport || camera == null || camera.stereoEnabled
                 || !camera.TryGetComponent(out MapTestSpacePreview preview) || !preview.isActiveAndEnabled
                 || preview.SpaceMaterial == null || !preview.SpaceMaterial.shader.isSupported)
+            {
+                // 우주 배경이 없는 카메라에서는 이전 전장의 역광이 남지 않게 끈다.
+                if (cameraData.renderType == CameraRenderType.Base) Shader.SetGlobalVector(BacklightSourceId, Vector4.zero);
                 return;
+            }
 
             Material material = preview.SpaceMaterial;
             var frame = preview.CaptureFrame(camera);
             float time = preview.AnimationSeconds;
+            SetBacklight(material, frame, time, preview.UsesWorldBurst);
             var dust = new DustFrame(material, time, frame.Burst, frame.Opening);
-            bool useVolumetric = volumetricLighting != null && volumetricLighting.TrySetup(material, frame, time, dust);
+            bool crossParticles = preview.UsesWorldBurst;
+            bool useVolumetric = !crossParticles && volumetricLighting != null
+                && volumetricLighting.TrySetup(material, frame, time, dust);
             pass.Preview = preview;
             pass.Frame = frame;
             pass.Time = time;
             pass.Dust = dust;
             pass.UseVolumetricLighting = useVolumetric;
             renderer.EnqueuePass(pass);
+            if (crossParticles && burstParticles.TrySetup(material, frame, time))
+                renderer.EnqueuePass(burstParticles);
 
             if (dust.Enabled)
             {
@@ -121,10 +140,20 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
+        // 원소·시설 셰이더가 화면의 빅뱅과 같은 위치·광파로 외곽 역광을 계산하게 한다.
+        private static void SetBacklight(Material sky, MapTestSpacePreview.Frame frame, float time, bool usesWorldBurst)
+        {
+            Vector4 burst = frame.Burst;
+            float gain = usesWorldBurst && sky.HasProperty(BacklightGainId) ? sky.GetFloat(BacklightGainId) : 0f;
+            Shader.SetGlobalVector(BacklightSourceId, new Vector4(burst.x, burst.z, burst.y, gain));
+            if (gain <= 0f) return;
+            Shader.SetGlobalVector(BacklightWaveId, new Vector4(sky.GetVector(CrossLightId).w,
+                sky.GetVector(ParticleSettingsId).w, sky.GetFloat(AmbientRimId), time));
+        }
+
         private sealed class SpacePass : ScriptableRenderPass
         {
             private static readonly int StarsId = Shader.PropertyToID("_StarLayer");
-            private static readonly int BurstImageOffsetId = Shader.PropertyToID("_BurstImageOffset");
             private static readonly int OpeningNucleusId = Shader.PropertyToID("_OpeningNucleus");
             private static readonly int OpeningNucleusVortexId = Shader.PropertyToID("_OpeningNucleusVortex");
             private static readonly int StepsId = Shader.PropertyToID("_FogSteps");
@@ -179,6 +208,9 @@ namespace ElementalLegion.Client.Legion
                 TextureHandle fog = graph.CreateTexture(descriptor);
                 AddPass(graph, FogSampler, preview.SpaceMaterial, fog, TextureHandle.nullHandle, 0, useVolumetricLighting);
                 AddPass(graph, CompositeSampler, preview.SpaceMaterial, target, fog, 1, useVolumetricLighting);
+                if (preview.TryGetComponent(out LegionRockField rocks) && rocks.isActiveAndEnabled)
+                    rocks.Record(graph, target, resources.activeDepthTexture, frameData.Get<UniversalCameraData>().camera,
+                        Frame, Time, Dust.Flow, preview.SpaceMaterial, preview.UsesWorldBurst);
             }
 
             private void AddPass(RenderGraph graph, ProfilingSampler sampler, Material material,
@@ -202,6 +234,7 @@ namespace ElementalLegion.Client.Legion
                     block.Clear();
                     block.SetVector(SphereId, draw.Frame.Sphere);
                     block.SetFloat(WorldSizeId, draw.Frame.WorldSize);
+                    block.SetFloat(LayoutSizeId, draw.Frame.LayoutWorldSize);
                     block.SetVector(StarsId, draw.Frame.Stars);
                     block.SetVector(BurstId, draw.Frame.Burst);
                     block.SetVector(BurstImageOffsetId, draw.Frame.BurstImageOffset);
@@ -223,6 +256,70 @@ namespace ElementalLegion.Client.Legion
                     }
                     context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material,
                         draw.ShaderPass, MeshTopology.Triangles, 3, 1, block);
+                });
+            }
+        }
+
+        private sealed class BurstParticlePass : ScriptableRenderPass
+        {
+            // 셰이더의 LEGION_BURST_RADIAL_PARTICLES와 같아야 합니다. 그 뒤 번호는 카메라 옆을 스치는 입자입니다.
+            private const int RadialParticleCount = 1152, CameraStreamCount = 288;
+            private const int ParticleCount = RadialParticleCount + CameraStreamCount;
+            private static readonly int SettingsId = Shader.PropertyToID("_BurstParticleSettings");
+            private static readonly ProfilingSampler Sampler = new("Legion Big Bang Particles");
+            private readonly MaterialPropertyBlock properties = new();
+            private Material material;
+            private int shaderPass;
+            private MapTestSpacePreview.Frame frame;
+            private float time;
+
+            internal BurstParticlePass() => renderPassEvent = RenderPassEvent.AfterRenderingSkybox;
+
+            internal bool TrySetup(Material space, MapTestSpacePreview.Frame spaceFrame, float animationTime)
+            {
+                Vector4 settings = space.GetVector(SettingsId);
+                if (settings.x <= 0f || settings.y <= 0f) return false;
+                shaderPass = space.FindPass("LegionBurstParticles");
+                if (shaderPass < 0) return false;
+                material = space;
+                frame = spaceFrame;
+                time = animationTime;
+                return true;
+            }
+
+            private sealed class PassData
+            {
+                internal Material Material;
+                internal int ShaderPass;
+                internal MapTestSpacePreview.Frame Frame;
+                internal float Time;
+                internal MaterialPropertyBlock Properties;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var resources = frameData.Get<UniversalResourceData>();
+                if (!resources.activeColorTexture.IsValid() || !resources.activeDepthTexture.IsValid()) return;
+                using var builder = graph.AddRasterRenderPass<PassData>(Sampler.name, out var data, Sampler);
+                data.Material = material;
+                data.ShaderPass = shaderPass;
+                data.Frame = frame;
+                data.Time = time;
+                data.Properties = properties;
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
+                builder.SetRenderFunc(static (PassData draw, RasterGraphContext context) =>
+                {
+                    var block = draw.Properties;
+                    block.Clear();
+                    block.SetVector(BurstId, draw.Frame.Burst);
+                    block.SetVector(BurstImageOffsetId, draw.Frame.BurstImageOffset);
+                    block.SetVector(OpeningId, draw.Frame.Opening);
+                    block.SetFloat(WorldSizeId, draw.Frame.WorldSize);
+                    block.SetFloat(LayoutSizeId, draw.Frame.LayoutWorldSize);
+                    block.SetFloat(TimeId, draw.Time);
+                    context.cmd.DrawProcedural(Matrix4x4.identity, draw.Material, draw.ShaderPass,
+                        MeshTopology.Triangles, 6, ParticleCount, block);
                 });
             }
         }
@@ -389,6 +486,7 @@ namespace ElementalLegion.Client.Legion
                         block.SetVector(SphereId, draw.Frame.Sphere);
                         block.SetVector(BurstId, draw.Frame.Burst);
                         block.SetVector(OpeningId, draw.Frame.Opening);
+                        block.SetFloat(LayoutSizeId, draw.Frame.LayoutWorldSize);
                         block.SetFloat(TimeId, draw.Time);
                         block.SetVector(DustFlowId, draw.Dust.Flow);
                         block.SetVector(DustDensityId, draw.Dust.Density);

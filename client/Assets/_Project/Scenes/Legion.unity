@@ -207,7 +207,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1169880571}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
   m_Name: 
@@ -287,37 +287,9 @@ PrefabInstance:
       propertyPath: groundMaterial
       value: 
       objectReference: {fileID: 0}
-    - target: {fileID: 1677452324982960723, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4291606681
-      objectReference: {fileID: 0}
-    - target: {fileID: 1677452324982960723, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
     - target: {fileID: 2156056342002599539, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_Name
       value: LegionClient
-      objectReference: {fileID: 0}
-    - target: {fileID: 2515974994692806324, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
-    - target: {fileID: 3838765027573325492, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4293317810
-      objectReference: {fileID: 0}
-    - target: {fileID: 3838765027573325492, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
-    - target: {fileID: 4076121927495637665, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4281479730
-      objectReference: {fileID: 0}
-    - target: {fileID: 4076121927495637665, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
       objectReference: {fileID: 0}
     - target: {fileID: 5401058363325995716, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
@@ -334,18 +306,6 @@ PrefabInstance:
     - target: {fileID: 6296360586803489285, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
       value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 6630703063561805634, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
-    - target: {fileID: 6673941064209499085, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4281479730
-      objectReference: {fileID: 0}
-    - target: {fileID: 6673941064209499085, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
       objectReference: {fileID: 0}
     - target: {fileID: 6730646059587463682, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AnchorMax.y
@@ -391,25 +351,9 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 7361614154363564086, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
     - target: {fileID: 7682267258911926361, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
-      objectReference: {fileID: 0}
-    - target: {fileID: 8779322493363985066, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
-      objectReference: {fileID: 0}
-    - target: {fileID: 8803003446482161780, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_fontColor32.rgba
-      value: 4294960704
-      objectReference: {fileID: 0}
-    - target: {fileID: 8803003446482161780, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
-      propertyPath: m_TextStyleHashCode
-      value: -1183493901
       objectReference: {fileID: 0}
     - target: {fileID: 9018478051954386186, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       propertyPath: usePerspective
@@ -428,6 +372,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 372958324918575441, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       insertIndex: -1
       addedObject: {fileID: 2811328110620213556}
+    - targetCorrespondingSourceObject: {fileID: 372958324918575441, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2811328110620213557}
     - targetCorrespondingSourceObject: {fileID: 3980542606898557277, guid: 28799732ce50f0444b70e4b87f997c14, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1591510680}
@@ -470,6 +417,29 @@ MonoBehaviour:
   tourDuration: 16
   tourDistance: 510
   tourClosestView: 0.66
+--- !u!114 &2811328110620213557
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1101713536}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ad783aae2f054936bd45c3dd6dfb542d, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: ElementalLegion.Client::ElementalLegion.Client.Legion.LegionRockField
+  rocks:
+  - {fileID: 4300000, guid: 08913cf2f28a54f5b1ad1891d325f159, type: 3}
+  - {fileID: 4300000, guid: 033d3e4a21d15c8195f907d3eeb09e91, type: 3}
+  - {fileID: 4300000, guid: 3eafe1fb61c25eeab3f1dadc12815b33, type: 3}
+  - {fileID: 4300000, guid: 0f2552a306075eca8c0ebac30ee0f264, type: 3}
+  rockMaterial: {fileID: 2100000, guid: 133a79820b60586bbd842b810d359963, type: 2}
+  spacing: 65
+  clustersPerCell: 2
+  depth: 32
+  scale: 1
+  layoutSeed: 199283497
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

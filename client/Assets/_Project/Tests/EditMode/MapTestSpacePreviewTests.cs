@@ -151,9 +151,53 @@ namespace ElementalLegion.Client.Tests
             readback.Apply();
         }
 
+        [Test]
+        public void NearGrainsRemainVisibleAfterTheOpeningClockHandsOff()
+        {
+            const int size = 256;
+            var root = new GameObject("Legion near dust handoff");
+            var background = new Material(AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/LegionSpace.mat"));
+            var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            var readback = new Texture2D(size, size, TextureFormat.RGBAFloat, false, true);
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                var camera = root.AddComponent<WorldCamera>();
+                camera.enabled = false;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.cullingMask = 0;
+                camera.aspect = 1;
+                camera.transform.SetPositionAndRotation(new Vector3(720, 32, 748), Quaternion.Euler(62, 0, 0));
+                var preview = root.AddComponent<MapTestSpacePreview>();
+                var settings = new SerializedObject(preview);
+                settings.FindProperty("spaceMaterial").objectReferenceValue = background;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                preview.ConfigureWorldSize(1680);
+                preview.SetOpeningSeconds(9.95f, 1f);
+                preview.SetOpeningSeconds(null);
+                background.SetFloat("_VolumetricLighting", 0);
+                background.SetColor("_NearDustTint", Color.white);
+                target.Create();
+                RenderDustFixture(camera, target, readback);
+                Color[] on = readback.GetPixels();
+                background.SetFloat("_NearDustStrength", 0f);
+                RenderDustFixture(camera, target, readback);
+                int changed = readback.GetPixels().Where((pixel, i) => on[i].r > pixel.r + .003f).Count();
+                Assert.That(changed, Is.GreaterThan(3), "오프닝에서 전투로 넘어간 뒤에도 가까운 먼지가 보여야 합니다.");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(background);
+                Object.DestroyImmediate(readback);
+                Object.DestroyImmediate(target);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
-        public void LegionSpaceBackgroundStopsAtTheCurrentRoomBoundary(bool volumetric)
+        public void LegionSpaceBackgroundDimsBeyondTheCurrentRoomBoundary(bool volumetric)
         {
             const int size = 96;
             var root = new GameObject("Legion world edge fixture");
@@ -178,29 +222,34 @@ namespace ElementalLegion.Client.Tests
 
                 background.SetTexture("_StarTex", Texture2D.whiteTexture);
                 background.SetFloat("_VolumetricLighting", volumetric ? 1f : 0f);
+                // 경계 바로 밖의 시험 픽셀에서도 설정한 밝기 비율이 나오도록 어두워지는 구간을 좁힌다.
+                background.SetFloat("_OutsideWorldFade", 1f);
                 preview.ConfigureWorldSize(600);
                 target.Create();
                 RenderDustFixture(camera, target, readback);
 
                 Assert.That(readback.GetPixel(24, 24).r, Is.GreaterThan(0.1f));
-                AssertBlack(72, 24);
-                AssertBlack(24, 72);
+                AssertDimmed(72, 24, 24, 24);
+                AssertDimmed(24, 72, 24, 24);
 
                 camera.transform.position = new Vector3(0, 120, 0);
                 RenderDustFixture(camera, target, readback);
                 Assert.That(readback.GetPixel(72, 72).r, Is.GreaterThan(0.1f));
-                AssertBlack(24, 72);
-                AssertBlack(72, 24);
+                AssertDimmed(24, 72, 72, 72);
+                AssertDimmed(72, 24, 72, 72);
 
                 camera.transform.position = new Vector3(600, 120, 600);
                 preview.ConfigureWorldSize(1680);
                 RenderDustFixture(camera, target, readback);
                 Assert.That(readback.GetPixel(72, 72).r, Is.GreaterThan(0.1f));
 
-                void AssertBlack(int x, int y)
+                // 맵 밖은 끊기지 않고 그려지되, 경계에서 멀어지면 설정한 비율 근처까지 어두워진다.
+                void AssertDimmed(int x, int y, int insideX, int insideY)
                 {
-                    Color pixel = readback.GetPixel(x, y);
-                    Assert.That(Mathf.Max(pixel.r, Mathf.Max(pixel.g, pixel.b)), Is.LessThan(0.001f));
+                    float outside = readback.GetPixel(x, y).r, inside = readback.GetPixel(insideX, insideY).r;
+                    float dim = background.GetFloat("_OutsideWorldDim");
+                    Assert.That(outside, Is.GreaterThan(0f), "맵 밖도 검게 잘리지 않아야 합니다");
+                    Assert.That(outside, Is.LessThan(inside * (dim + .15f)), "맵 밖은 어둡게 보여야 합니다");
                 }
             }
             finally
@@ -311,6 +360,7 @@ namespace ElementalLegion.Client.Tests
                 preview.ApplyModifiedPropertiesWithoutUndo();
 
                 // 발광 이미지와 가까운 먼지를 빼고 두 공간 사이의 성운만 비교합니다.
+                background.DisableKeyword("_LEGION_BURST_CROSS_PARTICLES");
                 background.SetTexture("_BurstTex", Texture2D.blackTexture);
                 background.SetFloat("_TravelDustBase", 0);
                 background.SetFloat("_TravelDustPatches", 0);
@@ -364,6 +414,7 @@ namespace ElementalLegion.Client.Tests
             try
             {
                 Assert.That(background.GetFloat("_VolumetricLighting"), Is.GreaterThan(0.5f));
+                background.DisableKeyword("_LEGION_BURST_CROSS_PARTICLES");
                 var camera = root.AddComponent<WorldCamera>();
                 camera.enabled = false;
                 camera.clearFlags = CameraClearFlags.SolidColor;
@@ -572,12 +623,14 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void LegionCameraShowsTheBurstInsideBothMapEdgesAtEveryMapSize()
+        public void LegacyBurstImageStaysInsideBothMapEdgesAtEveryMapSize()
         {
             var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            Material legacy = null;
             try
             {
                 var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                legacy = UseLegacyBurstImage(preview);
                 var rig = preview.GetComponent<LegionCamera>();
                 var view = rig.View;
                 view.aspect = 16f / 9f;
@@ -608,17 +661,23 @@ namespace ElementalLegion.Client.Tests
                     }
                 }
             }
-            finally { EditorSceneManager.ClosePreviewScene(scene); }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+                Object.DestroyImmediate(legacy);
+            }
         }
 
         [TestCase(false)]
         [TestCase(true)]
-        public void MovingSquadCameraKeepsTheBurstOnItsIntendedScreenPath(bool orthographic)
+        public void MovingSquadCameraKeepsTheLegacyBurstImageOnItsIntendedScreenPath(bool orthographic)
         {
             var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            Material legacy = null;
             try
             {
                 var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                legacy = UseLegacyBurstImage(preview);
                 var rig = preview.GetComponent<LegionCamera>();
                 var view = rig.View;
                 view.aspect = 16f / 9f;
@@ -647,6 +706,97 @@ namespace ElementalLegion.Client.Tests
                         Assert.That(Mathf.Abs(actual.y - expected.y), Is.LessThan(.000025f), $"맵 {map.MapSize}m 이동 프레임 {step}");
                     }
                 }
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(scene);
+                Object.DestroyImmediate(legacy);
+            }
+        }
+
+        private static Material UseLegacyBurstImage(MapTestSpacePreview preview)
+        {
+            var legacy = new Material(preview.SpaceMaterial);
+            legacy.DisableKeyword("_LEGION_BURST_CROSS_PARTICLES");
+            var settings = new SerializedObject(preview);
+            settings.FindProperty("spaceMaterial").objectReferenceValue = legacy;
+            settings.ApplyModifiedPropertiesWithoutUndo();
+            return legacy;
+        }
+
+        [Test]
+        public void ProceduralLegionBurstStaysAtOneWorldPointWhileTheCameraMoves()
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            try
+            {
+                var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                Assert.That(preview.SpaceMaterial.IsKeywordEnabled("_LEGION_BURST_CROSS_PARTICLES"), Is.True);
+                var rig = preview.GetComponent<LegionCamera>();
+                rig.View.aspect = 16f / 9f;
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                rig.ConfigureVision(rules);
+                preview.ConfigureWorldSize(rules.MapSize);
+                Vector3 battle = preview.BattleBurstOrigin;
+                Assert.That(battle.x, Is.EqualTo(rules.MapSize * .5f));
+                Assert.That(battle.y, Is.LessThan(preview.OpeningOrigin.y));
+
+                // 이동·확대와 관계없이 발광점과 돌·행성을 비추는 광원이 같은 월드 위치에 있다.
+                foreach (var focus in new[] { new System.Numerics.Vector2(battle.x, 200f), new System.Numerics.Vector2(battle.x + 145f, 900f) })
+                {
+                    rig.SnapFollow(focus, focus);
+                    for (int zoom = 0; zoom < 2; zoom++)
+                    {
+                        if (zoom == 1) { rig.ZoomByWheel(1); rig.UpdateCamera(1f); }
+                        var frame = preview.CaptureFrame(rig.View);
+                        Assert.That(new Vector3(frame.Burst.x, frame.Burst.z, frame.Burst.y), Is.EqualTo(battle));
+                        Assert.That(frame.BurstImageOffset, Is.EqualTo(Vector2.zero));
+                    }
+                }
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProceduralBurstRemainsVisibleOnBothWorldEdges(bool smallRoom)
+        {
+            var scene = EditorSceneManager.OpenPreviewScene("Assets/_Project/Scenes/Legion.unity");
+            try
+            {
+                var preview = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MapTestSpacePreview>()).Single();
+                var rig = preview.GetComponent<LegionCamera>();
+                rig.View.aspect = 16f / 9f;
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                if (smallRoom) rules = rules.ForRoom(2);
+                rig.ConfigureVision(rules);
+                preview.ConfigureWorldSize(rules.MapSize);
+                Vector3 origin = preview.BattleBurstOrigin;
+                var ground = new Plane(Vector3.up, Vector3.zero);
+                var home = new System.Numerics.Vector2(origin.x, rules.MapSize * .5f);
+                rig.SnapFollow(home, home);
+                foreach (float z in new[] { 0f, rules.MapSize })
+                {
+                    rig.Inspect(new System.Numerics.Vector2(origin.x, z));
+                    var frame = preview.CaptureFrame(rig.View);
+                    Assert.That(new Vector3(frame.Burst.x, frame.Burst.z, frame.Burst.y), Is.EqualTo(origin));
+                    Vector3 screen = rig.View.WorldToViewportPoint(origin);
+                    Assert.That(screen.z, Is.GreaterThan(0f));
+                    Assert.That(screen.x, Is.InRange(.1f, .9f), $"맵 {rules.MapSize}m, 가장자리 {z}m");
+                    Assert.That(screen.y, Is.InRange(.15f, .85f), $"맵 {rules.MapSize}m, 가장자리 {z}m");
+                    // 맵 밖은 어둡게 그려지므로 시선이 이동면의 맵 안쪽을 지나야 밝게 보인다.
+                    Ray sight = rig.View.ViewportPointToRay(screen);
+                    Assert.That(ground.Raycast(sight, out float distance), Is.True);
+                    Vector3 hit = sight.GetPoint(distance);
+                    Assert.That(hit.z, Is.InRange(.01f, rules.MapSize - .01f));
+                }
+                preview.SetOpeningSeconds(4f, 0f);
+                var opening = preview.CaptureFrame(rig.View);
+                Vector3 openingOrigin = preview.OpeningOrigin;
+                Assert.That(new Vector3(opening.Burst.x, opening.Burst.z, opening.Burst.y), Is.EqualTo(openingOrigin));
+                Assert.That(opening.BurstImageOffset, Is.EqualTo(Vector2.zero));
             }
             finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
