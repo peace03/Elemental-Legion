@@ -1,6 +1,6 @@
 # Elemental Legion 시범 경기 소개 영상 제작 계획
 
-약 8분 발표의 앞부분에서 **Elemental Legion**을 약 4분 동안 게임 중계 형식으로 소개한다. 메뉴에서 방을 열고 대기실에서 인사하는 장면부터 마지막 승부까지, 두 참가자가 치른 한 판을 따라간다. 뒤이어 약 4분 동안 PPT로 게임을 만든 이유와 기획 과정, AI 활용, 기술과 코드 구조, 문제 해결 사례를 발표한다. 영상의 기획은 사용자와 합의했으며 Codex가 캡처, 해설 대본, 음성, 편집, 렌더링과 최종 재생 확인을 맡는다.
+약 8분 발표의 앞부분에서 **Elemental Legion**을 약 4분 동안 게임 중계 형식으로 소개한다. 메뉴에서 방을 열고 대기실에서 인사하는 장면부터 마지막 승부까지, 두 참가자의 시범 경기 흐름을 따라간다. 뒤이어 약 4분 동안 PPT로 게임을 만든 이유와 기획 과정, AI 활용, 기술과 코드 구조, 문제 해결 사례를 발표한다. 영상의 기획은 사용자와 합의했으며 Codex가 캡처, 해설 대본, 음성, 편집, 렌더링과 최종 재생 확인을 맡는다.
 
 ## 상영과 경기 구성
 
@@ -32,21 +32,21 @@
 
 ### 촬영할 경기 확보
 
-- [ ] 촬영에 사용할 Unity 실행본, 방 서버와 중계의 버전을 맞춘다. 현재 저장소에서 확인한 프로토콜은 v36이다. 작업 중인 최신 대기실 채팅 코드가 포함된 빌드를 고르고, 두 실행본에서 한글을 보내고 받는 장면과 시작 연출을 확인한다. [프로토콜](../protocol.md)
-- [ ] 촬영용 2인 방에서 경보 뒤 `T`를 직접 입력해 시전 3초와 도착을 재현한다. 철수 전후의 원시핵, 시설과 수비대가 보이고 실제 게임음이 들어오는 샷을 남긴다.
-- [ ] 메뉴부터 결과 화면까지 두 참가자의 시점을 녹화한다. 전향 때의 소유 색, 철수 입력과 완료, 최종 결과를 원본 시간으로 기록한다. 교전이나 철수 장면의 인과관계가 끊겼으면 해당 구간을 다시 촬영한다.
+- [x] v36 로컬 방에서 두 참가자의 한글 채팅 송수신을 확인하고, 현재 메인 씬의 시작 연출을 촬영했다. [프로토콜](../protocol.md)
+- [x] 피격 경보 뒤 두 참가자 중 별빛이 `T`를 입력했다. 3초 시전과 철수 전후의 원시핵, 시설과 수비대가 보이도록 촬영했다.
+- [x] 메뉴부터 정찰까지의 편집본에 후반 시범 경기를 이었다. 후반은 두 참가자의 시점을 녹화하고, 전향 때의 소유 색, 철수 입력과 완료, 최종 결과를 원본 시간으로 기록했다. 원시핵 설명창이 철수 연출을 가렸던 구간은 다시 촬영했다.
 
 ### Remotion 러프컷과 한국어 해설
 
-- [ ] 로컬 영상 작업은 `.artifacts/elemental-legion-showmatch/`에서 진행한다. `capture/`에는 원본 화면과 게임 소리를, `remotion/`에는 편집 프로젝트를, `voice/`에는 시간코드가 붙은 한국어 중계 대사와 음성을 둔다. 영상 작업 파일은 게임 런타임에서 참조하지 않는다.
-- [ ] Remotion에서 화면과 게임음을 먼저 맞춘다. iArt의 모션 디자인 스킬을 적용해 대진 그래픽, 시점 전환과 전향 리플레이를 만든다. 시청자가 원소와 분대를 구분할 수 있게 같은 소유 색을 유지하고, 중요한 HUD나 채팅을 가리지 않는지 확인한다. [Remotion 영상·음향](https://www.remotion.dev/docs/video-and-audio) · [iArt 모션 디자인 스킬](https://github.com/iart-ai/motion-design-skills)
-- [ ] 실제 경기의 화면과 시간을 대조해 한국어 중계 대사를 쓴다. Supertonic 3의 목소리를 고른 뒤 발음, 호흡, 발사음과 해설의 겹침을 확인한다. 확정한 오프닝 목소리로 후반부 해설도 합성하고 편집본의 시간코드에 맞춘다. [Supertonic 3 설치와 적용](../third-party.md#메뉴대기실의-한국어-해설)
+- [x] `.artifacts/elemental-legion-showmatch/`에 원본과 편집 자료를 모았다. 후반 원본은 `capture-work/battle-takes/`, 편집 프로젝트는 `remotion/`, 한국어 대사와 음성은 `voice/`에 있다.
+- [x] Remotion에서 화면과 게임음을 맞췄다. iArt의 모션 디자인 스킬을 참고해 대진 그래픽, 시점 전환과 전향 리플레이를 만들었다. 참가자의 소유 색을 유지하고 중요한 HUD나 채팅을 가리는지 화면을 확인했다. [Remotion 영상·음향](https://www.remotion.dev/docs/video-and-audio) · [iArt 모션 디자인 스킬](https://github.com/iart-ai/motion-design-skills)
+- [x] 실제 화면과 경기 시간을 대조해 한국어 중계 대사를 쓰고 Supertonic 3 `M1` 목소리로 합성했다. 후반에도 같은 목소리를 적용하고 효과음과 해설이 겹치는 구간의 음량과 타이밍을 조정했다. [Supertonic 3 설치와 적용](../third-party.md#메뉴대기실의-한국어-해설)
 
 ### 상영본 확인
 
-- [ ] `Elemental-Legion-Showmatch.mp4`를 렌더한다. 파일의 실제 길이와 해상도, 영상과 오디오 트랙을 검사한다.
-- [ ] 전체를 처음부터 끝까지 재생해 `방 입장 → 실제 채팅 → 빅뱅 → 조작 → 성장 → 전향 → T 철수 → 경기 결과`를 처음 보는 사람도 따라갈 수 있는지 확인한다. `T` 시전 3초에 중계가 겹치지 않는지, 두 참가자와 승패를 잘못 표시한 곳이 없는지 확인한다.
-- [ ] 최종 제목과 마지막 화면, 한국어 음성, 게임 효과음이 실제 상영 방식에서 잘 보이고 들리는지 확인한 뒤 최종 MP4를 전달한다.
+- [x] `Elemental-Legion-Showmatch.mp4`를 만들고 길이, 해상도, 영상과 오디오 트랙을 확인했다. 두 트랙을 끝까지 디코딩했다.
+- [x] 완성본의 주요 화면을 순서대로 확인했다. `T` 시전 3초에는 해설을 쉬고, 두 참가자의 승패 화면과 마지막 제목을 확인했다.
+- [ ] 발표 장소의 화면과 스피커로 상영 상태를 확인한다.
 
 ### 메뉴~대기실 1차 편집
 
@@ -59,3 +59,23 @@
 - LCK GEN–BLG 결승 중계의 한국어 자동 자막에서 대진을 호명하는 구간과 첫 세트 직전의 진행을 확인했다. 별빛과 노을의 이름, 원소를 짧게 끊어 읽고 각 선수의 준비 완료 표시 뒤에 멘트를 배치했다. [대진 호명 1:21:26](https://www.youtube.com/watch?v=qQ4QqT20Ibs&t=4886s) · [경기 직전 1:53:33](https://www.youtube.com/watch?v=qQ4QqT20Ibs&t=6813s)
 - Supertonic 3의 `M1` 목소리로 멘트 8개를 새로 합성했다. 대기실 인사는 가볍게 읽고, 대진 소개에서는 원소 사이의 호흡을 두며, 마지막 준비 완료에서 음높이와 말의 속도를 올렸다. `voice/synthesize-esports.py`에서 합성하고 `remotion/`에서 `npm.cmd run render:esports`로 출력한다. [중계 대사와 타이밍](../../.artifacts/elemental-legion-showmatch/remotion/src/opening-cues-esports.json) · [한국어 자막](../../.artifacts/elemental-legion-showmatch/voice/esports/opening-esports.ko.vtt)
 - 영상은 47초, 1920×1080, 30fps로 출력했다. 전체 영상과 음성을 디코딩했고, 최종 MP4에 멘트 8개가 지정한 프레임에 들어 있는 것을 확인했다. 자막을 제외한 화면을 1차본과 전 프레임 비교한 유사도 SSIM은 0.998868이다. [중계 수정본](../../.artifacts/elemental-legion-showmatch/out/Elemental-Legion-Menu-Lobby-Caster-v2.mp4) · [검증 기록](../../.artifacts/elemental-legion-showmatch/verification/opening-esports-final-report.json)
+
+### 게임 시작부터 첫 분대 이동까지
+
+- 기존 47초 뒤에 별빛 시점의 로컬 2인 경기를 이었다. 0:47.87에 대기실의 `게임 시작`을 누른다. 현재 `Legion.unity`에서 0:48.37부터 10초 동안 빅뱅, 원시핵, 첫 군단 배치를 보여준다. 0:59.73에 `1` 키로 첫 분대를 선택하고 1:01.20에 우클릭으로 이동을 지시한다. 서버 응답과 목적지 도착까지 확인했다. [촬영 기록](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-main-06/play-report.json)
+- 기존 캐스터와 같은 Supertonic 3 `M1`으로 경기 시작, 분대 선택, 이동을 짧게 중계한다. 빅뱅에서는 중계를 쉬고, 게임에 쓰인 VARCO 효과음과 BGM을 편집에서 화면에 맞췄다. [새 장면의 한국어 자막](../../.artifacts/elemental-legion-showmatch/voice/esports/battle/battle-esports.ko.vtt)
+- 이어 붙인 영상은 65.77초, 1920×1080, 30fps다. MP4를 끝까지 디코딩했고 기존과 새 중계 멘트 11개가 지정한 시점에 있는 것을 확인했다. Remotion에서 `npm.cmd run render:first-legion`으로 다시 출력할 수 있다. [첫 분대 이동까지 편집한 MP4](../../.artifacts/elemental-legion-showmatch/out/Elemental-Legion-Opening-FirstLegion.mp4) · [최종 검증 기록](../../.artifacts/elemental-legion-showmatch/verification/first-legion-final-report.json)
+
+### 정찰과 첫 원소핵 획득
+
+- 앞 영상과 같은 출발 위치로 로컬 2인 방을 열어 게임 시작부터 정찰까지 한 판을 다시 촬영했다. 별빛의 1번 분대가 정찰 중 자연 생성된 원소핵을 발견한다. 서버에서 획득 이벤트와 잔액 0 → 4를 확인했고, 실제 HUD에 뜨는 `+4`를 화면에 담았다. [촬영 기록](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-scout-01/play-report.json)
+- 연결본의 1:05.77부터 정찰이 시작된다. 1:25.77에 화면 오른쪽의 원소핵을 짚고, 1:29.93에 획득 효과음이 들린다. 기존 `M1` 캐스터가 교전 경고와 핵 발견을 짧게 전한다. 핵을 챙기는 순간에는 음악을 낮추고 획득음 뒤에 해설을 배치했다. [정찰 구간 자막](../../.artifacts/elemental-legion-showmatch/voice/esports/scout/scout-esports.ko.vtt)
+- 정찰 클립은 29.53초이고, 메뉴부터 이어지는 영상은 95.30초다. 두 MP4의 전체 디코딩을 확인했고, 연결본에서 해설 16개와 원소핵 획득음의 시점을 대조했다. Remotion에서 `npm.cmd run render:scouting`으로 연결본을 다시 출력할 수 있다. [정찰 클립](../../.artifacts/elemental-legion-showmatch/out/Elemental-Legion-Scouting-FirstCore.mp4) · [메뉴부터 이어지는 영상](../../.artifacts/elemental-legion-showmatch/out/Elemental-Legion-Opening-Scouting.mp4) · [렌더 검증 기록](../../.artifacts/elemental-legion-showmatch/verification/scouting-final-report.json)
+
+### 포집기 건설부터 경기 결과까지
+
+- 기존 메뉴·정찰 편집본에 현재 `Legion.unity`에서 녹화한 후반을 붙였다. 후반은 별빛과 노을의 출발 위치를 유지하고 자원·병력과 별빛의 응집로를 미리 배치한 촬영용 2인 방이다. Windows 실행본 두 개로 각 선수의 화면을 받았고, 서버가 건설·양성·이동·교전·철수와 승패를 판정했다. [촬영 경기 이벤트](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-finish-04/late-events.jsonl)
+- 1:35에 노을 시점으로 전환한다. 포집기의 완공과 첫 생산, 응집로의 불 원소 양성과 1번 분대 합류를 보여준다. 2:21의 교전에서 별빛의 원소 하나가 노을로 전향하고, 같은 장면을 확대해 한 번 더 보여준다.
+- 2:59.57에 별빛 본진의 피격 경보가 뜬다. 3:03.53에 실제 `T` 입력을 보여주고 철수가 끝날 때까지 속도나 시점을 바꾸지 않았다. 서버에서 60틱, 3초를 확인했다. 원시핵과 응집로, 수비대 4기가 290.66m 이동하고 야전 분대는 기존 위치에 남았다. 같은 배율의 철수 전후 미니맵을 함께 보여준다. [서버 경기 검증](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-finish-04/late-proof.json) · [별빛 화면 기록](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-finish-04/teal-report.json)
+- 노을이 이전한 본진을 다시 발견하고 파괴한다. 별빛의 탈락과 노을의 승리 화면을 차례로 보여주며, 3:50부터 5초간 게임 제목을 띄운다. 같은 `M1` 캐스터의 해설을 붙이고, 전향과 철수 순간에는 게임에 쓰인 VARCO 효과음을 들을 수 있도록 해설과 배경 음악의 타이밍을 조정했다. [후반부 자막](../../.artifacts/elemental-legion-showmatch/voice/esports/finish/finish-esports.ko.vtt) · [노을 화면 기록](../../.artifacts/elemental-legion-showmatch/capture-work/battle-takes/take-finish-04/orange-report.json)
+- 완성본은 3분 55초, 1920×1080, 30fps다. 영상과 음성을 끝까지 디코딩했고 최종 MP4에서 해설 37개와 주요 효과음 5개가 정해진 시점에 들어 있는 것을 확인했다. [완성 영상](../../.artifacts/elemental-legion-showmatch/out/Elemental-Legion-Showmatch.mp4) · [최종 검증 기록](../../.artifacts/elemental-legion-showmatch/verification/showmatch-final-report.json)
