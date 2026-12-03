@@ -1,7 +1,11 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using ElementalLegion.Shared.Data;
-using ElementalLegion.Shared.Net;
 
-namespace ElementalLegion.Server;
+namespace ElementalLegion.Shared.Net
+{
 
 /// <summary>사람의 선택을 유지하며 빈 색을 AI에 배정한다.</summary>
 internal static class LobbyColors
@@ -52,4 +56,5 @@ internal static class LobbyColors
         if (displaced >= 0) ai[displaced] = FirstAvailable(humans.Append(requested), ai.Where((_, index) => index != displaced));
         return null;
     }
+}
 }

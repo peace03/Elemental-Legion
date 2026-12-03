@@ -31,15 +31,6 @@ public sealed class M5ProtocolTests
         }
     }
 
-    [Fact]
-    public void RoomRestoreUsesValidatedIdAndItsSavedPort()
-    {
-        string id = Guid.NewGuid().ToString("N");
-        Assert.Equal(id, ServerOptions.Parse(["--listen", "--resume-lan-room", id], 15).RestoreLanRoom);
-        Assert.Throws<ArgumentException>(() => ServerOptions.Parse(["--listen", "--resume-lan-room", "../world"], 15));
-        Assert.Throws<ArgumentException>(() => ServerOptions.Parse(["--listen", "--resume-lan-room", id, "--port", "7777"], 15));
-        Assert.Throws<ArgumentException>(() => ServerOptions.Parse(["--online", "--revoke-account", id], 15));
-    }
 
     [Fact]
     public void CredentialsRequireExactLengthsAndRemainOutsideLobbyDiscovery()

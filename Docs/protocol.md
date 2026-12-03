@@ -54,8 +54,8 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |20|LobbyReady C→S|kind:u8, startElement:u8, ready:u8|채널0 신뢰|
 |21|LobbyStart C→S|kind:u8|채널0 신뢰|
 |22|LobbyState S→C|kind:u8, selfIndex:u8, count:u8, minimum:u8, capacity:u8, aiCount:u8, openingEnabled:u8(0/1), aiDifficulty:u8×aiCount, aiColorId:u8×aiCount, (element:u8, ready:u8, colorId:u8, nickname)×count, title|채널0 신뢰|
-|23|RoomDiscovery C→S|kind:u8, version:u16, nonce:u32|LAN 비연결 검색|
-|24|RoomListing S→C|kind:u8, version:u16, nonce:u32, port:u16, count:u8, minimum:u8, capacity:u8, running:u8, title|LAN 비연결 응답|
+|23|RoomDiscovery C→S|kind:u8, version:u16, nonce:u32|제거된 LAN 검색용 예약 번호. 서버는 처리하지 않는다|
+|24|RoomListing S→C|kind:u8, version:u16, nonce:u32, port:u16, count:u8, minimum:u8, capacity:u8, running:u8, title|제거된 LAN 검색용 예약 번호. 서버는 보내지 않는다|
 |25|SessionEnded S→C|kind:u8, reason:u8, journey120B|WSS 종료122B, 패배 1 / 승리 2|
 |26|LobbyError S→C|kind:u8, error:u8|채널0 신뢰|
 |27|JoinError S→C|kind:u8, failure:u8|UDP 승인 후 비동기 계정 검증 실패로 종료할 때의 추가 데이터|
@@ -83,9 +83,9 @@ Build의 towerElement는 선택한 원소 인덱스다. 자연·에너지 타워
 
 문자열은 LiteNetLib 형식이다. `utf8BytesPlusOne:u16` 뒤에 지정된 UTF-8 바이트가 이어진다. 길이 필드에서 1을 뺀 값이 실제 UTF-8 바이트 수다. 방 제목은 한 줄 최대 32자다. 채팅은 시야 밖 발신자의 `anchorId`를 0으로 보낸다. 전체 채팅도 0이다. 발신 좌표는 메시지에 들어가지 않는다.
 
-Hello flags의 bit0은 기존 계정 키, bit1은 로컬 서버 프로세스에 비공개로 넘긴 방장 증명, bit2는 계정 사용 요청이다. bit0과 bit1에 대응하는 고정 길이 값은 그 순서대로 붙인다. 방장은 LobbyState의 첫 참가자다. LAN 검색 응답의 주소는 데이터가 들어온 소켓에서 얻는다. UDP 계정 키 교환과 LAN 방 입장은 신뢰하는 로컬 네트워크에서 사용한다.
+Hello flags의 bit0은 기존 계정 키, bit1은 로컬 서버 프로세스에 비공개로 넘긴 방장 증명, bit2는 계정 사용 요청이다. bit0과 bit1에 대응하는 고정 길이 값은 그 순서대로 붙인다. 방장은 LobbyState의 첫 참가자다.
 
-`LobbyState.count`와 `selfIndex`는 사람 참가자 목록 기준이다. 대기 중인 방의 검색 인원은 사람과 AI를 합산한다. 방장만 시작 전에 `LobbyAiCount`로 AI 수를 정할 수 있으며, 합이 정원을 넘으면 `LobbyError.RoomFull`(6)로 거절한다. 사람 참가자가 모두 준비하고 합이 최소 인원에 도달하면 시작할 수 있다. 고정 인원 방에서 마지막까지 살아남은 플레이어에게 승리를 보낸다.
+`LobbyState.count`와 `selfIndex`는 사람 참가자 목록 기준이다. 대기 중인 방의 표시 인원은 사람과 AI를 합산한다. 방장만 시작 전에 `LobbyAiCount`로 AI 수를 정할 수 있으며, 합이 정원을 넘으면 `LobbyError.RoomFull`(6)로 거절한다. 사람 참가자가 모두 준비하고 합이 최소 인원에 도달하면 시작할 수 있다. 고정 인원 방에서 마지막까지 살아남은 플레이어에게 승리를 보낸다. `LobbyError.NotEnoughPlayers`(8)는 인프로세스 싱글플레이 대기실이 AI 포함 총 인원 2인 미만 시작을 거절할 때만 쓰며 서버는 보내지 않는다. 싱글플레이 세션은 같은 패킷을 메모리 큐로 주고받고 치트 명령·패킷은 정의하지 않는다.
 
 `aiDifficulty`와 `difficulty`는 쉬움 0, 보통 1, 어려움 2다. `LobbyAiDifficulty.aiIndex`는 AI 목록 안의 0부터 시작하는 순번이며, 사람 참가자 수를 더하지 않는다. 방장만 대기 중인 AI의 난이도를 변경할 수 있다. 존재하지 않는 순번은 `InvalidState`, 0~2 밖 값이나 잘린 명령은 `InvalidPacket`, 다른 참가자의 변경은 `NotHost`로 거절한다. AI 추가 시 보통을 지정하고 마지막 AI부터 제거하며, 남은 AI의 선택은 유지한다. 난이도 목록과 AI별 판단 상태는 서버 승계에도 포함한다. v15 이하 클라이언트·서버와 혼용할 수 없다.
 

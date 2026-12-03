@@ -69,14 +69,11 @@ namespace ElementalLegion.Client.Tests
                 int starts = 0;
                 string saved = null;
                 Invoke(screen, "BuildTitle", "별의씨앗_01", (Action<string>)(value => saved = value),
-                    (Action)(() => { }), (Action)(() => starts++), (Action)(() => { }),
+                    (Action)(() => { }), (Action)(() => starts++), (Action)(() => { }), (Action)(() => { }),
                     (Action)(() => { }), (Action)(() => { }));
                 var nickname = root.GetComponentsInChildren<TMP_InputField>(true).Single();
                 var play = root.GetComponentsInChildren<Button>(true).Single(button =>
-                {
-                    string caption = button.GetComponentInChildren<TMP_Text>(true).text;
-                    return caption == "게임 시작" || caption == "시작하기";
-                });
+                    button.GetComponentInChildren<TMP_Text>(true).text == "싱글플레이");
                 nickname.text = "<b>별</b>";
                 play.onClick.Invoke();
                 Assert.That(starts, Is.Zero);

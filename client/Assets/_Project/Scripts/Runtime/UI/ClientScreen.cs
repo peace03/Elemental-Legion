@@ -82,7 +82,7 @@ namespace ElementalLegion.Client.UI
         }
 
         internal void BuildTitle(string nickname, Action<string> saveNickname, Action onNicknameFocus,
-            Action play, Action settings, Action showMatchups, Action quit)
+            Action singleplayer, Action multiplayer, Action settings, Action showMatchups, Action quit)
         {
             RectTransform panel = overview = Center("Title", 1120, 620);
             panel.GetComponent<UnityEngine.UI.Image>().color = Color.clear;
@@ -148,15 +148,18 @@ namespace ElementalLegion.Client.UI
             }
 
             nicknameInput.onEndEdit.AddListener(value => RememberNickname(value));
-            first = ui.Button(panel, "시작하기", 40, 340, 360, 50, () =>
+            void Begin(Action mode)
             {
-                if (RememberNickname(nicknameInput.text)) play();
+                if (RememberNickname(nicknameInput.text)) mode();
                 else nicknameInput.ActivateInputField();
-            }, true);
+            }
+
+            first = ui.Button(panel, "싱글플레이", 40, 340, 360, 48, () => Begin(singleplayer), true);
             if (celestialMenu) MenuUiArt.Style((UnityEngine.UI.Button)first, primary: true);
-            matchupEntry = ui.Button(panel, "원소 상성표", 40, 404, 360, 43, showMatchups);
-            ui.Button(panel, "설정", 40, 458, 360, 43, settings);
-            ui.Button(panel, "게임 종료", 40, 512, 360, 43, () => Confirmation("게임을 종료할까요?", null, quit));
+            ui.Button(panel, "멀티플레이", 40, 396, 360, 48, () => Begin(multiplayer));
+            matchupEntry = ui.Button(panel, "원소 상성표", 40, 452, 360, 43, showMatchups);
+            ui.Button(panel, "설정", 40, 503, 360, 43, settings);
+            ui.Button(panel, "게임 종료", 40, 554, 360, 43, () => Confirmation("게임을 종료할까요?", null, quit));
         }
 
         private void LateUpdate()

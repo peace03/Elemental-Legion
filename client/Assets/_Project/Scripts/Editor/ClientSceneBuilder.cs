@@ -27,7 +27,6 @@ namespace ElementalLegion.Client.Editor
         public const string PrefabPath = "Assets/_Project/Prefabs/LegionClient.prefab";
         private const string InputPath = "Assets/_Project/Settings/Input/InputSystem_Actions.inputactions";
         private const string FontPath = "Assets/_Project/Settings/UI/LegionUiSDF.asset";
-        private static readonly Color Background = new Color(0.025f, 0.05f, 0.09f, 0.97f);
 
         [MenuItem("Elemental Legion/Create M1 Scene")]
         public static void Create()
@@ -38,7 +37,7 @@ namespace ElementalLegion.Client.Editor
             var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
             if (actions == null || data == null) throw new InvalidOperationException("공유 데이터/Input Actions가 없습니다.");
             Folder("Assets/_Project/Prefabs"); Folder("Assets/_Project/Materials"); Folder("Assets/_Project/Settings/UI");
-            TMP_FontAsset font = CreateFont();
+            CreateFont();
             Scene original = SceneManager.GetActiveScene();
             bool clean = true;
             for (int index = 0; index < SceneManager.sceneCount; index++) clean &= !SceneManager.GetSceneAt(index).isDirty;
@@ -63,9 +62,9 @@ namespace ElementalLegion.Client.Editor
                 cameraObject.transform.position = new Vector3(0, 48, -25);
                 cameraObject.transform.rotation = Quaternion.LookRotation(new Vector3(0, -48, 25));
                 var follow = cameraObject.GetComponent<LegionCamera>(); Set(follow, "view", camera);
-                ConnectionPanel panel = CreateUi(root.transform, actions, font);
+                CreateEventSystem(root.transform, actions);
                 Set(bootstrap, "gameData", data); Set(bootstrap, "input", input); Set(bootstrap, "presentation", presentation);
-                Set(bootstrap, "legionCamera", follow); Set(bootstrap, "panel", panel);
+                Set(bootstrap, "legionCamera", follow);
                 root.SetActive(true);
                 PrefabUtility.SaveAsPrefabAssetAndConnect(root, PrefabPath, InteractionMode.AutomatedAction);
                 EditorSceneManager.SaveScene(scene, ScenePath);
@@ -196,36 +195,10 @@ namespace ElementalLegion.Client.Editor
             return grid.transform;
         }
 
-        private static ConnectionPanel CreateUi(Transform parent, InputActionAsset actions, TMP_FontAsset font)
+        private static void CreateEventSystem(Transform parent, InputActionAsset actions)
         {
-            var canvasObject = new GameObject("ConnectionCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            canvasObject.transform.SetParent(parent, false);
-            canvasObject.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-            var scaler = canvasObject.GetComponent<CanvasScaler>(); scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280, 720); scaler.matchWidthOrHeight = 0.5f;
-            var card = new GameObject("ConnectionPanel", typeof(RectTransform), typeof(Image), typeof(ConnectionPanel)); card.transform.SetParent(canvasObject.transform, false);
-            RectTransform rect = card.GetComponent<RectTransform>(); rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1); rect.anchoredPosition = new Vector2(24, -24); rect.sizeDelta = new Vector2(440, 440);
-            card.GetComponent<Image>().color = Background;
-            Label("Title", "ELEMENTAL LEGION", card.transform, font, 28, new Vector2(24, -24), new Vector2(392, 42), new Color(0.25f, 0.9f, 1));
-            Label("Subtitle", "군단 이동", card.transform, font, 18, new Vector2(24, -68), new Vector2(392, 30), new Color(0.6f, 0.72f, 0.8f));
-            Label("HostLabel", "서버 주소", card.transform, font, 16, new Vector2(24, -112), new Vector2(392, 28), Color.white);
-            var hostObject = TMP_DefaultControls.CreateInputField(new TMP_DefaultControls.Resources()); hostObject.name = "ServerAddress"; hostObject.transform.SetParent(card.transform, false);
-            Place(hostObject, new Vector2(24, -144), new Vector2(392, 44)); var host = hostObject.GetComponent<TMP_InputField>(); host.text = "127.0.0.1"; host.characterLimit = 253;
-            Label("ElementLabel", "시작 원소", card.transform, font, 16, new Vector2(24, -202), new Vector2(392, 28), Color.white);
-            var dropdownObject = TMP_DefaultControls.CreateDropdown(new TMP_DefaultControls.Resources()); dropdownObject.name = "StartingElement"; dropdownObject.transform.SetParent(card.transform, false);
-            Place(dropdownObject, new Vector2(24, -234), new Vector2(392, 44)); var dropdown = dropdownObject.GetComponent<TMP_Dropdown>();
-            var data = new ElementalLegion.Shared.Data.GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json").text);
-            var rules = new ElementalLegion.Shared.Data.GameRules(data);
-            dropdown.ClearOptions(); dropdown.AddOptions(rules.StartingElements.Select(index => (string)data.Root["elements"][index]["displayName"]).ToList());
-            foreach (TMP_Text text in card.GetComponentsInChildren<TMP_Text>(true)) { text.font = font; if (text != card.transform.Find("Title").GetComponent<TMP_Text>()) text.fontSize = 18; text.enableAutoSizing = false; }
-            Button join = Button("Join", "접속", card.transform, font, new Vector2(24, -302), new Color(0.07f, 0.45f, 0.55f));
-            Button leave = Button("Leave", "연결 종료", card.transform, font, new Vector2(228, -302), new Color(0.12f, 0.2f, 0.27f)); leave.interactable = false;
-            TMP_Text status = Label("Status", "서버 주소와 시작 원소를 선택하세요.", card.transform, font, 17, new Vector2(24, -364), new Vector2(392, 64), new Color(0.7f, 0.83f, 0.9f));
-            var panel = card.GetComponent<ConnectionPanel>(); Set(panel, "host", host); Set(panel, "element", dropdown); Set(panel, "join", join); Set(panel, "leave", leave); Set(panel, "status", status);
             var eventObject = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule)); eventObject.transform.SetParent(parent, false);
-            var module = eventObject.GetComponent<InputSystemUIInputModule>();
-            ConfigureUiInput(module, actions);
-            return panel;
+            ConfigureUiInput(eventObject.GetComponent<InputSystemUIInputModule>(), actions);
         }
 
         /// <summary>Input Actions의 영속 하위 자산을 직접 연결해 임시 ScriptableObject 참조가 프리팹 저장에서 사라지는 것을 막는다.</summary>
@@ -242,24 +215,6 @@ namespace ElementalLegion.Client.Editor
             }
             EditorUtility.SetDirty(module);
         }
-
-        private static Button Button(string name, string label, Transform parent, TMP_FontAsset font, Vector2 position, Color color)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button)); go.transform.SetParent(parent, false);
-            Place(go, position, new Vector2(188, 46)); go.GetComponent<Image>().color = color;
-            var text = Label("Label", label, go.transform, font, 18, Vector2.zero, new Vector2(188, 46), Color.white); text.alignment = TextAlignmentOptions.Center;
-            return go.GetComponent<Button>();
-        }
-
-        private static TMP_Text Label(string name, string content, Transform parent, TMP_FontAsset font, int size, Vector2 position, Vector2 dimensions, Color color)
-        {
-            var go = new GameObject(name, typeof(RectTransform), typeof(TextMeshProUGUI)); go.transform.SetParent(parent, false); Place(go, position, dimensions);
-            var text = go.GetComponent<TextMeshProUGUI>(); text.font = font; text.fontSize = size; text.text = content; text.color = color; text.raycastTarget = false; text.enableAutoSizing = false;
-            return text;
-        }
-
-        private static void Place(GameObject go, Vector2 position, Vector2 size)
-        { var rect = go.GetComponent<RectTransform>(); rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0, 1); rect.anchoredPosition = position; rect.sizeDelta = size; }
 
         private static void Set(UnityEngine.Object target, string field, UnityEngine.Object value)
         { var serialized = new SerializedObject(target); serialized.FindProperty(field).objectReferenceValue = value; serialized.ApplyModifiedPropertiesWithoutUndo(); }

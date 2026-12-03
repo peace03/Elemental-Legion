@@ -171,7 +171,6 @@ namespace ElementalLegion.Client.Editor
                         if (bootstrap != null) bootstrap.enabled = false;
                     }
                     foreach (var component in client.GetComponentsInChildren<UnityEngine.Camera>(true)) component.enabled = false;
-                    client.GetComponentInChildren<ConnectionPanel>(true).gameObject.SetActive(false);
                     hud = client.GetComponentInChildren<CombatHud>(true);
                     if (mainSceneHud)
                     {
@@ -247,7 +246,7 @@ namespace ElementalLegion.Client.Editor
                     screen.Initialize(skin, 0, true);
                     switch (page)
                     {
-                        case "Title": screen.BuildTitle("별의씨앗_01", _ => { }, Nothing, Nothing, Nothing, Nothing, Nothing); break;
+                        case "Title": screen.BuildTitle("별의씨앗_01", _ => { }, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing); break;
                         case "Rooms":
                             screen.BuildRoomIndex(new[]
                             {

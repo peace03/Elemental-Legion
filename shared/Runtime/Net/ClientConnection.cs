@@ -8,6 +8,8 @@ using LiteNetLib;
 using LiteNetLib.Utils;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ElementalLegion.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ElementalLegion.Server")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ElementalLegion.Bots")]
 
 namespace ElementalLegion.Shared.Net
 {
@@ -24,6 +26,9 @@ namespace ElementalLegion.Shared.Net
         private UnitSnapshotAssembler units, migrationUnits;
         private NetPeer peer;
         private WebSocketClientTransport webSocket;
+        private LocalSingleplayerSession local;
+        private bool pumpingLocal;
+        private readonly NetDataReader localReader = new NetDataReader();
         private bool supportsChatReports;
         private readonly List<LobbyChatMessage> lobbyChat = new List<LobbyChatMessage>(M5Protocol.LobbyChatHistoryLimit);
         private LobbyChatMessage[] lobbyChatReplay;
@@ -91,6 +96,9 @@ namespace ElementalLegion.Shared.Net
         public byte[] IssuedAccountKey { get; private set; }
         public bool Resumed { get; private set; }
         public bool IsOnline => webSocket != null;
+        /// <summary>소켓 없이 프로세스 안의 로컬 세션에 연결된 경우에만 true다. UDP·WSS 연결에서는 항상 false다.</summary>
+        public bool IsSingleplayer => local != null;
+        internal LocalSingleplayerSession LocalSession => local;
         public bool CanReportChat => IsOnline && supportsChatReports;
         public bool DeferGameplay { get; set; }
         public long SentPayloadBytes { get; private set; }
@@ -172,9 +180,72 @@ namespace ElementalLegion.Shared.Net
             supportsChatReports = supportsReports;
         }
 
+        /// <summary>
+        /// 별도 서버 프로세스 없이 인프로세스 싱글플레이를 시작한다.
+        /// startImmediately가 false면 대기실(Lobby)로 들어가고, true면 대기실 없이 메인 전장에 바로 들어간다.
+        /// </summary>
+        public void ConnectSingleplayer(int element, string nickname = PlayerNickname.Default, bool startImmediately = false,
+            int initialAiCount = 1, bool openingEnabled = true)
+        {
+            BeginConnection();
+            if (!rules.StartingElements.Contains(element)) { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
+            if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
+            gameplay.AllowOverPopulationCap = true;
+            local = new LocalSingleplayerSession(rules, settings, element, nickname, startImmediately ? Math.Max(1, initialAiCount) : initialAiCount, openingEnabled);
+            if (startImmediately)
+            {
+                if (!local.StartImmediately()) { JoinFailure = JoinFailure.WorldFull; Disconnect(); return; }
+            }
+            else local.PublishLobby();
+            PumpLocal();
+        }
+
+        /// <summary>싱글플레이 중에만 원소핵을 더한다. 멀티플레이 연결에서는 항상 false다.</summary>
+        public bool TryApplySingleplayerCheatAddCores(int amount = 100)
+            => IsSingleplayer && State == ConnectionState.Connected && !IsMigrating && local.TryCheatAddCores(amount);
+
+        /// <summary>싱글플레이 중에만 모든 원소를 1기씩 1분대로 소환한다. 멀티플레이 연결에서는 항상 false다.</summary>
+        public bool TryApplySingleplayerCheatSpawnAllElementsSquad1(out int spawnedCount)
+        {
+            spawnedCount = 0;
+            return IsSingleplayer && State == ConnectionState.Connected && !IsMigrating && local.TryCheatSpawnAllElements(out spawnedCount);
+        }
+
+        private void PollLocal()
+        {
+            if (local == null) return;
+            if (local.Started)
+            {
+                if (DeferGameplay || deferred.Count > 0 || State != ConnectionState.Connected) local.SkipTime();
+                else local.Update();
+            }
+            PumpLocal();
+        }
+
+        /// <summary>로컬 세션이 만든 패킷을 UDP 수신과 같은 처리 경로로 넘긴다.</summary>
+        private void PumpLocal()
+        {
+            if (pumpingLocal) return;
+            pumpingLocal = true;
+            try
+            {
+                LocalSingleplayerSession session = local;
+                while (session != null && ReferenceEquals(local, session) && session.TryDequeue(out LocalSingleplayerSession.Packet packet))
+                {
+                    ReceivedPayloadBytes += packet.Data.Length;
+                    localReader.SetSource(packet.Data);
+                    ReceivePacket(localReader, packet.Channel, packet.Method);
+                }
+                if (session != null && ReferenceEquals(local, session) && session.Failure != null)
+                { string reason = session.Failure; Disconnect(); Error = reason; }
+            }
+            finally { pumpingLocal = false; }
+        }
+
         private void BeginConnection()
         {
             Disconnect();
+            gameplay.AllowOverPopulationCap = false;
             JoinFailure = JoinFailure.None;
             Defeated = Victorious = Resumed = false;
             FinalJourney=default;
@@ -203,6 +274,7 @@ namespace ElementalLegion.Shared.Net
                 if (deferred.Count > 0) return;
             }
             if (manager.IsRunning) manager.PollEvents(256);
+            PollLocal();
             if (webSocket != null)
             {
                 for (int i = 0; i < 256 && webSocket != null && webSocket.TryReceive(out byte[] packet); i++)
@@ -478,6 +550,13 @@ namespace ElementalLegion.Shared.Net
 
         private void Send(byte channel = 0)
         {
+            if (local != null)
+            {
+                SentPayloadBytes += writer.Length;
+                local.Receive(writer.CopyData());
+                PumpLocal();
+                return;
+            }
             if (webSocket != null)
             {
                 byte[] bytes = OnlineFrame.Wrap(HostGeneration, writer.CopyData());
@@ -489,6 +568,8 @@ namespace ElementalLegion.Shared.Net
 
         public void Disconnect()
         {
+            local?.Dispose();
+            local = null;
             webSocket?.Dispose();
             webSocket = null;
             peer = null;
@@ -504,7 +585,7 @@ namespace ElementalLegion.Shared.Net
             units = new UnitSnapshotAssembler(worldRules);
             visibilityFrames = new VisibilityFrameBuffer(worldRules);
             fog = new FogStateReplica(worldRules);
-            gameplay = new GameplayReplica(worldRules);
+            gameplay = new GameplayReplica(worldRules, local != null);
         }
 
         private void ResetSession(string error)

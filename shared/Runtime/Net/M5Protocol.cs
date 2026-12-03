@@ -8,7 +8,7 @@ using LiteNetLib.Utils;
 
 namespace ElementalLegion.Shared.Net
 {
-    public enum LobbyError : byte { NotHost = 1, NotReady, SpawnFailed, InvalidState, InvalidPacket, RoomFull, ColorTaken }
+    public enum LobbyError : byte { NotHost = 1, NotReady, SpawnFailed, InvalidState, InvalidPacket, RoomFull, ColorTaken, NotEnoughPlayers }
 
     /// <summary>대기실에 공개하는 시작 원소, 준비 상태와 소유 색이다.</summary>
     public readonly struct LobbyMember
@@ -354,7 +354,7 @@ namespace ElementalLegion.Shared.Net
             error = default;
             if (!HasKind(reader, PacketKind.LobbyError) || reader.AvailableBytes != 1) return false;
             error = (LobbyError)reader.GetByte();
-            return error >= LobbyError.NotHost && error <= LobbyError.ColorTaken;
+            return error >= LobbyError.NotHost && error <= LobbyError.NotEnoughPlayers;
         }
 
         public static void WriteDiscovery(NetDataWriter writer, uint nonce)

@@ -1,14 +1,16 @@
+using System;
+using System.Collections.Generic;
 using System.Security.Cryptography;
-using ElementalLegion.Shared.Net;
 
-namespace ElementalLegion.Server;
+namespace ElementalLegion.Shared.Net
+{
 
 /// <summary>경기 시작에 참여한 사람만 준비에 포함하며 월드 틱과 별도의 단조 시계를 사용한다.</summary>
 internal sealed class MatchOpening
 {
     internal const int PreparationMilliseconds = 30_000;
     internal const int ScheduleLeadMilliseconds = 750;
-    private readonly HashSet<int> waiting = [];
+    private readonly HashSet<int> waiting = new HashSet<int>();
     internal ulong Id { get; private set; }
     internal MatchOpeningPhase Phase { get; private set; }
     internal long Deadline { get; private set; }
@@ -18,7 +20,11 @@ internal sealed class MatchOpening
     internal void Begin(IEnumerable<int> humans, long now)
     {
         waiting.UnionWith(humans);
-        do { Id = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(sizeof(ulong))); } while (Id == 0);
+        using (var random = RandomNumberGenerator.Create())
+        {
+            var bytes = new byte[sizeof(ulong)];
+            do { random.GetBytes(bytes); Id = BitConverter.ToUInt64(bytes, 0); } while (Id == 0);
+        }
         Phase = MatchOpeningPhase.Preparing;
         Deadline = now + PreparationMilliseconds;
     }
@@ -49,4 +55,5 @@ internal sealed class MatchOpening
         Phase = MatchOpeningPhase.Finished;
         start = Deadline = 0;
     }
+}
 }

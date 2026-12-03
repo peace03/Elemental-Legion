@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using ElementalLegion.Shared.Data;
+using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using Newtonsoft.Json;
 
@@ -21,6 +22,11 @@ public sealed record WorldSave(
     [property: JsonProperty(Required = Required.Default, NullValueHandling = NullValueHandling.Ignore)] AiDifficulty[]? AiDifficulties = null)
 {
     public bool IsRoom => Title != null;
+
+    /// <summary>저장된 월드를 공유 월드 생성자로 복원한다. 구형 방은 저장된 방 종류로 승리 판정을 유지한다.</summary>
+    internal NetworkWorld ToNetworkWorld(GameRules rules, NetworkSettings settings, string scenario = "normal")
+        => new NetworkWorld(rules, settings, World, NextPlayerId, scenario, AiOwners, AiDifficulties,
+            legacyRoom: IsRoom && World.RoomPlayers == 0);
 }
 
 public interface IWorldStore

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Diagnostics;
 using ElementalLegion.Server;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using Xunit;
 
 namespace ElementalLegion.Tests;

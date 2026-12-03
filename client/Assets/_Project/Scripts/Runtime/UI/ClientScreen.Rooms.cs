@@ -26,6 +26,8 @@ namespace ElementalLegion.Client.UI
         private Button readyButton, startButton, openingButton;
         private TMP_Text openingCaption;
         internal Action<bool> LobbyOpeningRequested { get; set; }
+        /// <summary>싱글플레이 대기실이면 채팅과 준비 버튼을 숨기고 Ready 없이 시작할 수 있게 한다.</summary>
+        internal bool LobbySingleplayer { get; private set; }
         private LobbyState visibleLobby;
         private UnityEngine.UI.Image[] memberIcons;
         private Button[] elementChoices;
@@ -440,6 +442,15 @@ namespace ElementalLegion.Client.UI
 
         internal void ConfigureLobbyChat(int maxLength, Func<string, bool> send) => lobbyChat.Bind(maxLength, send);
 
+        /// <summary>싱글플레이 대기실 전용 설정이다. 혼자 하는 방에는 채팅이 없고 준비 단계도 없다.</summary>
+        internal void ConfigureLobbySingleplayer()
+        {
+            LobbySingleplayer = true;
+            lobbyChat.Hide();
+            readyButton.gameObject.SetActive(false);
+            first = startButton;
+        }
+
         internal void SetLobbyChat(IReadOnlyList<LobbyChatMessage> messages) => lobbyChat.SetHistory(messages);
 
         internal bool ConsumeLobbyChatCancel(bool escapePressed) => lobbyChat?.ConsumeCancel(escapePressed) == true;
@@ -555,14 +566,16 @@ namespace ElementalLegion.Client.UI
             startButton.gameObject.SetActive(host);
             addAiButton.interactable = !recovering && occupied < lobby.Capacity;
             removeAiButton.interactable = !recovering && lobby.AiCount > 0;
-            startButton.interactable = !recovering && allReady;
+            // 싱글플레이는 인원 부족을 서버 오류(NotEnoughPlayers)로 안내하므로 버튼을 막지 않는다.
+            startButton.interactable = !recovering && (allReady || LobbySingleplayer);
             openingButton.interactable = host && !recovering && LobbyOpeningRequested != null;
             openingCaption.text = lobby.OpeningEnabled ? "게임 시작 연출  켜짐" : "게임 시작 연출  꺼짐";
             MenuUiArt.Style(openingButton, selected: lobby.OpeningEnabled);
-            string summary = $"플레이어 {lobby.Members.Length}명 · AI {lobby.AiCount}명 · 시작 최소 {lobby.MinimumPlayers}명 · 모두 준비하면 시작할 수 있습니다. AI에는 남은 색이 자동 배정됩니다.";
+            string summary = LobbySingleplayer ? $"AI {lobby.AiCount}명 · AI를 포함해 2명 이상이면 바로 시작할 수 있습니다." : $"플레이어 {lobby.Members.Length}명 · AI {lobby.AiCount}명 · 시작 최소 {lobby.MinimumPlayers}명 · 모두 준비하면 시작할 수 있습니다. AI에는 남은 색이 자동 배정됩니다.";
             lobbyStatus.text = recovering ? "연결 복구 중…" : error switch
             {
                 LobbyError.NotHost => "방장만 대기실 설정을 변경하거나 게임을 시작할 수 있습니다.",
+                LobbyError.NotEnoughPlayers => "AI를 포함해 2명 이상이어야 시작할 수 있습니다.",
                 LobbyError.NotReady => "최소 인원과 준비 상태를 확인하세요.",
                 LobbyError.SpawnFailed => "모두가 시작할 자리를 확보하지 못했습니다.",
                 LobbyError.InvalidState => "대기실 상태가 바뀌었습니다.",

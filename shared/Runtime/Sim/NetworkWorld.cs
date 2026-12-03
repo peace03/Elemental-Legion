@@ -1,21 +1,24 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
-using ElementalLegion.Shared.Sim;
 
-namespace ElementalLegion.Server;
+namespace ElementalLegion.Shared.Sim
+{
 
 /// <summary>접속 소유자·출발점을 서버가 정하고 고정 틱 월드에 명령을 전달한다.</summary>
 public sealed class NetworkWorld
 {
     private readonly GameRules rules;
     private readonly NetworkSettings settings;
-    private readonly HashSet<int> connected = new();
+    private readonly HashSet<int> connected = new HashSet<int>();
     private readonly Predicate<int> ownerRemoved;
     private long nextOwner = 1;
-    private readonly int[]? m3Owners;
+    private readonly int[] m3Owners;
     private readonly bool m4Demo;
-    private readonly List<(int Owner, BotBrain Brain)> ai = new();
+    private readonly List<(int Owner, BotBrain Brain)> ai = new List<(int Owner, BotBrain Brain)>();
     private readonly bool aiMatch;
     private readonly bool legacyRoom;
     internal bool HasWinner => (rules.RoomPlayers > 0 || legacyRoom || aiMatch || ai.Count > 0) && World.PlayerCount == 1;
@@ -53,24 +56,19 @@ public sealed class NetworkWorld
             }
         }
         // 새 일반 전장마다 중립 위치를 다시 뽑는다. 복원 경로는 저장된 시드를 쓴다.
-        int seed = setup.MapLayoutVersion == 0 ? 1 : Random.Shared.Next(1, int.MaxValue);
+        int seed = setup.MapLayoutVersion == 0 ? 1 : NextSeed();
         World = new SimulationWorld(rules, setup, seed);
         if (m3Owners == null && !waitingRoom)
             World.EnableEcology(rules.RoomPlayers == 0 ? settings.MinBaseDistance : rules.RoomMinBaseDistance, legacyPlacement: m4Demo);
         ownerRemoved = owner => !World.TryGetView(owner, out _);
     }
 
-    internal NetworkWorld(GameRules rules, NetworkSettings settings, WorldSave saved, string scenario = "normal")
-        : this(rules, settings, saved.World, saved.NextPlayerId, scenario, saved.AiOwners, saved.AiDifficulties)
-    {
-        // 구형 방의 전장 규칙과 크기는 그대로 복원하고, 저장에 남은 방 종류를 승리 판정에 사용한다.
-        legacyRoom = saved.IsRoom && saved.World.RoomPlayers == 0;
-    }
-
     public NetworkWorld(GameRules rules, NetworkSettings settings, WorldCheckpoint checkpoint, int nextPlayerId,
-        string scenario = "normal", IReadOnlyList<int>? aiOwners = null, IReadOnlyList<AiDifficulty>? aiDifficulties = null)
+        string scenario = "normal", IReadOnlyList<int> aiOwners = null, IReadOnlyList<AiDifficulty> aiDifficulties = null, bool legacyRoom = false)
     {
-        ArgumentNullException.ThrowIfNull(rules);
+        if (rules == null) throw new ArgumentNullException(nameof(rules));
+        // 구형 방의 전장 규칙과 크기는 그대로 복원하고, 저장에 남은 방 종류를 승리 판정에 사용한다.
+        this.legacyRoom = legacyRoom;
         this.rules = rules.ForRoom(checkpoint.RoomPlayers, checkpoint.MapSize);
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         if (nextPlayerId < 1) throw new ArgumentOutOfRangeException(nameof(nextPlayerId));
@@ -88,6 +86,12 @@ public sealed class NetworkWorld
                 World.TryResumeGhost(owner);
                 ai.Add((owner, new BotBrain(this.rules, owner, playMatch: true, difficulty: aiDifficulties?[index] ?? AiDifficulty.Normal)));
             }
+    }
+
+    private static readonly Random SeedSource = new Random();
+    private static int NextSeed()
+    {
+        lock (SeedSource) return SeedSource.Next(1, int.MaxValue);
     }
 
     public bool TryResume(int owner)
@@ -134,7 +138,7 @@ public sealed class NetworkWorld
     private bool TryChooseDemoSpawn(out int slot, out Vector2 basePosition, out Vector2 legionPosition)
     {
         var offset = new Vector2(0, rules.BaseRadius + rules.SlotSpacing * (rules.StartUnitCount + 1));
-        for (slot = 0; slot < m3Owners!.Length; slot++)
+        for (slot = 0; slot < m3Owners.Length; slot++)
         {
             if (World.TryGetView(m3Owners[slot], out _)) continue;
             basePosition = BasePosition(slot);
@@ -163,7 +167,7 @@ public sealed class NetworkWorld
         ? World.TryEnqueue(playerId, SimCommand.Move(sequence, direction)) : CommandAdmission.UnknownPlayer;
     public CommandAdmission Command(int playerId,SimCommand command)=>connected.Contains(playerId)?World.TryEnqueue(playerId,command):CommandAdmission.UnknownPlayer;
 
-    internal JoinFailure AddAiOpponents(int count, int humanElement, IReadOnlyList<AiDifficulty>? difficulties = null, IReadOnlyList<int>? colorIds = null)
+    internal JoinFailure AddAiOpponents(int count, int humanElement, IReadOnlyList<AiDifficulty> difficulties = null, IReadOnlyList<int> colorIds = null)
     {
         ValidateAiDifficulties(count, difficulties);
         if (colorIds != null && (colorIds.Count != count || colorIds.Any(color => !PlayerPalette.IsValid(color)) ||
@@ -181,10 +185,10 @@ public sealed class NetworkWorld
         return JoinFailure.None;
     }
 
-    internal int[]? CaptureAiOwners() => ai.Count == 0 ? null : ai.Select(bot => bot.Owner).ToArray();
-    internal AiDifficulty[]? CaptureAiDifficulties() => ai.Count == 0 ? null : ai.Select(bot => bot.Brain.Difficulty).ToArray();
+    internal int[] CaptureAiOwners() => ai.Count == 0 ? null : ai.Select(bot => bot.Owner).ToArray();
+    internal AiDifficulty[] CaptureAiDifficulties() => ai.Count == 0 ? null : ai.Select(bot => bot.Brain.Difficulty).ToArray();
 
-    private static void ValidateAiDifficulties(int count, IReadOnlyList<AiDifficulty>? difficulties)
+    private static void ValidateAiDifficulties(int count, IReadOnlyList<AiDifficulty> difficulties)
     {
         if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
         if (difficulties == null) return;
@@ -250,4 +254,5 @@ public sealed class NetworkWorld
         World.Step();
         connected.RemoveWhere(ownerRemoved);
     }
+}
 }
