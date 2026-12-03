@@ -42,6 +42,7 @@ Shader "ElementalLegion/ElementBody"
         _WaterLensDepth("물방울 렌즈 뒤 배경 거리(반지름 배수)",Range(.5,12))=3
         _BacklightAlbedoMix("역광에 원소 색을 섞는 비율",Range(0,1))=0
         _CrystalSigma("결정 파장별 흡수 계수 (RGB, 0이면 주 색에서 계산)",Vector)=(0,0,0,0)
+        _LensStrength("중력 렌즈 배경 왜곡 세기(0이면 끔)",Range(0,1.5))=1
     }
     SubShader
     {
@@ -103,6 +104,7 @@ Shader "ElementalLegion/ElementBody"
                 float4 _GroundContactBand;
                 float _BacklightAlbedoMix;
                 float4 _CrystalSigma;
+                float _LensStrength;
             CBUFFER_END
             UNITY_INSTANCING_BUFFER_START(UnitBodyActions)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _UnitBodyAction)
@@ -142,9 +144,9 @@ Shader "ElementalLegion/ElementBody"
             static const float LightPhotosphereRadiusOS=.28;
             static const float DarkCoreRadiusOS=.19;
             static const float GravityHorizonRadiusOS=.1739;   // 그림자 반경 2.598rs × 1.004, rs = .0667m
-            static const float LightSpikeLengthOS=.60;
-            // 전투 줌에서 가는 판·관이 1px 아래로 가늘어져 점으로 끊기지 않게 지키는 최소 화면 반폭(px). 표현값이다.
-            static const float LightSpikeMinPixels=1.1;
+            static const float GravityBakePitch=1.09066;       // 중력 메시를 구운 카메라 고도 atan2(48, 25) = 62.49°(element_gravity_disk.py)
+            // 전투 줌에서 가는 리본·관이 1px 아래로 가늘어져 점으로 끊기지 않게 지키는 최소 화면 반폭(px). 표현값이다.
+            static const float LightRibbonMinPixels=.9;
             static const float DarkFilamentMinPixels=1.8;
             // 무중력 물방울의 표면장력 진동(Rayleigh 1879, Lamb 1932): 구면조화 l=2(타원↔구)·l=3(배 모양) 모드의 반지름 변위.
             // 고유진동수 ω_l ∝ sqrt(l(l-1)(l+2)) → ω3/ω2≈1.94, 점성 감쇠 시간 τ_l ∝ 1/((l-1)(2l+1)) → τ3/τ2≈0.36.
@@ -250,8 +252,23 @@ Shader "ElementalLegion/ElementBody"
                         displacement=p*.015*sin(clock*1.1)+input.normalOS*.012*smoke;
                     }
                     else if(input.color.r<.7)
-                        // 필라멘트: 가닥마다 다른 위상으로 천천히 표류한다(끝으로 갈수록 크게).
-                        displacement=.008*saturate(input.uv.x)*float3(sin(clock*.9+phase),sin(clock*.7+phase*1.3),cos(clock*.8+phase));
+                    {
+                        // 필라멘트(Phase 2 3차): 뿌리(핵 표면 반경 .17)는 공허 핵에 고정하고, 바깥 가지는 진행파로 3D 공간에서
+                        // 물결치며 휜다(끝 최대 .11m, 진폭 ∝ 바깥 비율^1.35). 위상·진폭을 정점색 G(가닥별 위상) 대신 정지 위치
+                        // (핵에서 본 방향·반경)의 연속 함수로 계산한다. 방향마다 위상이 달라 가닥마다 따로 흔들리면서,
+                        // 곁가지·이음 가닥이 붙는 지점은 주 가닥과 같은 변위를 받아 떨어져 나가지 않는다.
+                        float radius=length(p);
+                        float3 d=p/max(radius,1e-4);
+                        float outward=saturate((radius-.17)/.43);
+                        float wave=outward*5.0-clock*2.1;
+                        float3 strand=unitPhase+float3(dot(d,float3(2.9,-1.3,1.7)),dot(d,float3(-1.1,2.6,2.2)),dot(d,float3(1.9,1.5,-2.8)));
+                        float3 sway=float3(.060*sin(wave+strand.x)+.028*sin(wave*1.9-clock*.7+strand.y*1.6),
+                            .045*sin(wave*1.3+strand.y)+.022*sin(wave*2.6-clock*1.1+strand.z*1.4),
+                            .060*sin(wave+strand.z+1.7)+.028*sin(wave*1.7-clock*.9+strand.x*1.8));
+                        // 바깥 방향으로 늘었다 줄었다 하는 성분은 줄이고 수직·접선 흔들림을 남긴다.
+                        sway-=d*dot(sway,d)*.75;
+                        displacement=pow(outward,1.35)*sway*min(1,.11/max(length(sway),1e-4));
+                    }
                 }
                 else if(_Element==12 && _BodyRealism>0 && input.color.r>.5)
                 {
@@ -262,7 +279,7 @@ Shader "ElementalLegion/ElementBody"
                         +float3(0,.006*sin(clock*1.9+phase),0);
                 }
                 else if(_Element==7 && _BodyRealism>0 && input.color.r>.8 && input.color.r<.9)
-                    // 홍염 아치: 공격 때 광구에서 더 높이 솟는다(발은 그대로).
+                    // 궤도 리본: 공격 때 광구에서 더 바깥으로 풀려 나간다.
                     displacement=p*(.7*output.action.x*saturate(length(p)/LightPhotosphereRadiusOS-1));
                 // CPU 표시 반경과 메시 bounds가 예약한 0.18을 넘지 않는다.
                 displacement*=_DeformationStrength;
@@ -290,6 +307,15 @@ Shader "ElementalLegion/ElementBody"
                     // 물체 y축으로 돌려 -z가 항상 카메라 쪽 수평 방향을 향하게 한다(유닛 회전과 무관).
                     float3 cameraOS=TransformWorldToObject(_WorldSpaceCameraPos);
                     float2 h=cameraOS.xz/max(length(cameraOS.xz),1e-4);
+                    if(_Element==11)
+                    {
+                        // 중력은 고도도 고정한다: 메시는 62.5° 시점으로 구웠으므로 최대 줌(34°)처럼 카메라가 눕으면
+                        // 구운 틀(카메라가 -z 쪽)의 x축으로 (실제 고도 - 62.5°)만큼 먼저 돌린 뒤 yaw를 맞춘다.
+                        float tiltAngle=atan2(cameraOS.y,max(length(cameraOS.xz),1e-4))-GravityBakePitch;
+                        float sine,cosine;sincos(tiltAngle,sine,cosine);
+                        float2x2 tilt=float2x2(cosine,-sine,sine,cosine);
+                        p.yz=mul(tilt,p.yz);normalOS.yz=mul(tilt,normalOS.yz);tangentOS.yz=mul(tilt,tangentOS.yz);
+                    }
                     float2x2 face=float2x2(-h.y,-h.x,h.x,-h.y);   // (x,z) → (-h.y·x - h.x·z, h.x·x - h.y·z)
                     p.xz=mul(face,p.xz);normalOS.xz=mul(face,normalOS.xz);tangentOS.xz=mul(face,tangentOS.xz);
                 }
@@ -393,7 +419,19 @@ Shader "ElementalLegion/ElementBody"
                 if(_Element==2 && _BodyRealism>0)
                     output.world+=UNITY_ACCESS_INSTANCED_PROP(UnitBodyActions,_UnitBodyLag).xyz
                         *(saturate(input.uv2.x)*saturate(input.uv2.x)*(.72+.38*input.uv2.y));
+                // 물체 배율: 이동·공격 변형은 축마다 배율이 다르다(이동 중 빛은 가로 X가 줄고 깊이 Z가 는다).
+                // 빛(7)·암흑물질(10)·중력(11)은 중심 구 반지름과 화면을 향한 판·리본 크기를 세 축 중 가장 큰 배율로 잡아
+                // 이동·공격 중에도 코로나 판이 늘어난 광구 안으로 삼켜지지 않고 늘 광구 바깥·앞쪽에 남는다(2차 반려 수정).
+                // 빛은 가장 작은 축 / 가장 큰 축 비율도 넘겨 코로나 안쪽 가장자리를 눌린 광구 윤곽에 맞춘다(사이에 어두운 틈이 없다).
                 float objectScale=length(TransformObjectToWorldDir(float3(1,0,0),false));
+                float scaleRatio=1;
+                if(_Element==7 || _Element==10 || _Element==11)
+                {
+                    float3 axisScale=float3(objectScale,length(TransformObjectToWorldDir(float3(0,1,0),false)),
+                        length(TransformObjectToWorldDir(float3(0,0,1),false)));
+                    objectScale=max(axisScale.x,max(axisScale.y,axisScale.z));
+                    scaleRatio=min(axisScale.x,min(axisScale.y,axisScale.z))/max(objectScale,1e-5);
+                }
                 float3 originWS=TransformObjectToWorld(float3(0,0,0));
                 if(_Element==10 && _BodyRealism>0 && input.color.r>.4 && input.color.r<.7)
                 {
@@ -401,35 +439,28 @@ Shader "ElementalLegion/ElementBody"
                     // 단면 가장자리는 픽셀 단계가 시선 각으로 녹이므로 부풀려도 연기 띠로 보이고 1px 점으로 끊기지 않는다.
                     float4 centerCS=TransformWorldToHClip(originWS);
                     float pixelsPerMeter=_ScreenParams.y*.5*abs(UNITY_MATRIX_P[1][1])/max(centerCS.w,1e-3);
-                    output.world+=TransformObjectToWorldDir(normalOS)*max(0,DarkFilamentMinPixels/pixelsPerMeter-input.uv3.y*objectScale);
+                    // 최소·전투 줌(디테일 0)에서는 최소 반폭을 1.3배로 넓혀 검은 우주 배경에서 띠가 묻히지 않는다(Phase 2 3차).
+                    // 1.65배는 가닥 사이 틈이 메워져 꽉 찬 고리로 뭉쳤다. 밝기·알파 보정(1.65배)은 픽셀 단계가 맡는다.
+                    float minimumPixels=DarkFilamentMinPixels*lerp(1.3,1.0,saturate(_LegionElementDetail));
+                    output.world+=TransformObjectToWorldDir(normalOS)*max(0,minimumPixels/pixelsPerMeter-input.uv3.y*objectScale);
                 }
-                bool spike=_Element==7 && input.color.r>.9;
-                if(spike)
+                bool corona=_Element==7 && input.color.r>.9;
+                if(corona)
+                    // 빛 코로나 판: 물체 xy 평면의 정사각 판을 화면 평면으로 펼친다(물체 회전과 무관, 광구 앞쪽).
+                    output.world=originWS+SafeNormalize(_WorldSpaceCameraPos-originWS)*LightPhotosphereRadiusOS*objectScale
+                        +(UNITY_MATRIX_V[0].xyz*input.positionOS.x+UNITY_MATRIX_V[1].xyz*input.positionOS.y)*objectScale;
+                else if(_Element==7 && _BodyRealism>0 && input.color.r>.8)
                 {
-                    // 빛 회절 스파이크·코로나: 물체 xy 평면의 판을 화면 평면으로 펼친다(물체 회전과 무관, 광구 앞쪽).
-                    // 화면 길이 상한으로 근접에서 화면을 덮지 않게 한다(72px 또는 광구 반지름의 1.6배 중 큰 값). 공격 때 길게 늘어난다.
-                    float3 right=UNITY_MATRIX_V[0].xyz,up=UNITY_MATRIX_V[1].xyz;
-                    float3 toCamera=SafeNormalize(_WorldSpaceCameraPos-originWS);
+                    // 빛 궤도 리본: 정점 = 중심선 + 법선 × 반폭(UV3.x) × (2·UV.y - 1). 중심선을 되찾아 시선에 수직인 띠로 다시 편다.
+                    // 어느 줌·각도에서도 폭이 보이고, 화면 반폭이 최소 픽셀보다 가늘면 넓혀 최소 줌에서도 끊긴 점이 되지 않는다.
+                    float across=input.uv.y*2-1;
+                    float3 centerWS=TransformObjectToWorld(p-normalOS*across*input.uv3.x);
+                    float3 alongWS=SafeNormalize(TransformObjectToWorldDir(tangentOS.xyz,false));
+                    float3 sideWS=SafeNormalize(cross(alongWS,SafeNormalize(_WorldSpaceCameraPos-centerWS)));
                     float4 centerCS=TransformWorldToHClip(originWS);
                     float pixelsPerMeter=_ScreenParams.y*.5*abs(UNITY_MATRIX_P[1][1])/max(centerCS.w,1e-3);
-                    float lengthPixels=LightSpikeLengthOS*objectScale*pixelsPerMeter;
-                    float sunPixels=LightPhotosphereRadiusOS*objectScale*pixelsPerMeter;
-                    // 상한 2.2배: 근접(LOD0)에서도 빛살이 코로나(광구의 약 1.6배) 바깥으로 뻗어 나온다.
-                    float cap=min(1,max(72,2.2*sunPixels)/max(lengthPixels,1e-3));
-                    // 코로나 판(B 1)은 광구와 같은 배율로 둔다(상한·공격 늘어남은 스파이크만).
-                    float stretch=(input.color.b>.5?1:(1+.55*output.action.x)*cap)*objectScale;
-                    float2 plate=input.positionOS.xy;
-                    if(input.color.b<.5)
-                    {
-                        // 빛살 판(G = 판 번호/3, 방향 90°+60°·번호): 화면 반폭을 최소 픽셀 이상으로 넓혀 전투 줌에서도 끊기지 않는 선이 된다.
-                        float angle=radians(90+60*round(input.color.g*3));
-                        float2 along=float2(cos(angle),sin(angle)),side=float2(-along.y,along.x);
-                        float a=dot(plate,along),w=dot(plate,side);
-                        float minimum=LightSpikeMinPixels/max(stretch*pixelsPerMeter,1e-4)*(1-.45*saturate(abs(a)/LightSpikeLengthOS));
-                        plate=along*a+side*(w<0?-1:1)*max(abs(w),minimum);
-                    }
-                    output.world=originWS+toCamera*LightPhotosphereRadiusOS*objectScale
-                        +(right*plate.x+up*plate.y)*stretch;
+                    float minimum=LightRibbonMinPixels/pixelsPerMeter*saturate(input.uv3.x/.004);
+                    output.world=centerWS+sideWS*across*max(input.uv3.x*objectScale,minimum);
                 }
                 output.positionCS=TransformWorldToHClip(output.world);
                 output.droplet=0;
@@ -443,7 +474,7 @@ Shader "ElementalLegion/ElementBody"
                     output.droplet=float4(originWS,DarkCoreRadiusOS*objectScale);
                 else if(_Element==11)
                     output.droplet=float4(originWS,GravityHorizonRadiusOS*objectScale);
-                output.normal=spike?SafeNormalize(_WorldSpaceCameraPos-output.world):TransformObjectToWorldNormal(normalOS);
+                output.normal=corona?SafeNormalize(_WorldSpaceCameraPos-output.world):TransformObjectToWorldNormal(normalOS);
                 output.tangent=half4(TransformObjectToWorldDir(tangentOS.xyz,false),tangentOS.w*GetOddNegativeScale());
                 output.uv=input.uv;output.detail=input.color;
                 output.crystalAxis=0;output.elementData=0;
@@ -458,7 +489,7 @@ Shader "ElementalLegion/ElementBody"
                     output.elementData=float3(input.uv2,0);
                 }
                 else if(_Element==6 || _Element==7 || _Element==9 || _Element==10 || _Element==11 || _Element==12 || _Element==13)
-                    output.elementData=float3(unitPhase,0,0);
+                    output.elementData=float3(unitPhase,_Element==7?scaleRatio:0,0);
                 output.fog=ComputeFogFactor(output.positionCS.z);
                 return output;
             }

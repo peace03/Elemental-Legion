@@ -449,47 +449,51 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
     }
     else if (_Element == 9)
     {
-        // 붕괴: 탄화 현무암과 검붉은 녹(rust_coarse_01)의 파쇄암이 중앙 우라늄 핵을 감싼다.
+        // 붕괴: 두껍고 각진 탄화 현무암 파쇄암이 깊은 균열 속 우라늄 핵을 감싼다(시안 "DECAY — Deep Fracture Glow").
         // part=COLOR.r(핵 .95 / 파쇄암 .2 / 파편 .4).
-        // COLOR.b=균열 근접도: 안쪽 균열벽·핵을 마주보는 면 .6~1, 바깥 껍질은 열린 균열에 가까울수록 .15~.4.
+        // COLOR.b=균열 근접도: 안쪽 균열벽·핵을 마주보는 면 .6~1, 바깥 껍질은 균열 가장자리 .25 → 멀어질수록 0.
+        // 빛은 깊은 틈에만 있다: 핵 중심 순백-백녹 → 안쪽 벽 네온 라임 → 짙은 에메랄드(#0A8A24) 반사광 → 어두운 암석.
+        // 바깥 껍질에는 무늬 선을 그리지 않고 균열 모서리에만 아주 약한 에메랄드 반사광을 둔다(Phase 2 반려 수정).
         float unitPhase = input.elementData.x;
         // 정점 단계의 핵 고동과 같은 주파수로 숨 쉬고, 핵분열의 잔떨림을 얹는다.
         float fission = .9 + .12 * sin(time * 2.4 + unitPhase) + .05 * sin(time * 11.3 + unitPhase * 3) * sin(time * 4.7);
+        const float3 whiteGreen = float3(1.9, 2.8, 1.7);
+        const float3 emerald = float3(.0030, .254, .0168);   // #0A8A24 (선형)
+        float3 lime = secondary * 1.6;
         if (part > .75)
         {
             b.albedo = 0;
-            // 핵 가장자리는 재질의 발광색, 중심은 그 색에 백열을 더한 값이다. 비율 보존 상한 3.0으로 황록 채도를 지킨다.
-            b.emission = ClampHuePreserving(lerp(secondary * 2.5, secondary * 2.5 + float3(1.55, .8, 1.12), pow(facing, 2.2))
+            // 가장자리는 네온 라임, 시선을 마주보는 중심은 눈부신 백녹. 비율 보존 상한 3.0으로 녹색 기운을 지킨다.
+            b.emission = ClampHuePreserving(lerp(lime * 1.3, whiteGreen, pow(facing, 1.4))
                 * fission * _EmissionStrength * (1 + .4 * pulse), 3.0);
             b.roughness = .9;
         }
         else
         {
             float corrosion = smoothstep(.42, .64, DecayFbm(p * 4.2 + input.detail.y * 7));
-            // 알베도 하한 .06: 무발광 바깥면이 칠흑 구멍이 되지 않고 어두운 녹슨 암석으로 읽힌다.
-            b.albedo = max(lerp(grain * float3(.8, .76, .72), surface * float3(3.4, .95, .55), corrosion) * primary, .06);
-            b.roughness = clamp(lerp(.62, .92, corrosion) + .2 * (mapRoughness - .8), .45, .97);
+            // 암회색 탄화 현무암 톤을 지킨다. 녹 무늬는 조금만 섞고, 알베도 하한으로 칠흑 구멍이 되지 않게 한다.
+            // 공용 키라이트를 받으므로 알베도를 낮춰 어두운 탄화 현무암(선형 약 .04~.10)으로 둔다.
+            // 2차 반려 수정: 시안보다 약간 밝게 뜨던 암회색을 소폭 눌렀다(알베도 ×.8, 하한 .025 → .016).
+            b.albedo = max(lerp(grain * float3(.24, .23, .228), surface * float3(.88, .36, .22), corrosion * .55) * primary, .016);
+            b.roughness = clamp(lerp(.66, .95, corrosion) + .25 * (mapRoughness - .8), .5, .98);
             float shell = saturate(input.detail.z);
-            // 안쪽 균열벽(B ≥ .5)만 넓게 스미는 빛을 낸다.
-            float seep = step(.5, shell) * pow(shell, 1.5);
-            float mottle = .3 + 1.1 * DecayNoise(p * 19 + 2.7);
-            // 바깥 껍질 균열망: 값 노이즈 .5 등치선이 머리카락 같은 그물이 된다. 전투 줌 1옥타브, 근접 2옥타브.
-            float detail = saturate(_LegionElementDetail);
-            // 값 노이즈는 .5 근처에 몰려 있어 선폭을 넓히면 면 전체가 번지므로 반폭을 .012 이하로 둔다.
-            float3 q = p * 7.0 + input.detail.y * 3.1;
-            float n1 = DecayNoise(q) - .5;
-            float net = BodyLine(abs(n1), .012, fwidth(n1));
-            [branch] if (detail > .01)
-            {
-                float n2 = DecayNoise(q * 2.35 + 11.3) - .5;
-                net = max(net, BodyLine(abs(n2), .009, fwidth(n2)) * .75 * detail);
-            }
+            float mottle = .75 + .5 * DecayNoise(p * 19 + 2.7);
             // 핵 고동이 안에서 밖으로 최대 0.3초 늦게 번진다.
             float lagged = time - .3 * _Flow * saturate(length(p) / .6);
             float echo = .9 + .12 * sin(lagged * 2.4 + unitPhase) + .05 * sin(lagged * 11.3 + unitPhase * 3) * sin(lagged * 4.7);
-            float crackGain = lerp(.6, 1.2, saturate(shell / .4)) * (1 - step(.5, shell));
-            b.emission = ClampHuePreserving(secondary * (1.75 * seep * mottle * fission + net * crackGain * echo)
-                * _EmissionStrength * (1 + .5 * pulse), 3.0);
+            float3 glow;
+            if (shell >= .5)
+            {
+                // 안쪽 균열벽: depth 0(바깥 모서리) → 1(핵 쪽 깊은 곳). 핵에서 멀어질수록 급격히 어두워진다.
+                float depth = saturate((shell - .6) / .4);
+                float3 wall = lerp(emerald * .55, lime, smoothstep(.20, .70, depth));
+                wall = lerp(wall, whiteGreen, smoothstep(.85, 1.0, depth));
+                glow = wall * (.30 + .70 * pow(depth, 1.5)) * mottle * echo;
+            }
+            else
+                // 바깥 껍질: 균열 바로 옆(B .18~.25)에만 짙은 에메랄드 반사광. 나머지는 발광 0.
+                glow = emerald * .25 * smoothstep(.18, .25, shell) * echo;
+            b.emission = ClampHuePreserving(glow * _EmissionStrength * (1 + .5 * pulse), 3.0);
         }
     }
     else if (_Element == 10)

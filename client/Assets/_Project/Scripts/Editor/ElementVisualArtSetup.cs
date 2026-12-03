@@ -100,7 +100,8 @@ namespace ElementalLegion.Client.Editor
                 serialized.FindProperty("bodyParticleCount").intValue = style switch { 0 => 14, 1 or 3 => 24, 2 => 7, 6 or 9 => 12, 13 => 10, _ => 8 };
                 Set(serialized, "deformationPadding", .18f);
                 // 3D 회오리(2)는 늘이면 깔때기가 납작해지므로 거의 늘이지 않고 상단 지연으로 이동을 보여 준다.
-                Set(serialized, "movementStretch",style==2?.2f:style==1||style==3||style==7?1.15f:.65f);
+                // 빛(7)도 .2: 1.15면 가로가 .46배로 눌려 광구가 납작해지고 코로나·궤도 리본이 찌그러졌다(2차 반려 수정 8.7절).
+                Set(serialized, "movementStretch",style==2||style==7?.2f:style==1||style==3?1.15f:.65f);
                 Set(serialized, "particleTrailLength",style==0||style==1||style==3||style==7?1.5f:.55f);
                 Set(serialized, "bodyParticleSize", style switch { 1 => 1.45f, 2 => 1, 3 => 1.5f, 7 => .5f, 9 => .8f, 13 => .9f, _ => .85f });
                 Set(serialized, "bodyParticleOpacity", style switch { 0 => .9f, 1 => .94f, 2 => .45f, 3 => .94f, 9 => .6f, 13 => .85f, _ => .7f });
@@ -332,11 +333,22 @@ namespace ElementalLegion.Client.Editor
         // Phase 2 3D 본체(Docs/Plans/2026-12-02-elements-aaa-visual-overhaul.md 3.3~3.9). 살아 있는 본체 재질만 바꾼다.
         // 물: 청록 #0E8FA3. 대지: 무발광 층리 대지섬을 공용 키라이트로 세우고 역광에 흙색을 섞는다.
         // 자기장: 불투명 크롬(금속성 1·거칠기 .2) + 공용 키라이트. 빛·암흑물질·중력은 셰이더가 직접 빛을 계산해 값을 바꾸지 않는다.
+        // 붕괴(반려 수정 8.6절): 바깥 탄화 현무암이 납작한 회색 판이 아니라 입체 암석으로 보이게 공용 키라이트와 노멀을 키운다.
         private static void ConfigurePhaseTwoLiveBody(int style)
         {
-            if(style!=0&&style!=5&&style!=12)return;
-            Material material=LiveBodyMaterial(style==0?"waterLiveBody":style==5?"earthLiveBody":"magnetismLiveBody");
-            if(style==0)
+            if(style!=0&&style!=5&&style!=9&&style!=12)return;
+            Material material=LiveBodyMaterial(style switch{0=>"waterLiveBody",5=>"earthLiveBody",9=>"decayLiveBody",_=>"magnetismLiveBody"});
+            if(style==9)
+            {
+                // 고른 보조광(.2)은 키라이트 명암을 지워 회색 판처럼 보이게 해 낮춘다(1단계 값 .2를 덮어쓴다).
+                // 2차 반려 수정: 시안보다 약간 밝게 뜨던 암회색을 소폭 눌러 균열 발광 대비를 살린다
+                // (보조광 .1 → .08, 환경 보조광 .14 → .11, 키라이트 1.3 유지로 밝은 면 명암은 지킨다).
+                material.SetFloat("_KeyLightGain",1.3f);
+                material.SetFloat("_ReadabilityFill",.08f);
+                material.SetFloat("_AmbientFill",.11f);
+                material.SetFloat("_NormalStrength",1.5f);
+            }
+            else if(style==0)
                 material.SetColor("_BaseColor",new Color(.055f,.561f,.639f));
             else if(style==5)
             {
