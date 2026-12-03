@@ -1,4 +1,6 @@
-"""붕괴 원소 본체: 중앙 우라늄 핵 + 갈라진 파쇄암 8조각 + 부유 파편 5개를 LOD0/LOD1 FBX로 만든다.
+"""붕괴 원소 본체: 중앙 우라늄 핵 + 갈라진 파쇄암 8조각 + 부유 파편 6개를 LOD0/LOD1 FBX로 만든다.
+(Phase 2 반려 수정 8.6절: 시안 "DECAY — Deep Fracture Glow"처럼 두껍고 각진 탄화 현무암 덩어리가 대부분을 차지하고,
+깊은 균열 틈으로만 백녹 핵이 보이게 했다. 개방각을 줄이고 조각을 두껍고 거칠게, 파편을 크기·거리 비대칭으로 바꿨다.)
 
 실행: blender --background --factory-startup --python Tools/Art/element_decay_fracture.py -- <출력 폴더>
 
@@ -6,15 +8,16 @@
 - 아래 값의 "Unity 좌표"는 Unity가 가져온 뒤의 오브젝트 공간이다(셰이더에서 축을 뒤집지 않는다).
   전제: ModelImporter.bakeAxisConversion = true(다른 원소 본체 FBX와 동일). 이때 Unity = 제작 좌표 (x, y, -z).
   Unity 6000.6.0f1 가져오기로 확인. false로 두면 방향·피벗의 X/Z가 정점과 반대가 된다.
-- 형태: 세계 +Y(위) 축의 방사형 파쇄 정동. 위쪽 네 조각이 바깥 경첩을 중심으로 17~23° 바깥으로 벌어져
-  어떤 yaw에서든 게임 카메라(62.5° 내려다봄)에서 중앙 핵의 약 30~45%가 드러난다.
+- 형태: 세계 +Y(위) 축의 방사형 파쇄 정동. 위쪽 네 조각이 바깥 경첩을 중심으로 OPEN_DEG만큼 바깥으로 벌어져
+  어떤 yaw에서든 게임 카메라(62.5° 내려다봄)에서 중앙 핵 원판의 25% 이상이 깊은 틈으로 드러난다(실행 끝의 점검 출력).
 - Col(LINEAR): R = 부위(0.95 핵, 0.20 주 파쇄암, 0.40 부유 파편), G = 조각별 위상(0~1),
-  B = 균열 근접도(핵을 마주보는 면 1, 안쪽 균열벽 0.6~1, 바깥 껍질은 균열 가장자리 0.40 → 멀어질수록 0.15,
-  파편은 핵을 향한 면 ≤ 0.5), A = 1.
+  B = 균열 근접도(핵을 마주보는 면 1, 안쪽 균열벽 0.6~1, 바깥 껍질은 균열 가장자리 0.25 → 멀어질수록 0,
+  파편은 핵을 향한 면 ≤ 0.25), A = 1. 셰이더는 바깥 껍질(B < 0.5)에 균열 모서리 반사광만 아주 약하게 준다.
 - UVMap(TEXCOORD0): 면 법선 축 상자 투영(타일 배율 1.6/m).
 - UV2(TEXCOORD1): 조각 피벗 (px*0.5+0.5, py*0.5+0.5). 핵은 (0.5, 0.5).
 - UV3(TEXCOORD2): u = pz*0.5+0.5, v = 모션 진폭(핵 0, 주 조각 0.5~0.8, 파편 1).
 - 크기: 원점(핵 중심), 최대 반경 0.63m.
+- 삼각형: LOD1 ≤ 600, LOD0 ≤ 2,400.
 """
 import math
 import random
@@ -29,10 +32,12 @@ SEED = 235
 TARGET_RADIUS = 0.63
 UNITY_Z = -1.0  # bakeAxisConversion=true인 Unity 가져오기는 제작 좌표의 Z를 뒤집는다.
 CORE, SHARD, DEBRIS = 0.95, 0.20, 0.40
-SHELL_R, INNER_R, CORE_R, HALF_GAP, PUSH = 0.42, 0.17, 0.18, 0.044, 0.078
-OPEN_DEG = (17.0, 23.0)   # 위쪽 조각이 바깥으로 벌어지는 각도 범위
-HINGE_Y = 0.25            # 경첩 높이(제작 단위). 높을수록 개방부가 좁다. 0.25에서 게임 카메라 핵 노출 약 30~45%
-CRACK_FADE = 0.10         # 바깥 껍질 B가 균열 가장자리 0.40에서 0.15로 줄어드는 거리(제작 단위)
+SHELL_R, INNER_R, CORE_R, HALF_GAP, PUSH = 0.44, 0.15, 0.17, 0.042, 0.070
+OPEN_DEG = (15.0, 18.0)   # 위쪽 조각이 바깥으로 벌어지는 각도 범위(예전 17~23°는 녹색 면적이 60%를 넘었다)
+HINGE_Y = 0.25            # 경첩 높이(제작 단위). 높을수록 개방부가 좁다.
+CRACK_FADE = 0.07         # 바깥 껍질 B가 균열 가장자리 0.25에서 0으로 줄어드는 거리(제작 단위)
+OUTER_PLANES = 15         # 바깥 껍질을 깎는 평면 수. 적을수록 면이 크고 각진 파쇄암이 된다(예전 22)
+ROUGH = 0.058             # 암석 요철 진폭(예전 .046)
 UP = Vector((0, 1, 0))
 OUT = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else Path("client/Assets/_Project/Art/Elements/Decay")
 
@@ -122,14 +127,14 @@ def refine(points, tris, target):
 def roughen(p, strength):
     """위치만의 함수인 암석 요철 — LOD가 달라도 같은 표면을 따른다."""
     offset = Vector((3.1, 7.7, 1.3))
-    return p + noise.noise_vector(p * 6.0 + offset) * strength + noise.noise_vector(p * 15.0 + offset) * strength * 0.55
+    return p + noise.noise_vector(p * 4.5 + offset) * strength + noise.noise_vector(p * 13.0 + offset) * strength * 0.5
 
 
 def shard_cells():
     """조각별 (씨앗, 정점, [(삼각형, 면 종류)], 균열 평면 목록). 균열 평면은 바깥 껍질 B 마스크 계산에 쓴다."""
     s = seeds()
     rng = random.Random(SEED + 1)
-    outer = [(n, SHELL_R * rng.uniform(0.80, 1.18)) for n in fibonacci(22)]
+    outer = [(n, SHELL_R * rng.uniform(0.78, 1.22)) for n in fibonacci(OUTER_PLANES)]
     for i, seed in enumerate(s):
         planes = list(outer)
         kinds = ["outer"] * len(outer)
@@ -174,7 +179,7 @@ def build(detail):
     for i, (seed, points, tris, cracks) in enumerate(shard_cells()):
         base_count = len(tris)
         points, tris = refine(points, tris, max(base_count, 232 if detail else 54))
-        moved = [roughen(p, 0.046) for p in points]
+        moved = [roughen(p, ROUGH) for p in points]
         if i < 4:
             moved = open_outward(moved, seed, rng.uniform(*OPEN_DEG))
         else:
@@ -185,9 +190,9 @@ def build(detail):
         def inner_glow(p, kind, original=original, cracks=cracks):
             source = original[tuple(p)]
             if kind == "outer":
-                # 바깥 껍질: 가장 가까운 균열면에서 멀어질수록 0.40 → 0.15
+                # 바깥 껍질: 균열 가장자리 0.25 → 멀어질수록 0(발광 없는 암석 면)
                 gap = min(abs(n.dot(source) - d) for n, d in cracks)
-                return 0.15 + 0.25 * max(0.0, 1.0 - gap / CRACK_FADE)
+                return 0.25 * max(0.0, 1.0 - gap / CRACK_FADE)
             if kind == "inner":
                 return 1.0
             depth = (SHELL_R - source.length) / (SHELL_R - INNER_R)
@@ -195,11 +200,13 @@ def build(detail):
 
         pieces.append((SHARD, (i * 0.618034 + 0.11) % 1.0, rng.uniform(0.5, 0.8), moved, tris, inner_glow))
 
-    # 작은 외부 부유 파편 5개: 균열 개방부를 가리지 않는 가장자리에 배치
-    spots = [(0.86, 0.46, 0.20), (-0.92, 0.10, 0.38), (-0.45, 0.62, -0.64), (0.55, -0.55, 0.62), (0.25, 0.05, -0.97)]
-    for i, spot in enumerate(spots):
-        center = Vector(spot).normalized() * rng.uniform(0.585, 0.615)
-        size = rng.uniform(0.050, 0.068)
+    # 부유 파편 6개: 크기·거리가 다른 비대칭 배치. 위쪽 균열 개방부를 가리지 않게 옆·아래쪽에 둔다.
+    # (방향, 거리, 크기) — 쪼개져 흩어지는 파쇄암 실루엣.
+    spots = [((0.88, 0.40, 0.25), 0.60, 0.072), ((-0.93, 0.18, 0.33), 0.53, 0.050), ((-0.50, 0.42, -0.76), 0.58, 0.040),
+             ((0.55, -0.60, 0.58), 0.55, 0.062), ((0.30, 0.02, -0.95), 0.61, 0.034), ((-0.62, -0.48, -0.30), 0.50, 0.045)]
+    for i, (spot, distance, size) in enumerate(spots):
+        center = Vector(spot).normalized() * distance
+        rng.uniform(0, 1)
         axes = [Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, 1, 0)), Vector((0, -1, 0)), Vector((0, 0, 1)), Vector((0, 0, -1))]
         points = [center + a * size * rng.uniform(0.55, 1.15) for a in axes]
         tris = [(t, "debris") for t in ((0, 2, 4), (4, 2, 1), (1, 2, 5), (5, 2, 0), (4, 3, 0), (1, 3, 4), (5, 3, 1), (0, 3, 5))]
@@ -208,7 +215,7 @@ def build(detail):
             points = [p + noise.noise_vector(p * 23.0) * 0.012 for p in points]
 
         def facing(p, kind, center=center):
-            return 0.5 * max(0.0, -(p - center).normalized().dot(center.normalized()))
+            return 0.25 * max(0.0, -(p - center).normalized().dot(center.normalized()))
 
         pieces.append((DEBRIS, (i * 0.618034 + 0.53) % 1.0, 1.0, points, tris, facing))
     return pieces
@@ -305,9 +312,48 @@ def export(obj):
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
+# mathutils.noise는 Blender 프로세스마다 다른 시드로 시작해 같은 스크립트도 실행마다 메시가 달라진다. 시드를 고정한다.
+noise.seed_set(SEED + 4)   # 이 시드에서 yaw 8방향 핵 노출 27~46%
 OUT.mkdir(parents=True, exist_ok=True)
 detail_pieces, battle_pieces = build(True), build(False)
 # 두 LOD에 같은 배율을 적용해 조각 배치·피벗을 일치시킨다.
 scale = TARGET_RADIUS / max(p.length for pieces in (detail_pieces, battle_pieces) for piece in pieces for p in piece[3])
 export(to_object(detail_pieces, "DecayDetail", scale))
 export(to_object(battle_pieces, "DecayBattle", scale))
+
+
+def core_exposure(pieces):
+    """ElementRealismTests.DecayGeodeShowsItsCoreToTheBattleCameraAtEveryYaw와 같은 점검: 62.5° 카메라 yaw 8방향에서
+    핵 원판으로 쏜 광선 중 처음 닿는 면이 핵인 비율. z 거울(Unity 가져오기)은 yaw 45° 집합을 바꾸지 않는다."""
+    from mathutils.bvhtree import BVHTree
+    verts, polys, is_core = [], [], []
+    for part, _phase, _amp, points, tris, _glow in pieces:
+        base = len(verts)
+        verts += [p * scale for p in points]
+        for t, _kind in tris:
+            polys.append([base + i for i in t])
+            is_core.append(part == CORE)
+    tree = BVHTree.FromPolygons(verts, polys)
+    core_r = max(p.length * scale for part, *_r, points, _t, _g in pieces if part == CORE for p in points)
+    look = Vector((0, -48, 25)).normalized()
+    result = []
+    for yaw in range(0, 360, 45):
+        d = Matrix.Rotation(math.radians(yaw), 3, "Y") @ look
+        right = d.cross(UP).normalized()
+        up = right.cross(d)
+        inside = visible = 0
+        for i in range(20):
+            for j in range(20):
+                x, y = (i + .5) / 10 - 1, (j + .5) / 10 - 1
+                if x * x + y * y > 1:
+                    continue
+                inside += 1
+                _loc, _n, index, _dist = tree.ray_cast((right * x + up * y) * core_r - d * 2, d)
+                visible += index is not None and is_core[index]
+        result.append(visible / inside)
+    return result
+
+
+for label, pieces in (("Detail", detail_pieces), ("Battle", battle_pieces)):
+    exposure = core_exposure(pieces)
+    print(f"DECAY_CORE {label} min={min(exposure):.3f} max={max(exposure):.3f} " + " ".join(f"{v:.2f}" for v in exposure))

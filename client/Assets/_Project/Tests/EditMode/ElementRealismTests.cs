@@ -89,7 +89,7 @@ namespace ElementalLegion.Client.Tests
         [TestCase("water", "Water", 500, 1800, new[] { .20f, .85f })]
         [TestCase("light", "Light", 650, 2200, new[] { .20f, .85f, .95f })]
         [TestCase("dark_matter", "DarkMatter", 680, 2400, new[] { .20f, .55f, .85f })]
-        [TestCase("gravity", "Gravity", 680, 2400, new[] { .20f, .55f, .85f })]
+        [TestCase("gravity", "Gravity", 680, 2400, new[] { .20f, .55f, .85f, .95f })]
         [TestCase("magnetism", "Magnetism", 650, 2400, new[] { .20f, .85f })]
         public void PhaseTwoMeshesKeepTheirBudgetImportAndVertexContract(string id, string folder, int battleMax, int detailMax, float[] parts)
         {
@@ -167,8 +167,10 @@ namespace ElementalLegion.Client.Tests
             var magnetism = Live("magnetism");
             Assert.That(magnetism.GetFloat("_Metallic"), Is.EqualTo(1));
             Assert.That(magnetism.GetFloat("_KeyLightGain"), Is.GreaterThan(0));
+            // 붕괴 탄화 현무암도 공용 키라이트로 입체 암석 명암을 세운다(반려 수정 8.6절).
+            Assert.That(Live("decay").GetFloat("_KeyLightGain"), Is.GreaterThan(0));
             // 공용 키라이트는 고체 표면만 받는다. 스스로 빛나는 원소와 투명 원소는 기존 색·명암을 유지한다.
-            foreach (string id in new[] { "water", "fire", "wind", "smoke", "ice", "lightning", "light", "crystal", "decay", "dark_matter", "gravity", "life" })
+            foreach (string id in new[] { "water", "fire", "wind", "smoke", "ice", "lightning", "light", "crystal", "dark_matter", "gravity", "life" })
                 Assert.That(Live(id).GetFloat("_KeyLightGain"), Is.Zero, id);
             Color water = Live("water").GetColor("_BaseColor");
             Assert.That(new[] { water.r, water.g, water.b }, Is.EqualTo(new[] { .055f, .561f, .639f }).Within(.002f));
@@ -234,7 +236,8 @@ namespace ElementalLegion.Client.Tests
                         if (colors[index].r > .75f) { Assert.That(uv3[index].y, Is.Zero.Within(.001f)); continue; }
                         Vector3 pivot = new Vector3(uv2[index].x, uv2[index].y, uv3[index].x) * 2 - Vector3.one;
                         Assert.That(uv3[index].y, Is.InRange(.49f, 1.001f), path);
-                        Assert.That(Vector3.Distance(points[index], pivot), Is.LessThan(.36f), path);
+                        // 반려 수정의 두꺼운 파쇄암은 피벗에서 정점까지 최대 약 .363m다. 축이 뒤집히면 이보다 훨씬 멀어진다.
+                        Assert.That(Vector3.Distance(points[index], pivot), Is.LessThan(.37f), path);
                     }
                     else if (colors[index].r < .75f && uv2[index].x > .9f)
                     {
@@ -287,7 +290,11 @@ namespace ElementalLegion.Client.Tests
 
             var decay = Live("decay");
             Assert.That(decay.GetFloat("_BacklightAlbedoMix"), Is.InRange(.7f, 1f));
-            Assert.That(decay.GetFloat("_ReadabilityFill"), Is.InRange(.18f, .22f));
+            // 반려 수정 8.6절: 공용 키라이트가 입체 명암을 세우므로 고른 보조광을 낮췄다(칠흑 구멍 방지 하한은 유지).
+            // 2차 반려 수정 8.7절: 시안보다 약간 밝게 뜨던 암회색을 소폭 눌렀다(보조광 .08, 환경광 .11, 키라이트 1.3 유지).
+            Assert.That(decay.GetFloat("_ReadabilityFill"), Is.InRange(.06f, .09f));
+            Assert.That(decay.GetFloat("_AmbientFill"), Is.InRange(.08f, .12f));
+            Assert.That(decay.GetFloat("_KeyLightGain"), Is.InRange(1.2f, 1.5f));
             // 물·얼음·바람은 시안 역광이 정체성과 맞으므로 혼합하지 않는다. 빛은 역광 대신 스스로 빛난다.
             foreach (string id in new[] { "water", "ice", "wind", "light" })
                 Assert.That(Live(id).GetFloat("_BacklightAlbedoMix"), Is.Zero, id);
@@ -323,14 +330,15 @@ namespace ElementalLegion.Client.Tests
             {
                 float part = colors[index].r, mask = colors[index].b;
                 if (part > .75f) { coreRadius = Mathf.Max(coreRadius, points[index].magnitude); Assert.That(mask, Is.EqualTo(1).Within(.002f)); }
-                else if (part > .3f) Assert.That(mask, Is.LessThanOrEqualTo(.501f), "파편");
+                else if (part > .3f) Assert.That(mask, Is.LessThanOrEqualTo(.251f), "파편");
                 else
                 {
-                    // 파쇄암: 바깥 껍질 .15~.40(균열 근접), 안쪽 균열벽·핵 쪽 면 .6~1
-                    Assert.That(mask is >= .149f and <= .401f or >= .599f and <= 1.001f, Is.True, "B=" + mask);
+                    // 파쇄암: 바깥 껍질 0~.25(균열 모서리 반사광만, 나머지 발광 0), 안쪽 균열벽·핵 쪽 면 .6~1
+                    Assert.That(mask is >= -.001f and <= .251f or >= .599f and <= 1.001f, Is.True, "B=" + mask);
                     if (mask < .5f) { outerLow = Mathf.Min(outerLow, mask); outerHigh = Mathf.Max(outerHigh, mask); }
                 }
             }
+            Assert.That(outerLow, Is.LessThan(.01f), "균열에서 먼 바깥 껍질은 발광 마스크가 0이어야 한다");
             Assert.That(outerHigh - outerLow, Is.GreaterThan(.15f), "바깥 껍질 균열 마스크가 변해야 한다");
 
             // 프리팹 카메라의 내려다보는 각도로 yaw 8방향에서 핵 원판을 향해 광선을 쏜다. 첫 교차가 핵이면 보인다.
@@ -351,8 +359,194 @@ namespace ElementalLegion.Client.Tests
                         int hit = FirstHit((right * x + up * y) * coreRadius - direction * 2, direction, points, triangles);
                         if (hit >= 0 && colors[triangles[hit]].r > .75f) visible++;
                     }
-                // 이전 메시는 yaw 225°에서 약 2%만 보여 검은 구멍으로 읽혔다. 목표는 30~45%다.
+                // 이전 메시는 yaw 225°에서 약 2%만 보여 검은 구멍으로 읽혔다. 반려 수정 메시는 27~46%다.
                 Assert.That(visible / (float)inside, Is.GreaterThan(.25f), lod + " yaw " + yaw);
+
+                // 시안처럼 실루엣의 대부분은 어두운 파쇄암이다: 처음 닿는 면이 핵·깊은 균열벽(B ≥ .8, 라임~백녹으로 빛나는 곳)인
+                // 비율 ≤ 25%(반려 수정 메시 14~18%). 얕은 균열벽(B .6~.8)은 셰이더가 짙은 에메랄드 반사광만 주는 암석이다.
+                int body = 0, glowing = 0;
+                for (int i = 0; i < 30; i++)
+                    for (int j = 0; j < 30; j++)
+                    {
+                        float x = (i + .5f) / 15 - 1, y = (j + .5f) / 15 - 1;
+                        int hit = FirstHit((right * x + up * y) * .7f - direction * 2, direction, points, triangles);
+                        if (hit < 0) continue;
+                        body++;
+                        Color color = colors[triangles[hit]];
+                        if (color.r > .75f || (color.r < .3f && color.b >= .8f)) glowing++;
+                    }
+                Assert.That(glowing / (float)body, Is.LessThanOrEqualTo(.25f), lod + " yaw " + yaw + " 발광 면적");
+            }
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void GravityLensRingIsOneClosedLoopAroundTheShadow(string lod)
+        {
+            // 반려 수정 8.6절: 예전 위·아래 반쪽 호(좌우 53°씩 끊김)를 ψ 0~360° 한 바퀴로 닫은 고리로 바꿨다.
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/Gravity/Gravity" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Color[] colors = mesh.colors;
+            Vector2[] uv = mesh.uv;
+            var ring = Enumerable.Range(0, points.Length).Where(i => Mathf.Abs(colors[i].r - .85f) < .02f).ToArray();
+            Assert.That(ring.Length, Is.GreaterThan(0));
+            // 끝을 자르는 페이드 정보(G)가 없다.
+            Assert.That(ring.Select(i => colors[i].g), Is.All.EqualTo(.5f).Within(.01f));
+            // 둘레 좌표 u = ψ/2π가 0과 1을 모두 지나고 빈 구간이 없다(가장 큰 틈 ≤ 1/90 바퀴).
+            float[] around = ring.Select(i => uv[i].y).Distinct().OrderBy(u => u).ToArray();
+            Assert.That(around.First(), Is.EqualTo(0).Within(1e-4f));
+            Assert.That(around.Last(), Is.EqualTo(1).Within(1e-4f));
+            Assert.That(around.Zip(around.Skip(1), (a, b) => b - a).Max(), Is.LessThanOrEqualTo(1f / 90f + 1e-4f));
+            // u = 0과 u = 1의 단면은 같은 위치다(이음매에서 맞물려 닫힌다).
+            foreach (float f in new[] { 0f, 1f })
+            {
+                int start = ring.First(i => uv[i].y < 1e-4f && Mathf.Abs(uv[i].x - f) < 1e-3f);
+                int end = ring.First(i => uv[i].y > 1 - 1e-4f && Mathf.Abs(uv[i].x - f) < 1e-3f);
+                Assert.That(Vector3.Distance(points[start], points[end]), Is.LessThan(1e-4f), "f=" + f);
+            }
+            // 사건의 지평선(구 반지름 .1739m)을 덮지 않고 감싼다.
+            Assert.That(ring.Select(i => points[i].magnitude).Min(), Is.GreaterThan(.18f));
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void GravityLensShellIsDrawnFirstAsACameraFacingDiscAroundTheWholeBlackHole(string lod)
+        {
+            // 2차 반려 수정 8.7절: 실시간 슈바르츠실트 렌즈 원판(R .95)이 휜 배경을 먼저 깔고 지평선·원반·고리가 그 위에 얹힌다.
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/Gravity/Gravity" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Color[] colors = mesh.colors;
+            Vector2[] uv = mesh.uv;
+            int[] triangles = mesh.triangles;
+            bool Lens(int i) => Mathf.Abs(colors[i].r - .95f) < .02f;
+            var lens = Enumerable.Range(0, points.Length).Where(Lens).ToArray();
+            Assert.That(lens.Length, Is.GreaterThan(0));
+            // 면 순서: 렌즈 원판 삼각형이 인덱스 버퍼 맨 앞에 모여 있다(meshOptimizationFlags 0이 순서를 지킨다).
+            int lensTriangles = Enumerable.Range(0, triangles.Length / 3).Count(t => Lens(triangles[3 * t]));
+            for (int t = 0; t < triangles.Length / 3; t++)
+                Assert.That(Lens(triangles[3 * t]) && Lens(triangles[3 * t + 1]) && Lens(triangles[3 * t + 2]), Is.EqualTo(t < lensTriangles), "삼각형 " + t);
+            // 중심을 지나는 한 평면 위의 원판이고, 그 평면은 닫힌 렌즈 고리와 같다(시선에 수직).
+            var ring = Enumerable.Range(0, points.Length).Where(i => Mathf.Abs(colors[i].r - .85f) < .02f).ToArray();
+            Vector3 rim = lens.Select(i => points[i]).OrderByDescending(p => p.magnitude).First();
+            Vector3 normal = Vector3.Cross(rim, lens.Select(i => points[i]).OrderByDescending(p => Vector3.Cross(rim, p).magnitude).First()).normalized;
+            foreach (int i in lens.Concat(ring))
+                Assert.That(Mathf.Abs(Vector3.Dot(points[i], normal)), Is.LessThan(.002f), "평면");
+            // UV.x = 반경 비율(중심 0 → 가장자리 1). 가장자리는 지평선·원반·고리를 모두 덮는 반지름(.6m, 수평 ≤ .62m)이다.
+            foreach (int i in lens)
+            {
+                Assert.That(uv[i].x, Is.EqualTo(points[i].magnitude / .6f).Within(.01f));
+                Assert.That(new Vector2(points[i].x, points[i].z).magnitude, Is.LessThanOrEqualTo(.62f));
+            }
+            float ringOuter = ring.Max(i => points[i].magnitude);
+            Assert.That(lens.Max(i => points[i].magnitude), Is.GreaterThan(1.5f * ringOuter));
+            // 둘레 ψ/2π가 한 바퀴를 덮는다.
+            float[] around = lens.Where(i => uv[i].x > .99f).Select(i => uv[i].y).Distinct().OrderBy(u => u).ToArray();
+            Assert.That(around.First(), Is.EqualTo(0).Within(1e-4f));
+            Assert.That(around.Last(), Is.EqualTo(1).Within(1e-4f));
+            Assert.That(around.Zip(around.Skip(1), (a, b) => b - a).Max(), Is.LessThanOrEqualTo(1f / 32f + 1e-4f));
+            // 셰이더 렌즈 세기 노출값(0이면 끔)이 기본 1이다.
+            var material = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/gravity.asset").UnitBody;
+            Assert.That(material.HasProperty("_LensStrength"), Is.True);
+            Assert.That(material.GetFloat("_LensStrength"), Is.EqualTo(1).Within(.001f));
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void DarkMatterFilamentsSwirlAroundTheVoidInsteadOfStraightSpikes(string lod)
+        {
+            // 2차 반려 수정 8.7절: 핵 밖으로 곧게 뻗던 방사형 가시를 핵을 휘감으며 가늘어지는 나선 가닥 + 이음 나선 호로 바꿨다.
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/DarkMatter/DarkMatter" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Color[] colors = mesh.colors;
+            Vector2[] uv = mesh.uv, uv3 = mesh.uv3;
+            var filament = Enumerable.Range(0, points.Length).Where(i => Mathf.Abs(colors[i].r - .55f) < .02f).ToArray();
+            // 고리(ring) 메시가 없다: 필라멘트 외의 부위는 핵(.2)·껍질(.85)뿐이다.
+            Assert.That(points.Length - filament.Length, Is.EqualTo(Enumerable.Range(0, points.Length).Count(i => colors[i].r < .3f || colors[i].r > .8f)));
+            var mains = filament.Where(i => colors[i].b < .1f).GroupBy(i => Mathf.Round(colors[i].g * 1000)).ToArray();
+            Assert.That(mains.Length, Is.InRange(8, 12), "주 가닥 수");
+            int swirling = 0;
+            foreach (var strand in mains)
+            {
+                Vector3 Center(float u) => strand.Where(i => Mathf.Abs(uv[i].x - u) < 1e-3f).Aggregate(Vector3.zero, (sum, i) => sum + points[i])
+                    / strand.Count(i => Mathf.Abs(uv[i].x - u) < 1e-3f);
+                Vector3 root = Center(0), tip = Center(1);
+                // 접선 성분: 뿌리와 끝이 핵에서 본 방향으로 35° 이상 돌아가 있다(예전 직선 가시는 약 10° 이하).
+                if (Vector3.Angle(root, tip) > 35) swirling++;
+                Assert.That(tip.magnitude, Is.GreaterThan(root.magnitude + .2f), "바깥으로 풀린다");
+                // 끝으로 갈수록 가늘어진다(관 반경 UV3.y).
+                float rootRadius = strand.Where(i => uv[i].x < 1e-3f).Max(i => uv3[i].y);
+                float tipRadius = strand.Where(i => uv[i].x > 1 - 1e-3f).Max(i => uv3[i].y);
+                Assert.That(tipRadius, Is.LessThan(rootRadius * .4f));
+            }
+            Assert.That(swirling, Is.GreaterThanOrEqualTo(mains.Length - 1), "휘감는 가닥 수");
+            // 이음 가닥이 이웃 가닥을 핵 둘레로 잇되, 한 바퀴를 감는 원형 고리는 아니다(각 호 ≤ 150°).
+            Assert.That(filament.Count(i => colors[i].b > .9f), Is.GreaterThan(0));
+            foreach (int i in filament.Where(i => colors[i].b > .9f && uv[i].x < 1e-3f))
+            {
+                int end = filament.Where(j => colors[j].b > .9f && uv[j].x > 1 - 1e-3f && Mathf.Abs(colors[j].g - colors[i].g) < 1e-3f)
+                    .OrderBy(j => Vector3.Distance(points[j], points[i])).First();
+                Assert.That(Vector3.Angle(points[i], points[end]), Is.LessThan(150f));
+            }
+        }
+
+        [Test]
+        public void MovingLightKeepsItsRoundPhotosphereAndCorona()
+        {
+            // 2차 반려 수정 8.7절: movementStretch 1.15는 이동 중 가로를 .46배로 눌러 코로나 판(가로 배율만 읽었다)이
+            // 늘어난 광구 안으로 삼켜졌다. .2로 완화하고, 셰이더는 빛·암흑물질·중력의 판 크기를 세 축 중 가장 큰 배율로 잡는다.
+            var light = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/light.asset");
+            Assert.That(light.MovementStretch, Is.EqualTo(.2f).Within(.001f));
+            // Phase 3 대상 불·연기는 그대로다.
+            foreach (string id in new[] { "fire", "smoke" })
+                Assert.That(AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset").MovementStretch, Is.EqualTo(1.15f).Within(.001f), id);
+            GameObject root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var rules = new GameRules(new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json").text));
+                int index = rules.ElementIndex("light");
+                var pose = typeof(ElementalVisuals).GetMethod("BodyPose", flags);
+                float footprint = (float)typeof(ElementalVisuals).GetField("unitFootprintRadius", flags).GetValue(visuals);
+                Vector3 Scale(Vector3 velocity)
+                {
+                    var m = (Matrix4x4)pose.Invoke(visuals, new object[] { index, 1, Vector3.zero, velocity, 3f, footprint, 0f, 0f, 0f, null });
+                    return new Vector3(((Vector3)m.GetColumn(0)).magnitude, ((Vector3)m.GetColumn(1)).magnitude, ((Vector3)m.GetColumn(2)).magnitude);
+                }
+                Vector3 still = Scale(Vector3.zero), moving = Scale(new Vector3(6, 0, 0));
+                // 정지 모습은 균일 배율 그대로다.
+                Assert.That(still.x, Is.EqualTo(still.z).Within(1e-4f));
+                // 이동 중에도 광구가 납작하게 찌그러지지 않는다(가로/깊이 ≥ .8, 예전 .46).
+                Assert.That(moving.x / moving.z, Is.GreaterThanOrEqualTo(.8f));
+                // 셰이더가 쓰는 가장 큰 축 배율은 정지 때보다 작아지지 않아 코로나 판이 광구 바깥·앞쪽에 남는다.
+                Assert.That(Mathf.Max(moving.x, moving.y, moving.z), Is.GreaterThanOrEqualTo(still.x * .98f));
+            }
+            finally { Object.DestroyImmediate(root); }
+            string shader = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBody.shader");
+            Assert.That(shader, Does.Contain("if(_Element==7 || _Element==10 || _Element==11)"));
+        }
+
+        [TestCase("Battle")]
+        [TestCase("Detail")]
+        public void LightStarDrawsRibbonsAroundItsPhotosphereWithoutSpikePlates(string lod)
+        {
+            // 반려 수정 8.6절: 6갈래 평면 빛살 판을 없애고 광구를 휘감는 3D 궤도 리본으로 바꿨다.
+            var mesh = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Elements/Light/Light" + lod + ".fbx");
+            Vector3[] points = mesh.vertices;
+            Color[] colors = mesh.colors;
+            Vector2[] uv3 = mesh.uv3;
+            var plate = Enumerable.Range(0, points.Length).Where(i => colors[i].r > .9f).ToArray();
+            // 판은 코로나 정사각 판(B 1, 꼭짓점 4개) 하나뿐이다.
+            Assert.That(plate.Length, Is.EqualTo(4));
+            Assert.That(plate.Select(i => colors[i].b), Is.All.EqualTo(1f).Within(.01f));
+            var ribbon = Enumerable.Range(0, points.Length).Where(i => colors[i].r > .8f && colors[i].r < .9f).ToArray();
+            Assert.That(ribbon.Select(i => colors[i].g).Distinct().Count(), Is.InRange(3, 4), "리본 수");
+            foreach (int i in ribbon)
+            {
+                // UV3.x = 반폭(셰이더가 중심선을 되찾는다). 리본은 광구(.28m) 밖에서 감아 돈다.
+                Assert.That(uv3[i].x, Is.InRange(.001f, .03f));
+                Assert.That(points[i].magnitude, Is.InRange(.28f, .56f));
             }
         }
 

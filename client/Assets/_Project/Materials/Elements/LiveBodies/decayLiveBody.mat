@@ -47,10 +47,10 @@ Material:
     m_Ints: []
     m_Floats:
     - _BacklightAlbedoMix: 0.8
-    - _ReadabilityFill: 0.2
+    - _ReadabilityFill: 0.08
     - _BodyRealism: 1
     - _Absorption: 0.7
-    - _AmbientFill: 0.14
+    - _AmbientFill: 0.11
     - _CoreOpacity: 1
     - _DeformationStrength: 1
     - _DepthWrite: 1
@@ -60,7 +60,7 @@ Material:
     - _Flow: 0.85
     - _FoamStrength: 0
     - _Metallic: 0
-    - _NormalStrength: 1
+    - _NormalStrength: 1.5
     - _Opacity: 1
     - _OrbitSpeed: 0.75
     - _OwnershipTint: 0
@@ -72,6 +72,7 @@ Material:
     - _SurfaceSaturation: 1
     - _SurfaceScale: 1.4
     - _Transmission: 0
+    - _KeyLightGain: 1.3
     m_Colors:
     - _BaseColor: {r: 0.3, g: 0.26, b: 0.25, a: 1}
     - _SecondColor: {r: 0.1, g: 0.96, b: 0.072, a: 1}
