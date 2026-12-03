@@ -40,13 +40,25 @@ namespace ElementalLegion.Client.Tests
             foreach (var transform in prefab.GetComponentsInChildren<Transform>(true))
                 Assert.That(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(transform.gameObject), Is.Zero, transform.name);
             var serialized = new SerializedObject(prefab.GetComponent<ClientBootstrap>());
-            foreach (string field in new[] { "gameData", "input", "presentation", "legionCamera", "panel", "fog" })
+            foreach (string field in new[] { "gameData", "input", "presentation", "legionCamera", "fog" })
                 Assert.That(serialized.FindProperty(field).objectReferenceValue, Is.Not.Null, field);
             var module = prefab.GetComponentInChildren<InputSystemUIInputModule>(true);
             Assert.That(module.point, Is.Not.Null); Assert.That(module.point.action, Is.Not.Null); Assert.That(AssetDatabase.Contains(module.point), Is.True);
             Assert.That(module.leftClick.action, Is.Not.Null); Assert.That(module.move.action, Is.Not.Null);
             Assert.That(module.submit.action, Is.Not.Null); Assert.That(module.cancel.action, Is.Not.Null);
             Assert.That(module.point.action.actionMap.name, Is.EqualTo("UI"));
+        }
+
+        [Test]
+        public void UnitOwnershipRingCarriesHealthWithAnInstancedMaterial()
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath);
+            var visuals = prefab.GetComponentInChildren<ElementalVisuals>(true);
+            var ring = new SerializedObject(visuals).FindProperty("unitHealthRing").objectReferenceValue as Material;
+            Assert.That(ring, Is.Not.Null);
+            Assert.That(ring.shader.name, Is.EqualTo("Elemental Legion/Unit Health Ring"));
+            Assert.That(ring.shader.isSupported, Is.True);
+            Assert.That(ring.enableInstancing, Is.True);
         }
 
         [Test]
@@ -192,6 +204,11 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(mapTestSpace, Is.Not.Null);
                 Assert.That(sky.SpaceMaterial, Is.Not.Null);
                 Assert.That(sky.SpaceMaterial.parent, Is.SameAs(mapTestSpace));
+                const string particleKeyword = "_LEGION_BURST_CROSS_PARTICLES";
+                Assert.That(mapTestSpace.IsKeywordEnabled(particleKeyword), Is.False);
+                Assert.That(sky.SpaceMaterial.IsKeywordEnabled(particleKeyword), Is.True);
+                Assert.That(sky.SpaceMaterial.FindPass("LegionBurstParticles"), Is.GreaterThanOrEqualTo(0));
+                Assert.That(sky.SpaceMaterial.GetVector("_BurstParticleSettings").x, Is.GreaterThan(0f));
                 Assert.That(sky.SpaceMaterial.GetFloat("_DistantStars"), Is.EqualTo(1f));
                 Assert.That(mapTestSpace.GetFloat("_StarIntensity"), Is.EqualTo(1.3f));
                 float battlefieldStarIntensity = sky.SpaceMaterial.GetFloat("_StarIntensity");

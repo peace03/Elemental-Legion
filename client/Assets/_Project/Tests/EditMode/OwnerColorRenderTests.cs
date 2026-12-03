@@ -158,7 +158,7 @@ namespace ElementalLegion.Client.Tests
                 float ghostOpacity = settings.FindProperty("ghostOpacity").floatValue;
                 Assert.That(Properties(visuals, 9, "OwnerGhostBuilding").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
                 Assert.That(Properties(visuals, PlayerPalette.Count, "OwnerGhostRing").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
-                Invoke(visuals, "AddUnitOwnership", 62, true, Matrix4x4.TRS(new Vector3(30, .12f, 40), Quaternion.identity, Vector3.one * .6f));
+                Invoke(visuals, "AddUnitOwnership", 62, true, Matrix4x4.TRS(new Vector3(30, .12f, 40), Quaternion.identity, Vector3.one * .6f), 1f);
                 AssertBatchContains(visuals, 9, "OwnerGhostUnitRing", new Vector3(30, .12f, 40));
                 AssertTint(Properties(visuals, 9, "OwnerGhostUnitRing"), Palette(9));
                 Assert.That(Properties(visuals, 9, "OwnerGhostUnitRing").GetFloat("_Opacity"), Is.EqualTo(ghostOpacity));
@@ -182,10 +182,10 @@ namespace ElementalLegion.Client.Tests
                 using (var empty = new GameplayReplica(rules)) visuals.Observe(empty.State);
                 Vector3 position = new Vector3(40, .12f, 40);
                 Matrix4x4 footprint = Matrix4x4.TRS(position, Quaternion.identity, Vector3.one);
-                Invoke(visuals, "AddUnitOwnership", 62, false, footprint);
+                Invoke(visuals, "AddUnitOwnership", 62, false, footprint, 1f);
                 AssertBatchContains(visuals, 9, "OwnerUnitRing", position);
                 visuals.Clear();
-                Invoke(visuals, "AddUnitOwnership", 62, false, footprint);
+                Invoke(visuals, "AddUnitOwnership", 62, false, footprint, 1f);
                 AssertBatchContains(visuals, PlayerPalette.Count, "OwnerUnitRing", position);
                 AssertTint(Properties(visuals, PlayerPalette.Count, "OwnerUnitRing"), PlayerColors.Neutral);
                 Invoke(visuals, "RenderBuilding", new BuildingView(503, 62, BuildingKind.Collector, new Point(40, 40), 3), 0f);

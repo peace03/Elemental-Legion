@@ -53,7 +53,7 @@ Material:
     - _DepthWrite: 0
     - _Distortion: 0.008
     - _Element: 6
-    - _EmissionStrength: 1.43
+    - _EmissionStrength: 1
     - _Flow: 1.35
     - _FoamStrength: 0
     - _Metallic: 0

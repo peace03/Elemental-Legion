@@ -123,7 +123,8 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(profile.Mesh.vertexCount, Is.InRange(100, 2500));
                 Assert.That(profile.Mesh.normals.Length, Is.EqualTo(profile.Mesh.vertexCount));
                 Assert.That(profile.Mesh.uv.Length, Is.EqualTo(profile.Mesh.vertexCount));
-                Assert.That(profile.Mesh.colors.Length, Is.EqualTo(profile.Mesh.vertexCount));
+                // 대지·수정은 FBX 정적 메시라 정점 색을 쓰지 않는다(셰이더 기본값 사용).
+                if (definition.Id is not ("earth" or "crystal")) Assert.That(profile.Mesh.colors.Length, Is.EqualTo(profile.Mesh.vertexCount));
                 foreach (Vector3 vertex in profile.Mesh.vertices)
                     Assert.That(float.IsNaN(vertex.sqrMagnitude) || float.IsInfinity(vertex.sqrMagnitude), Is.False, definition.Id);
                 var serialized = new SerializedObject(profile);
@@ -179,7 +180,7 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void NearbyBodiesUseTheAvailableWidthAndKeepTheirObservedCenters()
+        public void NearbyBodiesKeepAFixedSizeWithoutOverlapAndKeepTheirObservedCenters()
         {
             var rules = Rules();
             var center = new WorldPoint(840, 840);
@@ -221,7 +222,9 @@ namespace ElementalLegion.Client.Tests
                 }
                 float spacing = matrices[earth][1].m03 - matrices[earth][0].m03;
                 Assert.That(left + right, Is.LessThanOrEqualTo(spacing + .002f));
-                Assert.That(alone, Is.GreaterThan(Mathf.Max(left, right) + .05f));
+                // 표시 반경은 고정이라 이웃이 가까워도 혼자 있는 유닛과 크기가 같다.
+                Assert.That(left, Is.EqualTo(alone).Within(.001f));
+                Assert.That(right, Is.EqualTo(alone).Within(.001f));
 
                 float Radius(Matrix4x4 pose)
                 {

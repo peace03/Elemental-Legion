@@ -6,7 +6,7 @@ Shader "ElementalLegion/ElementBody"
         [HDR] _SecondColor("반사·발광 색",Color)=(1,1,1,1)
         _Element("광학 유형",Float)=0
         _BodyRealism("본체 재질 표현 강도",Range(0,1))=0
-        [PerRendererData][HideInInspector] _UnitBodyAction("공격·피격·이동 강도",Vector)=(0,0,0,0)
+        [PerRendererData][HideInInspector] _UnitBodyAction("공격·피격·이동 강도, 유닛 위상",Vector)=(0,0,0,0)
         _NoiseTex("기존 흐름 자료",2D)="white"{}
         _SurfaceTex("실제 표면 색",2D)="white"{}
         [Normal] _NormalMap("실제 표면 노멀",2D)="bump"{}
@@ -32,10 +32,16 @@ Shader "ElementalLegion/ElementBody"
         _DeformationStrength("물질 표면 변형 배율",Range(0,1.5))=1
         [HideInInspector] _GroundContactBand("지면에 닿는 하단과 높이의 역수",Vector)=(0,0,0,0)
         _FoamStrength("물마루 포말 양",Range(0,1))=.45
-        _OrbitSpeed("중력 암편 공전 속도 배율",Range(0,2))=.75
+        _KeyLightGain("공용 원소 키라이트 반응 배율(0이면 키라이트 없음)",Range(0,3))=0
         _Opacity("전체 불투명도",Range(0,1))=.85
         [Enum(Off,0,On,1)] _DepthWrite("고체 표면 깊이 기록",Float)=0
         _Distortion("굴절 왜곡",Range(0,.08))=.018
+        _IceBrightness("사실풍 얼음 몸체 밝기(부피 산란)",Range(0,6))=1
+        _IceWhiteness("사실풍 얼음 색의 흰 정도",Range(0,1))=0
+        _IceLightGain("사실풍 얼음의 주광 반응 배율",Range(0,12))=1
+        _WaterLensDepth("물방울 렌즈 뒤 배경 거리(반지름 배수)",Range(.5,12))=3
+        _BacklightAlbedoMix("역광에 원소 색을 섞는 비율",Range(0,1))=0
+        _CrystalSigma("결정 파장별 흡수 계수 (RGB, 0이면 주 색에서 계산)",Vector)=(0,0,0,0)
     }
     SubShader
     {
@@ -59,6 +65,22 @@ Shader "ElementalLegion/ElementBody"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
             #include "LavaBounce.hlsl"
+            #include "LegionBurstBacklight.hlsl"
+            // 원소 LOD 디테일(0=전투 거리, 1=근접). ElementalVisuals가 매 프레임 설정한다.
+            float _LegionElementDetail;
+            // 원소 공용 키라이트(ElementalVisuals가 설정). 방향은 표면에서 광원 쪽 단위 벡터, 색은 세기를 곱한 선형 색이다.
+            float4 _LegionElementKeyDir;
+            float4 _LegionElementKeyColor;
+            // 전역값이 아직 없으면(길이 0) 예전 고정 측광과 같은 왼쪽 위 앞 방향, ElementalVisuals 기본값(약 5200K × 1.1)으로 대신한다.
+            float3 ElementKeyDir()
+            {
+                float lengthSq=dot(_LegionElementKeyDir.xyz,_LegionElementKeyDir.xyz);
+                return lengthSq>1e-6?_LegionElementKeyDir.xyz*rsqrt(lengthSq):normalize(float3(-.55,.65,-.5));
+            }
+            float3 ElementKeyColor()
+            {
+                return dot(_LegionElementKeyColor.rgb,_LegionElementKeyColor.rgb)>1e-6?_LegionElementKeyColor.rgb:float3(1.1,.853,.679);
+            }
 
             TEXTURE2D(_NoiseTex); SAMPLER(sampler_NoiseTex);
             TEXTURE2D(_SurfaceTex); SAMPLER(sampler_SurfaceTex);
@@ -74,12 +96,17 @@ Shader "ElementalLegion/ElementBody"
                 float _AmbientFill,_SurfaceReflection,_ReadabilityFill;
                 float _ReflectionStrength,_ReflectionMipCount;
                 float _OwnershipTint, _BodyRealism;
-                float _OrbitSpeed;
+                float _KeyLightGain;
+                float _IceBrightness,_IceWhiteness,_IceLightGain;
+                float _WaterLensDepth;
                 float _DeformationStrength,_FoamStrength;
                 float4 _GroundContactBand;
+                float _BacklightAlbedoMix;
+                float4 _CrystalSigma;
             CBUFFER_END
             UNITY_INSTANCING_BUFFER_START(UnitBodyActions)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _UnitBodyAction)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _UnitBodyLag)   // 바람: xyz 세계 공간 상단 지연(m), w 이동 강도
             UNITY_INSTANCING_BUFFER_END(UnitBodyActions)
             struct Attributes
             {
@@ -87,6 +114,8 @@ Shader "ElementalLegion/ElementBody"
                 float3 normalOS : NORMAL;
                 float4 tangentOS : TANGENT;
                 float2 uv : TEXCOORD0;
+                float2 uv2 : TEXCOORD1;   // 바람: x=높이 비율, y=층 / 결정: x=높이 비율, y=반경 비율 / 생명: x=굽힘 가중치 / 붕괴: 조각 피벗 xy(×0.5+0.5)
+                float2 uv3 : TEXCOORD2;   // 결정: c-축 XZ / 생명: 개화 방향 XZ(×0.5+0.5) / 붕괴: x=피벗 z, y=진폭
                 float4 color : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
@@ -101,30 +130,140 @@ Shader "ElementalLegion/ElementBody"
                 half4 tangent : TEXCOORD5;
                 half fog : TEXCOORD6;
                 half3 action : TEXCOORD7;
+                float4 droplet : TEXCOORD8;   // 물: 해석적 볼 렌즈 구의 세계 중심(xyz)과 반지름(w)
+                float3 crystalAxis : TEXCOORD9;   // 결정: 세계 공간 c-축(기저→끝)
+                float3 elementData : TEXCOORD10;  // 바람: (높이, 층, 개체 위상), 결정: (높이 비율, 반경 비율, 0), 번개: (개체 방전 위상, 0, 0)
                 UNITY_VERTEX_OUTPUT_STEREO
             };
+            // 물방울 FBX(Tools/Art/element_water_drop.py) 주 방울의 최소제곱 구. 스크립트가 출력하는 WATER_SPHERE 값이다.
+            static const float3 WaterDropletCenterOS=float3(0,-.0479,0);
+            static const float WaterDropletRadiusOS=.3868;
+            // Phase 2 우주 원소 메시의 중심 구 반지름(물체 공간 m). 각 Blender 스크립트의 상수와 같다.
+            static const float LightPhotosphereRadiusOS=.28;
+            static const float DarkCoreRadiusOS=.19;
+            static const float GravityHorizonRadiusOS=.1739;   // 그림자 반경 2.598rs × 1.004, rs = .0667m
+            static const float LightSpikeLengthOS=.60;
+            // 전투 줌에서 가는 판·관이 1px 아래로 가늘어져 점으로 끊기지 않게 지키는 최소 화면 반폭(px). 표현값이다.
+            static const float LightSpikeMinPixels=1.1;
+            static const float DarkFilamentMinPixels=1.8;
+            // 무중력 물방울의 표면장력 진동(Rayleigh 1879, Lamb 1932): 구면조화 l=2(타원↔구)·l=3(배 모양) 모드의 반지름 변위.
+            // 고유진동수 ω_l ∝ sqrt(l(l-1)(l+2)) → ω3/ω2≈1.94, 점성 감쇠 시간 τ_l ∝ 1/((l-1)(2l+1)) → τ3/τ2≈0.36.
+            // CPU가 지수로 잦아들게 하는 피격 강도를 세제곱(≈τ2/τ3 제곱)해 l=3 모드가 l=2보다 빨리 감쇠한다.
+            float WaterDropletOscillation(float3 d,float t,float3 action)
+            {
+                float hit=action.y;
+                float amp2=.032+.030*hit+.018*action.x+.012*action.z;
+                float amp3=.030*hit*hit*hit;
+                float w2=t*10.05;   // 약 1.6Hz
+                float w3=w2*1.94;
+                float y20=1.5*d.y*d.y-.5, y22=d.x*d.x-d.z*d.z;
+                float y30=d.y*(2.5*d.y*d.y-1.5), y31=d.x*(5*d.y*d.y-1)*.5;
+                // 공중에서 액체가 느리게 넘실거리는 다축 파동. 진동 모드보다 느려 형태가 흐르듯 바뀐다.
+                float slosh=sin(dot(d,float3(2.6,1.7,-1.1))+t*2.3)+sin(dot(d,float3(-1.4,2.2,2.5))-t*1.7);
+                return amp2*(y20*cos(w2)+.6*y22*sin(w2*.93+1.3))+amp3*(y30*cos(w3+.7)+.7*y31*sin(w3*1.07))+.011*slosh;
+            }
+            // 번개 방전: 초당 재방전 횟수(_Flow 배율 전)와 잔광 감쇠율. 새 방전은 뿌리에서 끝으로 번진다.
+            static const float LightningStrikeRate=6.0;
+            static const float LightningAfterglowDecay=4.5;
+            static const float LightningLeaderLag=.35;
+            // 코로나가 퍼질 자리를 만들려고 가닥 관을 법선 방향으로 부풀리는 두께(물체 공간 m)
+            static const float LightningSheathOS=.018;
+            // sin 없는 해시(Hoskins). 방전 번호가 커져도(긴 경기 시간) 정밀도가 무너지지 않는다.
+            float LightningHash(float n)
+            {
+                n=frac(n*.1031);
+                n*=n+33.33;
+                n*=n+n;
+                return frac(n);
+            }
+            float LightningStrikeClock(float unitTime,float along)
+            {
+                return unitTime*LightningStrikeRate-saturate(along)*LightningLeaderLag;
+            }
+            // 단위 축 주위의 Rodrigues 회전.
+            float3 RotateAxis(float3 v,float3 axis,float sine,float cosine)
+            {
+                return v*cosine+cross(axis,v)*sine+axis*dot(axis,v)*(1-cosine);
+            }
             Varyings Vert(Attributes input)
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 Varyings output;
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
                 float3 p=input.positionOS.xyz;
-                float phase=dot(TransformObjectToWorld(float3(0,0,0)),float3(.73,.21,.57))+input.color.g*6.283;
+                // 살아 있는 본체는 w의 유닛 ID 해시를 위상으로 써 이동해도 흐름 속도가 일정하다. 값이 없는 표시는 위치를 쓴다.
+                float4 unitAction=UNITY_ACCESS_INSTANCED_PROP(UnitBodyActions,_UnitBodyAction);
+                float unitPhase=_BodyRealism>0 && unitAction.w>0?unitAction.w*6.283
+                    :dot(TransformObjectToWorld(float3(0,0,0)),float3(.73,.21,.57));
+                float phase=unitPhase+input.color.g*6.283;
                 float t=_Time.y*_Flow+phase;
-                output.action=saturate(UNITY_ACCESS_INSTANCED_PROP(UnitBodyActions,_UnitBodyAction).xyz)*_BodyRealism;
+                output.action=saturate(unitAction.xyz)*_BodyRealism;
                 float3 displacement=0;
+                float3 waterTilt=0;
                 if(_Element==0)
-                    displacement=input.normalOS*(sin(p.y*11+t*2.8+p.x*7)*.037+sin(p.z*13+t*1.9)*.023);
+                {
+                    // 해석적 구 중심에서 바깥 방향으로만 밀어 두 겹 물마루도 함께 움직이고 둥근 방울 형태가 유지된다.
+                    float3 radial=p-WaterDropletCenterOS;
+                    float radius=max(length(radial),1e-4);
+                    float3 d=radial/radius;
+                    float f=WaterDropletOscillation(d,t,output.action);
+                    displacement=d*f;
+                    // 변위의 표면 기울기(유한 차분)로 법선을 기울여 진동이 굴절·반사에서도 보인다.
+                    float3 tangentA=normalize(cross(d,abs(d.y)<.99?float3(0,1,0):float3(1,0,0)));
+                    float3 tangentB=cross(d,tangentA);
+                    float fa=WaterDropletOscillation(normalize(d+tangentA*.05),t,output.action);
+                    float fb=WaterDropletOscillation(normalize(d+tangentB*.05),t,output.action);
+                    waterTilt=((fa-f)*tangentA+(fb-f)*tangentB)/(.05*max(radius,.2));
+                }
                 else if(_Element==1)
                     displacement=float3(sin(p.y*7-t*4)*.07,sin(p.y*9-t*5)*.035,cos(p.y*6-t*3)*.04)*saturate(p.y+.75);
                 else if(_Element==2 || _Element==3)
-                    displacement=input.normalOS*sin(p.x*8+p.y*7-t*1.7)*.035;
+                    // 사실풍 바람은 아래의 높이별 요동·회전이 대신한다.
+                    displacement=input.normalOS*sin(p.x*8+p.y*7-t*1.7)*.035*(_Element==2?1-_BodyRealism:1);
                 else if(_Element==6)
-                    displacement=float3(sin(p.y*31+t*23),sin(p.z*27+t*19),cos(p.x*33+t*21))*.016;
-                else if(_Element==7 || _Element==10 || _Element==11 || _Element==12)
-                    displacement=input.normalOS*sin(p.y*12+t*2+phase)*.012*input.color.r;
-                else if(_Element==13)
-                    displacement=float3(sin(p.y*9+t*1.8),0,cos(p.y*7+t*1.3))*.018*input.color.r;
+                {
+                    float3 tremble=float3(sin(p.y*31+t*23),sin(p.z*27+t*19),cos(p.x*33+t*21))*.016;
+                    // 사실풍: 방전마다 새 시드로 3옥타브 프랙탈 변위를 다시 뽑아 경로가 통째로 꺾이고 뛴다.
+                    // 공간 연속 함수이고 한 개체의 모든 정점이 같은 방전 번호를 쓰므로 곁가지 뿌리가 주 채널에 붙어 있다.
+                    // 중심 전극 근처는 고정된다. 뿌리→끝으로 번지는 밝기 지연은 픽셀 단계만 쓴다.
+                    float strand=step(.5,input.color.r);
+                    float strike=floor(LightningStrikeClock(_Time.y*_Flow+unitPhase,0));
+                    float3 seed=float3(LightningHash(strike),LightningHash(strike+.31),LightningHash(strike+.67))*6.283;
+                    float3 path=0;
+                    float amplitude=.05,frequency=7;
+                    [unroll] for(int octave=0;octave<3;octave++)
+                    {
+                        path+=amplitude*sin(p.zxy*frequency+seed);
+                        seed=seed.yzx*1.618+1.3;
+                        amplitude*=.5;frequency*=2.03;
+                    }
+                    path*=smoothstep(.06,.3,length(p))*strand;
+                    displacement=lerp(tremble,path+input.normalOS*LightningSheathOS*strand,_BodyRealism);
+                }
+                else if(_Element==10 && _BodyRealism>0)
+                {
+                    float clock=_Time.y*_Flow+unitPhase;
+                    if(input.color.r<.4)
+                    {
+                        // 공허 핵: 1.5% 호흡 + 경계가 연기처럼 일렁이는 법선 방향 잡음(±.012m).
+                        float smoke=sin(dot(p,float3(23,17,-19))+clock*1.7)*sin(dot(p,float3(-13,29,11))-clock*1.3);
+                        displacement=p*.015*sin(clock*1.1)+input.normalOS*.012*smoke;
+                    }
+                    else if(input.color.r<.7)
+                        // 필라멘트: 가닥마다 다른 위상으로 천천히 표류한다(끝으로 갈수록 크게).
+                        displacement=.008*saturate(input.uv.x)*float3(sin(clock*.9+phase),sin(clock*.7+phase*1.3),cos(clock*.8+phase));
+                }
+                else if(_Element==12 && _BodyRealism>0 && input.color.r>.5)
+                {
+                    // 자력선 관: 0.01m 미세 요동, 공격 때 바깥(수평 반경)으로 부풀어 오른다.
+                    float clock=_Time.y*_Flow+unitPhase;
+                    float2 outward=p.xz/max(length(p.xz),.02);
+                    displacement=float3(outward.x,0,outward.y)*(.01*sin(clock*2.3+input.uv.x*9+phase)+.06*output.action.x*length(p.xz))
+                        +float3(0,.006*sin(clock*1.9+phase),0);
+                }
+                else if(_Element==7 && _BodyRealism>0 && input.color.r>.8 && input.color.r<.9)
+                    // 홍염 아치: 공격 때 광구에서 더 높이 솟는다(발은 그대로).
+                    displacement=p*(.7*output.action.x*saturate(length(p)/LightPhotosphereRadiusOS-1));
                 // CPU 표시 반경과 메시 bounds가 예약한 0.18을 넘지 않는다.
                 displacement*=_DeformationStrength;
                 displacement*=min(1,.18/max(length(displacement),.0001));
@@ -132,22 +271,194 @@ Shader "ElementalLegion/ElementBody"
                     displacement *= smoothstep(.10, .35, (p.y - _GroundContactBand.x) * _GroundContactBand.y);
                 p+=displacement;
                 float3 normalOS=input.normalOS;
+                if(_Element==0)normalOS=SafeNormalize(normalOS-waterTilt*_DeformationStrength);
                 float4 tangentOS=input.tangentOS;
-                if(_Element==11 && _OrbitSpeed>0)
+                if(_Element==12)
                 {
-                    // 한 암편의 모든 정점은 같은 위상으로 공전하고 법선·접선도 함께 회전한다.
-                    float angle=_Time.y*_Flow*_OrbitSpeed*lerp(.35,1.2,input.color.g)+input.color.g*6.283;
-                    float sine,cosine;sincos(angle,sine,cosine);
-                    float2x2 rotation=float2x2(cosine,-sine,sine,cosine);
-                    p.xz=mul(rotation,p.xz);normalOS.xz=mul(rotation,normalOS.xz);tangentOS.xz=mul(rotation,tangentOS.xz);
+                    // 자기장: 자기축(물체 y) 둘레로 ±12° 천천히 흔들고, 카메라 반대쪽으로 50° 눕힌 뒤 아래 시선 고정을 받는다.
+                    // 전장 카메라(62.5° 내려다봄)에서도 좌우 쌍극자 고리가 늘 옆모습(사과 모양)으로 보이고 N·S 극관이 위아래 가장자리에 온다.
+                    // 한 바퀴 돌리면 좌우 고리가 시선과 나란해져 세로 막대로 접히므로 흔들림만 준다(Phase 2 폴리시).
+                    float sine,cosine;sincos(.21*sin(_Time.y*_Flow*.45+unitPhase),sine,cosine);
+                    float2x2 spin=float2x2(cosine,-sine,sine,cosine);
+                    p.xz=mul(spin,p.xz);normalOS.xz=mul(spin,normalOS.xz);tangentOS.xz=mul(spin,tangentOS.xz);
+                    const float2x2 tilt=float2x2(.6428,-.7660,.7660,.6428);   // (y,z) → +z(카메라 반대) 쪽으로 50°
+                    p.yz=mul(tilt,p.yz);normalOS.yz=mul(tilt,normalOS.yz);tangentOS.yz=mul(tilt,tangentOS.yz);
+                }
+                if(_Element==11 || _Element==12)
+                {
+                    // 중력: 원반 기울기와 렌즈 호는 카메라 쪽(물체 -z)에서 본 모습으로 구웠다.
+                    // 물체 y축으로 돌려 -z가 항상 카메라 쪽 수평 방향을 향하게 한다(유닛 회전과 무관).
+                    float3 cameraOS=TransformWorldToObject(_WorldSpaceCameraPos);
+                    float2 h=cameraOS.xz/max(length(cameraOS.xz),1e-4);
+                    float2x2 face=float2x2(-h.y,-h.x,h.x,-h.y);   // (x,z) → (-h.y·x - h.x·z, h.x·x - h.y·z)
+                    p.xz=mul(face,p.xz);normalOS.xz=mul(face,normalOS.xz);tangentOS.xz=mul(face,tangentOS.xz);
+                }
+                float3 satellitePivot=0;
+                if(_Element==0 && _BodyRealism>0 && input.color.r>.8)
+                {
+                    // 위성 방울: 피벗(UV2·UV3.x)이 주 방울 주위를 천천히 공전·진동하고, 이동하면 뒤(-z)로 처진다.
+                    // 주 방울의 표면장력 진동은 위성에 주지 않는다.
+                    p-=displacement;
+                    float g=input.color.g;
+                    float clock=_Time.y*_Flow+unitPhase;
+                    float3 pivot=float3(input.uv2,input.uv3.x)*2-1;
+                    float sine,cosine;sincos(clock*.35*(1+.4*g)+g*6.283,sine,cosine);
+                    float2x2 orbit=float2x2(cosine,-sine,sine,cosine);
+                    float3 moved=pivot;moved.xz=mul(orbit,pivot.xz);
+                    moved.y+=.025*sin(clock*1.7+g*9.1);
+                    moved.z-=.07*output.action.z;
+                    float3 offset=p-pivot;offset.xz=mul(orbit,offset.xz);
+                    // 방울 자체도 표면장력으로 조금 출렁인다.
+                    offset*=1+.06*sin(clock*5.1+g*12.7)*float3(1,-1,1);
+                    p=moved+offset;normalOS.xz=mul(orbit,normalOS.xz);tangentOS.xz=mul(orbit,tangentOS.xz);
+                    satellitePivot=moved;
+                }
+                if(_Element==2 && _BodyRealism>0)
+                {
+                    // 회오리 상단만 S자로 미세하게 요동하고 비틀린다. 위상은 유닛 ID라 이동해도 튀지 않는다.
+                    float h=saturate(input.uv2.x);
+                    float clock=_Time.y*_Flow;
+                    float amount=_BodyRealism*_DeformationStrength;
+                    float sine,cosine;sincos(.14*h*sin(clock*1.7+unitPhase-h*2)*amount,sine,cosine);
+                    float2x2 twist=float2x2(cosine,-sine,sine,cosine);
+                    p.xz=mul(twist,p.xz);normalOS.xz=mul(twist,normalOS.xz);tangentOS.xz=mul(twist,tangentOS.xz);
+                    p.xz+=.04*h*h*amount*float2(sin(clock*2.3+unitPhase-h*4),cos(clock*1.9+unitPhase-h*4));
+                    // 벽면이 강체처럼 굳지 않게 공기가 숨 쉬듯 일렁인다: 반경 방향 호흡 + 나선 파동(합 ≤ 0.024m).
+                    // uv.x는 이음새에서 정수 차이라 나선 파동의 u 주파수는 정수다.
+                    float2 outward=p.xz/max(length(p.xz),.05);
+                    float wave=.012*sin(h*7-clock*1.9+unitPhase)+.012*sin(6.2831853*input.uv.x*2-clock*2.6+h*5+unitPhase);
+                    p.xz+=outward*wave*smoothstep(0,.25,h)*amount;
+                }
+                // 붕괴·생명은 부위별 강체 회전이라 위치·법선·접선에 같은 회전을 적용한다. 축은 FBX 값 그대로 쓴다.
+                if(_Element==9)
+                {
+                    float clock=_Time.y*_Flow;
+                    float amplitude=input.uv3.y;
+                    if(input.color.r>.75)
+                        p*=1+.04*sin(clock*2.4+unitPhase)*_DeformationStrength;   // 중앙 핵의 고동
+                    else if(amplitude>.001)
+                    {
+                        float3 pivot=float3(input.uv2,input.uv3.x)*2-1;
+                        float g=input.color.g;
+                        float3 axis=normalize(float3(sin(g*17.3+1),cos(g*29.1),sin(g*11.7+4)));
+                        // 주 파쇄암(조각 반경 ≈.34m)은 작게, 부유 파편(≈.06m)은 크게 돌아 총 변위가 0.035m 안에 남는다.
+                        float angle=(amplitude>.9?.36:.08*amplitude)*sin(clock*(.9+1.3*g)+g*6.283+unitPhase)*_DeformationStrength;
+                        float drift=.009*amplitude*sin(clock*(1.3+g)+g*12.9+unitPhase)*_DeformationStrength;
+                        float sine,cosine;sincos(angle,sine,cosine);
+                        p=pivot+RotateAxis(p-pivot,axis,sine,cosine)+SafeNormalize(pivot)*drift;
+                        normalOS=RotateAxis(normalOS,axis,sine,cosine);
+                        tangentOS.xyz=RotateAxis(tangentOS.xyz,axis,sine,cosine);
+                    }
+                }
+                else if(_Element==5 && _BodyRealism>0)
+                {
+                    // 대지: 바깥 흙부스러기 파편(uv3.y>0)만 자기 피벗을 중심으로 천천히 돌고 뜬다. 흙덩이·알갱이는 고정.
+                    // 총 변위 ≤ 약 0.03m(파편 반경 ≈.1m × 회전 .22rad + 부유 .008m). 위상은 유닛 ID라 이동해도 튀지 않는다.
+                    float amplitude=input.uv3.y;
+                    if(amplitude>.01)
+                    {
+                        float clock=_Time.y*_Flow;
+                        float3 pivot=float3(input.uv2.x,input.uv2.y,input.uv3.x)*2-1;
+                        float g=input.color.g;
+                        float3 axis=normalize(float3(sin(g*17.3+1),cos(g*29.1),sin(g*11.7+4)));
+                        float angle=.22*amplitude*sin(clock*(.55+.7*g)+g*6.283+unitPhase)*_DeformationStrength;
+                        float drift=.008*amplitude*sin(clock*(.8+.6*g)+g*12.9+unitPhase)*_DeformationStrength;
+                        float sine,cosine;sincos(angle,sine,cosine);
+                        p=pivot+RotateAxis(p-pivot,axis,sine,cosine)+float3(0,drift,0);
+                        normalOS=RotateAxis(normalOS,axis,sine,cosine);
+                        tangentOS.xyz=RotateAxis(tangentOS.xyz,axis,sine,cosine);
+                    }
+                }
+                else if(_Element==13)
+                {
+                    float2 outward=input.uv3*2-1;
+                    float reach=length(outward);
+                    float bend=input.uv2.x*_DeformationStrength;
+                    // 꽃심 돔은 방향이 0 벡터라 정규화하지 않는다.
+                    if(reach>.01 && bend>0)
+                    {
+                        float3 axis=cross(float3(0,1,0),float3(outward.x,0,outward.y)/reach);
+                        // 원점 중심 회전이라 반지름은 늘지 않는다. 공격·피격 때만 조금 더 크게 여닫는다.
+                        float angle=(.045+.015*max(output.action.x,output.action.y))*bend*sin(_Time.y*_Flow*1.9+phase);
+                        float sine,cosine;sincos(angle,sine,cosine);
+                        p=RotateAxis(p,axis,sine,cosine)+axis*(.006*bend*sin(_Time.y*_Flow*1.3+phase*2));
+                        normalOS=RotateAxis(normalOS,axis,sine,cosine);
+                        tangentOS.xyz=RotateAxis(tangentOS.xyz,axis,sine,cosine);
+                    }
                 }
                 // 공전하는 암편과 흔들리는 판에서도 본체의 광맥과 잎맥은 표면에 붙어 있다.
                 output.local=lerp(p,input.positionOS.xyz,_BodyRealism);
                 output.world=TransformObjectToWorld(p);
+                // 하단은 유닛을 바로 따르고 위로 갈수록(h²), 바깥 층일수록 늦게 따라온다. 표시 전용이다.
+                if(_Element==2 && _BodyRealism>0)
+                    output.world+=UNITY_ACCESS_INSTANCED_PROP(UnitBodyActions,_UnitBodyLag).xyz
+                        *(saturate(input.uv2.x)*saturate(input.uv2.x)*(.72+.38*input.uv2.y));
+                float objectScale=length(TransformObjectToWorldDir(float3(1,0,0),false));
+                float3 originWS=TransformObjectToWorld(float3(0,0,0));
+                if(_Element==10 && _BodyRealism>0 && input.color.r>.4 && input.color.r<.7)
+                {
+                    // 암흑물질 필라멘트: UV3.y의 관 반경이 화면에서 최소 반폭보다 가늘면 법선 방향으로 부풀린다.
+                    // 단면 가장자리는 픽셀 단계가 시선 각으로 녹이므로 부풀려도 연기 띠로 보이고 1px 점으로 끊기지 않는다.
+                    float4 centerCS=TransformWorldToHClip(originWS);
+                    float pixelsPerMeter=_ScreenParams.y*.5*abs(UNITY_MATRIX_P[1][1])/max(centerCS.w,1e-3);
+                    output.world+=TransformObjectToWorldDir(normalOS)*max(0,DarkFilamentMinPixels/pixelsPerMeter-input.uv3.y*objectScale);
+                }
+                bool spike=_Element==7 && input.color.r>.9;
+                if(spike)
+                {
+                    // 빛 회절 스파이크·코로나: 물체 xy 평면의 판을 화면 평면으로 펼친다(물체 회전과 무관, 광구 앞쪽).
+                    // 화면 길이 상한으로 근접에서 화면을 덮지 않게 한다(72px 또는 광구 반지름의 1.6배 중 큰 값). 공격 때 길게 늘어난다.
+                    float3 right=UNITY_MATRIX_V[0].xyz,up=UNITY_MATRIX_V[1].xyz;
+                    float3 toCamera=SafeNormalize(_WorldSpaceCameraPos-originWS);
+                    float4 centerCS=TransformWorldToHClip(originWS);
+                    float pixelsPerMeter=_ScreenParams.y*.5*abs(UNITY_MATRIX_P[1][1])/max(centerCS.w,1e-3);
+                    float lengthPixels=LightSpikeLengthOS*objectScale*pixelsPerMeter;
+                    float sunPixels=LightPhotosphereRadiusOS*objectScale*pixelsPerMeter;
+                    // 상한 2.2배: 근접(LOD0)에서도 빛살이 코로나(광구의 약 1.6배) 바깥으로 뻗어 나온다.
+                    float cap=min(1,max(72,2.2*sunPixels)/max(lengthPixels,1e-3));
+                    // 코로나 판(B 1)은 광구와 같은 배율로 둔다(상한·공격 늘어남은 스파이크만).
+                    float stretch=(input.color.b>.5?1:(1+.55*output.action.x)*cap)*objectScale;
+                    float2 plate=input.positionOS.xy;
+                    if(input.color.b<.5)
+                    {
+                        // 빛살 판(G = 판 번호/3, 방향 90°+60°·번호): 화면 반폭을 최소 픽셀 이상으로 넓혀 전투 줌에서도 끊기지 않는 선이 된다.
+                        float angle=radians(90+60*round(input.color.g*3));
+                        float2 along=float2(cos(angle),sin(angle)),side=float2(-along.y,along.x);
+                        float a=dot(plate,along),w=dot(plate,side);
+                        float minimum=LightSpikeMinPixels/max(stretch*pixelsPerMeter,1e-4)*(1-.45*saturate(abs(a)/LightSpikeLengthOS));
+                        plate=along*a+side*(w<0?-1:1)*max(abs(w),minimum);
+                    }
+                    output.world=originWS+toCamera*LightPhotosphereRadiusOS*objectScale
+                        +(right*plate.x+up*plate.y)*stretch;
+                }
                 output.positionCS=TransformWorldToHClip(output.world);
-                output.normal=TransformObjectToWorldNormal(normalOS);
+                output.droplet=0;
+                bool satellite=_Element==0 && _BodyRealism>0 && input.color.r>.8;
+                if(_Element==0)
+                    output.droplet=float4(TransformObjectToWorld(satellite?satellitePivot:WaterDropletCenterOS),
+                        (satellite?input.uv3.y:WaterDropletRadiusOS)*objectScale);
+                else if(_Element==7)
+                    output.droplet=float4(originWS,LightPhotosphereRadiusOS*objectScale);
+                else if(_Element==10)
+                    output.droplet=float4(originWS,DarkCoreRadiusOS*objectScale);
+                else if(_Element==11)
+                    output.droplet=float4(originWS,GravityHorizonRadiusOS*objectScale);
+                output.normal=spike?SafeNormalize(_WorldSpaceCameraPos-output.world):TransformObjectToWorldNormal(normalOS);
                 output.tangent=half4(TransformObjectToWorldDir(tangentOS.xyz,false),tangentOS.w*GetOddNegativeScale());
                 output.uv=input.uv;output.detail=input.color;
+                output.crystalAxis=0;output.elementData=0;
+                if(_Element==2)
+                    output.elementData=float3(input.uv2,unitAction.w);
+                else if(_Element==8)
+                {
+                    // bakeAxisConversion=1로 가져온 FBX는 Z축이 뒤집힌다. UV3에 구운 축의 Z 부호를 맞춘다.
+                    float2 axisXZ=float2(2*input.uv3.x-1,1-2*input.uv3.y);
+                    float3 axisOS=float3(axisXZ.x,sqrt(saturate(1-dot(axisXZ,axisXZ))),axisXZ.y);
+                    output.crystalAxis=TransformObjectToWorldDir(axisOS);
+                    output.elementData=float3(input.uv2,0);
+                }
+                else if(_Element==6 || _Element==7 || _Element==9 || _Element==10 || _Element==11 || _Element==12 || _Element==13)
+                    output.elementData=float3(unitPhase,0,0);
                 output.fog=ComputeFogFactor(output.positionCS.z);
                 return output;
             }
@@ -158,6 +469,8 @@ Shader "ElementalLegion/ElementBody"
                 float t=_Time.y*_Flow;
                 float accent=saturate(input.detail.x),phase=input.detail.y*6.283;
                 float2 uv=input.uv*_SurfaceScale;
+                // Leaf001은 한 장에 잎이 두 개라 왼쪽 잎 영역에 맞춘다.
+                if(_Element==13)uv=float2(lerp(.049,.459,input.uv.x),lerp(.204,.897,input.uv.y));
                 bool fluid=_Element==0 || _Element==4 || _Element==8;
                 bool mappedSolid=_Element==5 || _Element==8 || _Element==9 || _Element==11 || _Element==12 || _Element==13;
                 float2 flow=_Element==0?float2(t*.035,-t*.047):float2(0,0);
@@ -248,25 +561,13 @@ Shader "ElementalLegion/ElementBody"
                 }
                 else if(_Element==9)
                 {
-                    float3 p=input.local;
-                    float mineralBand=dot(p,float3(1.26,3.05,1.08))+.31*sin(p.x*9-p.z*5)+.14*sin(p.y*17+p.z*11);
-                    float distanceToSeam=abs(frac(mineralBand+.5)-.5);
-                    float seam=1-smoothstep(.012,.033,distanceToSeam);
-                    float cavity=1-smoothstep(.045,.105,distanceToSeam);
-                    albedo*=1-.5*cavity;
-                    emission=_SecondColor.rgb*seam*(1-accent)*_EmissionStrength;
+                    float glow=accent>.75?1.4:.6*input.detail.z*input.detail.z;
+                    emission=_SecondColor.rgb*glow*_EmissionStrength;
                 }
                 else if(_Element==13)
                 {
-                    float leaf=step(.8,accent),moss=step(.3,accent)*(1-leaf);
-                    float sideDistance=abs(input.uv.x-.5);
-                    float midrib=1-smoothstep(.012,.048,sideDistance);
-                    float branching=1-smoothstep(.05,.16,abs(frac(input.uv.y*4.5+sideDistance*2.8+.5)-.5));
-                    float vein=saturate(midrib+branching*.35)*(1-smoothstep(.75,1,input.uv.y));
-                    albedo=lerp(float3(.38,.22,.095)*(.55+surface*.65),_BaseColor.rgb*(.35+surface*.65),moss);
-                    float3 leafColor=_BaseColor.rgb*(.88+.45*input.detail.y+.2*input.uv.y)+_SecondColor.rgb*vein*.17;
-                    albedo=lerp(albedo,saturate(leafColor),leaf);
-                    rough=lerp(.9,.43+vein*.13,leaf);
+                    LifeSurface(accent,input.detail.z,surface,albedo,emission);
+                    rough=.55;
                 }
                 if(_Element==6 || _Element==7 || _Element==10 || _Element==11 || _Element==12)
                 {
@@ -319,6 +620,9 @@ Shader "ElementalLegion/ElementBody"
                 float transmissionFilter=1;
                 float reflectedEdgeWeight=1;
                 float3 transmittedScatter=0;
+                float iceInclusion=0;
+                float unlit=0;
+                float3 unlitColor=0;
                 [branch] if (_BodyRealism > 0)
                 {
                     BodySurface body=EvaluateElementBody(input,normal,view,surface,mapRoughness,t);
@@ -331,6 +635,10 @@ Shader "ElementalLegion/ElementBody"
                     transmissionFilter=lerp(1,body.transmissionFilter,_BodyRealism);
                     reflectedEdgeWeight=lerp(1,body.reflectedEdgeWeight,_BodyRealism);
                     transmittedScatter=body.scatter*_BodyRealism;
+                    iceInclusion=body.inclusion;
+                    normal=SafeNormalize(normal+body.normalDelta*_BodyRealism);
+                    unlit=body.unlit*_BodyRealism*(1-saturate(_OwnershipTint));
+                    unlitColor=body.emission;
                 }
                 albedo=lerp(albedo,_BaseColor.rgb*sourceSurface,saturate(_OwnershipTint));
                 InputData lighting=(InputData)0;
@@ -352,6 +660,18 @@ Shader "ElementalLegion/ElementBody"
                 material.normalTS=half3(0,0,1);material.occlusion=1;
                 material.emission=emission;material.alpha=1;
                 half3 color=UniversalFragmentPBR(lighting,material).rgb;
+                // 공용 키라이트: 전장 주광이 약해(0.15) 고체 원소의 명암을 같은 방향·색의 직접광으로 세운다.
+                // 하늘 쪽 약한 보조광을 더해 그늘이 칠흑이 되지 않게 한다. _KeyLightGain 0인 재질은 영향이 없다.
+                [branch] if(_KeyLightGain>0)
+                {
+                    half keyAlpha=1;
+                    BRDFData keyBrdf;
+                    InitializeBRDFData(material.albedo,material.metallic,material.specular,material.smoothness,keyAlpha,keyBrdf);
+                    float3 keyDir=ElementKeyDir();
+                    float keyNdotL=saturate(dot(normal,keyDir));
+                    color+=((keyBrdf.diffuse+keyBrdf.specular*DirectBRDFSpecular(keyBrdf,normal,keyDir,view))*keyNdotL*ElementKeyColor()
+                        +keyBrdf.diffuse*float3(.10,.12,.16)*saturate(normal.y*.5+.5))*_KeyLightGain;
+                }
                 // 표면색과 무관한 주황 윤곽으로 용암 위에 선 느낌을 준다.
                 half lavaRim=1-saturate(dot(normal,view));
                 color+=lavaBounce*(.12+lavaRim*lavaRim*.8);
@@ -363,7 +683,11 @@ Shader "ElementalLegion/ElementBody"
                     float3 reflectance=lerp(float3(.04,.04,.04),albedo,_Metallic);
                     localReflection=reflected*lerp(reflectance,float3(1,1,1),fresnel)*_ReflectionStrength;
                 }
-                if(fluid && _Transmission>0)
+                // 사실풍 물방울은 아래 WaterOptics가 굴절을 대신하므로 기존 화면 비틀기 샘플을 건너뛴다.
+                float waterOptics=_Element==0?_BodyRealism*(1-saturate(_OwnershipTint)):0;
+                // 사실풍 결정: 프리즘 부위만 아래 CrystalOptics가 굴절·내부 반사를 직접 계산한다. 모암은 일반 PBR이다.
+                float crystalOptics=_Element==8?_BodyRealism*(1-saturate(_OwnershipTint))*step(.45,accent):0;
+                if(fluid && _Transmission>0 && waterOptics<1 && crystalOptics<1)
                 {
                     float transmission=_Element==8?step(.4,accent)*_Transmission:_Transmission;
                     float2 screen=GetNormalizedScreenSpaceUV(input.positionCS);
@@ -375,20 +699,49 @@ Shader "ElementalLegion/ElementBody"
                     color=lerp(color,refracted*absorption+transmittedScatter*(1-absorption),transmission*transmissionFilter*(1-fresnel)*(1-frost*.53))+_SecondColor.rgb*pow(fresnel,.6)*_SurfaceReflection*reflectedEdgeWeight;
                     alpha=max(alpha,fresnel*.85);
                 }
+                // 사실풍 얼음: 굴절·흡수·반사·전반사를 직접 계산해 배경까지 포함한 색으로 바꾼다.
+                float iceOptics=_Element==4?_BodyRealism*(1-saturate(_OwnershipTint)):0;
+                [branch] if (iceOptics>0)
+                {
+                    float pulse=max(input.action.y,input.action.x*.72);
+                    float3 ice=IceOptics(input.world,input.positionCS,normal,SafeNormalize(input.normal)*IS_FRONT_VFACE(face,1,-1),
+                        view,iceInclusion,frost,pulse,lighting.bakedGI);
+                    color=lerp(color,ice,iceOptics);
+                    localReflection*=1-iceOptics;
+                    alpha=lerp(alpha,1,iceOptics);
+                }
+                // 사실풍 물방울: 해석적 볼 렌즈 굴절·Fresnel·우주 반사·집광·Beer 흡수로 배경까지 포함한 색을 만든다.
+                [branch] if (waterOptics>0)
+                {
+                    float3 water=WaterOptics(input.world,input.droplet,normal,SafeNormalize(input.normal)*IS_FRONT_VFACE(face,1,-1),
+                        view,input.action.y,lighting.bakedGI);
+                    color=lerp(color,water,waterOptics);
+                    localReflection*=1-waterOptics;
+                    alpha=lerp(alpha,1,waterOptics);
+                }
+                [branch] if (_Element==8 && _BodyRealism*(1-saturate(_OwnershipTint))>0)
+                {
+                    float3 crystal=CrystalOptics(input.world,input.positionCS,SafeNormalize(input.normal)*IS_FRONT_VFACE(face,1,-1),
+                        view,input.uv,input.crystalAxis,input.elementData.xy,input.detail.y,input.action.y,lighting.bakedGI);
+                    color=lerp(color,crystal,crystalOptics);
+                    localReflection*=1-crystalOptics;
+                    alpha=lerp(alpha,1,crystalOptics);
+                }
                 // 지면을 굴절한 어두운 몸체도 큰 면과 실루엣이 읽히도록 약한 측광을 보탠다.
                 float3 finalColor=color+localReflection;
                 float darkBody=1-smoothstep(.07,.32,dot(finalColor,float3(.2126,.7152,.0722)));
                 float3 shapeNormal=SafeNormalize(input.normal);
                 float shapeRim=pow(1-saturate(abs(dot(shapeNormal,view))),2);
-                float sideLight=smoothstep(-.25,.8,dot(shapeNormal,normalize(float3(-.55,.65,-.5))));
-                float3 readableTint=lerp(float3(.48,.61,.7),saturate(_BaseColor.rgb)*.65+.2,.42);
-                finalColor+=readableTint*_ReadabilityFill*darkBody*(.24+.45*sideLight+.5*shapeRim)*(1-saturate(_OwnershipTint));
-                if (_Element==10 && accent<.5 && _BodyRealism>0)
-                {
-                    // 중심이 조명과 가독성 보정으로 회색이 되지 않게 하고 경계에만 반사를 남긴다.
-                    float3 lens=emission+(localReflection+lavaBounce*.12)*shapeRim*.16;
-                    finalColor=lerp(finalColor,lens,_BodyRealism*(1-saturate(_OwnershipTint)));
-                }
+                float sideLight=smoothstep(-.25,.8,dot(shapeNormal,ElementKeyDir()));
+                // 결정·붕괴는 고정 청회색 대신 주 색으로 보조광을 칠해 자수정·녹슨 암석 색을 지킨다.
+                float3 ownTint=saturate(_BaseColor.rgb)*.65+.2;
+                float3 readableTint=_Element==8 || _Element==9?ownTint:lerp(float3(.48,.61,.7),ownTint,.42);
+                finalColor+=readableTint*_ReadabilityFill*darkBody*(.24+.45*sideLight+.5*shapeRim)*(1-saturate(_OwnershipTint))*(1-iceOptics)*(1-waterOptics)*(1-.6*crystalOptics)*(_Element==8?lerp(1,lerp(.2,1,step(.45,accent)),_BodyRealism):1);
+                // 스스로 빛나거나 칠흑인 우주 원소(빛·암흑물질·중력)는 조명·가독성 보정 없이 계산한 빛을 그대로 쓴다.
+                finalColor=lerp(finalColor,unlitColor,unlit);
+                // 소유 링·시설 결정처럼 소유 색을 칠한 재질은 역광을 받지 않는다.
+                finalColor+=LegionBacklightTint(LegionBurstBacklight(input.world,shapeNormal,view),_BaseColor.rgb,_BacklightAlbedoMix)
+                    *(1-saturate(_OwnershipTint))*(1-unlit);
                 float3 foggedColor = MapTestDustPremultiplied(MixFog(finalColor, input.fog), 1.0,
                     MapTestDustAtSurface(input.world));
                 return half4(foggedColor, saturate(alpha * _Opacity * input.detail.w));

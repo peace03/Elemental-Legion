@@ -22,7 +22,7 @@ MonoBehaviour:
   bodyParticleOverride: {fileID: 2100000, guid: 048e19b9f5265101a4fb6e11ac2df9a1, type: 2}
   mesh: {fileID: 4300000, guid: af7a291c41f6aea44bcbc95412f74adf, type: 2}
   fragmentMesh: {fileID: 4300000, guid: a7b6ca3755b93bc45888ebd9183c7fe3, type: 2}
-  tint: {r: 0.65, g: 0.7, b: 0.76, a: 1}
+  tint: {r: 0.68, g: 0.7, b: 0.73, a: 1}
   size: 1
   emission: 1
   lifetime: 0.65
@@ -39,6 +39,6 @@ MonoBehaviour:
   particleTrailLength: 1.5
   bodyParticleSize: 1.5
   bodyParticleOpacity: 0.94
-  particleColumns: 5
-  particleRows: 5
+  particleColumns: 8
+  particleRows: 8
   particleAspect: 1

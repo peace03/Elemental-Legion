@@ -24,7 +24,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _NoiseTex:
-        m_Texture: {fileID: 2800000, guid: 1d0de0d81b5d2b14ab66a491e617cc16, type: 3}
+        m_Texture: {fileID: 2800000, guid: 3ef952d1edf24514acfbb12994ec3db1, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _NormalMap:
@@ -47,14 +47,14 @@ Material:
     m_Floats:
     - _BodyRealism: 1
     - _Absorption: 0.7
-    - _AmbientFill: 0.32
-    - _CoreOpacity: 0.4
+    - _AmbientFill: 0
+    - _CoreOpacity: 1
     - _DeformationStrength: 1
     - _DepthWrite: 0
     - _Distortion: 0.008
     - _Element: 2
-    - _EmissionStrength: 0.8
-    - _Flow: 0.85
+    - _EmissionStrength: 1.1
+    - _Flow: 1
     - _FoamStrength: 0
     - _Metallic: 0
     - _NormalStrength: 0.85
@@ -63,14 +63,15 @@ Material:
     - _OwnershipTint: 0
     - _ReflectionMipCount: 0
     - _ReflectionStrength: 0
-    - _Roughness: 0.92
+    - _ReadabilityFill: 0
+    - _Roughness: 0.9
     - _SurfaceExposure: 1
-    - _SurfaceReflection: 0.08
+    - _SurfaceReflection: 0
     - _SurfaceSaturation: 1
     - _SurfaceScale: 1.4
     - _Transmission: 0
     m_Colors:
-    - _BaseColor: {r: 0.53, g: 0.45, b: 0.34, a: 1}
-    - _SecondColor: {r: 0.87, g: 0.8, b: 0.67, a: 1}
+    - _BaseColor: {r: 0.52, g: 0.84, b: 1, a: 1}
+    - _SecondColor: {r: 0.94, g: 0.98, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

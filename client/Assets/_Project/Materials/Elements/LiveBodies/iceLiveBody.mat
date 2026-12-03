@@ -50,12 +50,15 @@ Material:
     - _AmbientFill: 0.32
     - _CoreOpacity: 0.9
     - _DeformationStrength: 0.35
-    - _DepthWrite: 0
+    - _DepthWrite: 1
     - _Distortion: 0.021
     - _Element: 4
     - _EmissionStrength: 0.8
     - _Flow: 0.85
     - _FoamStrength: 0
+    - _IceBrightness: 2.4
+    - _IceLightGain: 7
+    - _IceWhiteness: 0.45
     - _Metallic: 0
     - _NormalStrength: 0.17
     - _Opacity: 1

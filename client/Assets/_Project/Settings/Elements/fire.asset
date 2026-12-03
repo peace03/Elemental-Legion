@@ -39,6 +39,6 @@ MonoBehaviour:
   particleTrailLength: 1.5
   bodyParticleSize: 1.45
   bodyParticleOpacity: 0.94
-  particleColumns: 12
-  particleRows: 6
+  particleColumns: 16
+  particleRows: 4
   particleAspect: 0.5
