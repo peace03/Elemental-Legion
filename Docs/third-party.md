@@ -1,5 +1,49 @@
 # 외부 자료와 고지
 
+## 원소 사실풍 확장 CC0 에셋 (2026-12-02)
+
+- **Unity Labs Paris 연기·구름 플립북 (CC0):** Houdini 시뮬레이션 VFX 이미지 시퀀스 배포본에서 `WispySmoke03-flipbooks.zip`(3,626,957B, SHA-256 `489e3158a5c082fa87d5f768bb4bd3065b595c0a0768ba63706d46cce883c69b`), `WispySmoke03b-flipbooks.zip`(3,180,122B, SHA-256 `c44a90dc82742b686cd2272fcb613ffca587e26c11b8106aaf5860391802c6e2`), `Cloud02-flipbooks.zip`(3,433,127B, SHA-256 `99ce5ed3ec21646dd4a0644c2149978ed4f2fd9ab2ef269b5cfcc89a7a9cc036`) 안의 `8x8` TGA 시트(1024×1024 RGBA, 64프레임)를 각각 무손실 PNG로 변환해 `client/Assets/_Project/Art/Elements/Smoke/WispySmoke03_8x8.png`, `WispySmoke03b_8x8.png`, `Cloud02_8x8.png`에 저장했다. `WispySmoke03`·`WispySmoke03b`는 연기·바람 원소 입자 표현에 사용하고, `Cloud02_8x8.png`는 현재 사용하지 않고 보관 중이다. CC0이라 고지 의무는 없다. [배포 글](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)
+- **Poly Haven 대지 달 암석·먼지 (CC0):** [Moon Rock 01](https://polyhaven.com/a/moon_rock_01) 1K FBX(321,388B, SHA-256 `b972e8eb36bb5a1da5c7fa4c4c4f6562c283d5fe209fbf12a5d29018fcb74b83`) 및 1K JPG 색상·OpenGL 노멀·거칠기 3장, [Moon Rock 03](https://polyhaven.com/a/moon_rock_03) 1K FBX(189,244B, SHA-256 `205e932fa3f0c6f76a96cb1fc83c80e24a9cf6fd56937ad669f66a43db1ecc8f`) 및 1K JPG 3장, [Moon Dusted 01](https://polyhaven.com/a/moon_dusted_01) 1K JPG 3장을 `client/Assets/_Project/Art/Elements/Earth/`에 저장했다. `Tools/Art/element_earth_rocks.py`로 `moon_rock_01_1k.fbx`를 원점 중심·반경 ~0.65m로 정규화하고 UV를 보존해 `EarthDetail.fbx`(7,000 삼각형)와 `EarthBattle.fbx`(1,500 삼각형)를 생성했다. [Poly Haven CC0 조건](https://polyhaven.com/license)
+- **ambientCG 생명 잎·이끼 질감 (CC0 1.0):** [Leaf 001](https://ambientcg.com/a/Leaf001) `Leaf001_1K-JPG.zip`(5,098,282B, SHA-256 `9f5fbaf05e0f5049bc6d17681ee522ab87e3f642990d91c027643440acecdda8`)에서 1024×1024 `Color`, `NormalGL`, `Roughness`, `Opacity`, `AmbientOcclusion`, `Displacement` JPG 6장을, [Moss 002](https://ambientcg.com/a/Moss002) `Moss002_1K-JPG.zip`(10,391,949B, SHA-256 `727d4e3134f604837c2e11aa3bf12417a022d3c668a6d7339efa572fdbb056bb`)에서 1024×1024 `Color`, `NormalGL`, `Roughness`, `AmbientOcclusion` JPG 4장을 추출해 `client/Assets/_Project/Art/Elements/Life/`에 저장했다. [ambientCG CC0 조건](https://docs.ambientcg.com/license/)
+- **Poly Haven 부패 녹 질감 (CC0):** [Rust Coarse 01](https://polyhaven.com/a/rust_coarse_01) 1K JPG `diff`(845,196B, SHA-256 `369f69eb86a7dcc4e5b6e30b1f3a4da5ce6ba50cf417de937efb4f09101f88d4`), `nor_gl`(763,053B, SHA-256 `08ae69576b453b0970f5982d359897f09aae41c7cb18c19c02de37324160625c`), `rough`(712,003B, SHA-256 `f5b4a23044af1b49284e6adb082f49e6ea1a33c3753d5641e36f72de1ebf323e`) 3장을 `client/Assets/_Project/Art/Elements/Decay/`에 저장했다. [Poly Haven CC0 조건](https://polyhaven.com/license)
+
+## 대지 원소의 마른 갈색 흙 질감 (CC0, 2026-12-02)
+
+- **Poly Haven [Brown Mud Dry](https://polyhaven.com/a/brown_mud_dry)**, **CC0** — [Poly Haven CC0 조건](https://polyhaven.com/license). 상업 이용·수정이 가능하고 고지 의무는 없다. 공식 API(`https://api.polyhaven.com/files/brown_mud_dry`)의 1K JPG 3장을 수정 없이 `client/Assets/_Project/Art/Elements/Earth/`에 저장했고 MD5가 API 값과 일치했다.
+  - [`brown_mud_dry_diff_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_diff_1k.jpg): 920,456B, SHA-256 `a56281b644de614787340f3db45e28d2f72ec32fc19a442f99002bae0ab11398`
+  - [`brown_mud_dry_nor_gl_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_nor_gl_1k.jpg): 1,539,092B, SHA-256 `4dd82ecb3e810d4de49d34c7d6cc30152129434a58b3bd786bc9952bc8874877`
+  - [`brown_mud_dry_rough_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_rough_1k.jpg): 390,385B, SHA-256 `31fb99629f533924b1150a7dac8d9432de85450bb45cda5033e3eb723f8dda04`
+- 사용: `earthLiveBody`·`earthSolidBody`·`earth` 머티리얼의 색·노멀(NormalMap)·거칠기(선형). 흙덩이 FBX(`EarthDetail`·`EarthBattle`)는 `Tools/Art/element_earth_soil.py`로 직접 만들었다. 깊은 틈 속흙·겉흙 톤 대비와 부스러기 모션은 `ElementBodyRealism.hlsl`·`ElementBody.shader`의 대지 분기에서 프로젝트 코드로 더한다.
+- 후보 중 따뜻한 갈색 알갱이와 작은 흙뭉치가 가장 뚜렷해 채택했다(`brown_mud_03`·`brown_mud`는 젖은 암갈색 진흙). 이전에 쓰던 `rock_boulder_cracked`는 돌처럼 보여 제거했다.
+- 검증: Unity 6000.6.0f1 D3D11 배치 렌더(전투 줌), `fxc` vs_5_0·ps_5_0 컴파일.
+
+## 원소 8종 사실풍 개편의 재사용 자산과 참고 기법 (2026-12-02)
+
+- 새 외부 파일·패키지는 들이지 않았다. 프로젝트에 이미 있는 CC0 자산만 다시 썼다: ambientCG `Leaf001` 색·노멀·거칠기(생명 꽃의 잎·꽃잎맥), Poly Haven `rust_coarse_01`(붕괴 파쇄암), Unity Labs `WispySmoke03`·`WispySmoke03b`(연기·바람 입자). 출처·해시는 위 CC0 에셋 절과 같다. `Moss002`와 `MyceliumMask`는 저장소에 남아 있지만 생명 셰이더가 더는 참조하지 않는다.
+- 결정·생명·붕괴 FBX는 `Tools/Art/`의 자체 Blender 스크립트로 만들었다.
+- 확인일: 2026-12-02.
+- 아래는 공개된 원리·공식만 참고해 HLSL·C#을 새로 작성했다. 원본 코드·텍스처는 복사하지 않았다.
+  - Schneider & Vos, *Nubis*(SIGGRAPH 2015): 연기의 Beer-Powder·전방 산란 근사. [발표 자료](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn)
+  - Jimenez, *Next Generation Post Processing in Call of Duty: Advanced Warfare*(SIGGRAPH 2014): URP 내장 고품질 Bloom 사용 근거. [발표 자료](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/)
+  - Epic *Pivot Painter* 원리: 붕괴 조각의 피벗을 정점 UV에 구워 정점 셰이더에서 강체 회전. 패키지는 도입하지 않았다. [Pivot Painter 문서](https://dev.epicgames.com/documentation/en-us/unreal-engine/pivot-painter-tool-2.0-in-unreal-engine) · [maxartz15/VertexAnimation(MIT, 참고)](https://github.com/maxartz15/VertexAnimation)
+  - 물 코스틱: Shadertoy *Tileable Water Caustic*(`MdlXz8`)의 간섭 원리만 참고. **Shadertoy 원본 코드는 복사하지 않았다**(기본 라이선스 CC BY-NC-SA). [원본 페이지](https://www.shadertoy.com/view/MdlXz8)
+  - 자기장 쌍극자 장선 r = L cos²λ, SIS 중력 렌즈: 교과서·학술 공식.
+  - 바람 실사화(확인일 2026-12-02): Battlefield 2042·Just Cause 4의 바람·회오리 표현에서 알려진 원리(다층 볼륨 쉘, 서로 교차 스크롤하는 난류 노이즈 침식, 공기 굴절 왜곡)만 참고해 `ElementBody` 셰이더를 새로 작성했다. 원본 코드·에셋은 사용하지 않았다.
+
+## 태양 셰이더 (2026-12-01)
+
+- sidigrid의 "2d Sun with Bloom filter Coronal flares"(Godot 셰이더) 코드를 HLSL로 옮겨 빛 원소 본체(`client/Assets/_Project/Shaders/ElementBodyCosmic.hlsl`의 `CosmicSunNoise`·`CosmicSunFbm`, 3D 광구 `LightStarBody`)에 썼다. 페이지에 셰이더 코드가 CC0라고 명시돼 있어 고지 의무는 없다. 주연 감광을 관측 2차 법칙으로 바꾸고, 색·크기·LOD별 옥타브 수를 프로젝트에 맞게 고쳤다. [원본](https://godotshaders.com/shader/2d-sun-with-bloom-filter-coronal-flares/)
+
+## Unity Labs 화염 플립북 (2026-12-01)
+
+- Unity Labs Paris가 Houdini로 만든 VFX 이미지 시퀀스 중 `Flame02-flipbooks.zip`(8,838,111B, SHA-256 `f37b12cdae090591d537ed3bb50396f03833a49864362bf665d6817b7282c954`)의 `Flame02_16x4.tga`를 PNG로 무손실 변환해 `client/Assets/_Project/Art/Elements/Fire/Flame02_16x4.png`로 넣었다. 16×4칸, 64프레임이 끊김 없이 반복된다. 불 원소 본체와 효과 입자가 쓴다. CC0이라 고지 의무는 없다. [배포 글](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)
+- 비교용으로 받은 `Flame03-flipbooks.zip`은 프로젝트에 넣지 않았다.
+
+## 전장 성운과 행성 표면 (2026-11-30)
+
+- 돛자리 초신성 잔해의 관측 사진에서 가스의 밀도를 추출하고 별과 넓은 바탕광을 줄였다. 게임에서는 청색 계열로 채색한다. 표기 원문은 “ESO/VPHAS+ team. Acknowledgement: Cambridge Astronomical Survey Unit”이다. [ESO 관측 사진](https://www.eso.org/public/images/eso2214a/) · [ESO의 이용 조건](https://www.eso.org/public/outreach/copyright/)
+- Solar System Scope / INOVE의 Moon Color Map을 회색조로 변환하고 구형 행성에 조명을 적용했다. 두 이미지 모두 CC BY 4.0으로 배포된다. 게임 설정의 ‘표현’ 탭과 Player에 동봉하는 고지에 출처를 표시한다. [Solar System Scope](https://www.solarsystemscope.com/textures/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [배포용 고지](../client/Assets/StreamingAssets/ThirdParty/SpaceImagery.txt)
+
 ## UI/UX Pro Max (2026-11-16)
 
 - 공식 npm 패키지 `ui-ux-pro-max-cli@2.15.0`의 Codex 템플릿으로 생성한 `ui-ux-pro-max` 스킬을 프로젝트의 `.agents/skills/ui-ux-pro-max/`에 설치했다. 배포본의 `gitHead`와 릴리스 태그가 가리키는 커밋은 `a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5`이다. [고정 릴리스](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/releases/tag/v2.15.0) · [Codex 템플릿](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/a38d04c3d5c298c851dbe5e6ee1965ee3de42cb5/cli/assets/templates/platforms/codex.json)
