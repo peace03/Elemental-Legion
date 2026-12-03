@@ -1,0 +1,15 @@
+Elemental Legion — battlefield sky
+
+Vela supernova remnant, eso2214a
+ESO/VPHAS+ team. Acknowledgement: Cambridge Astronomical Survey Unit
+https://www.eso.org/public/images/eso2214a/
+The game isolates the gaseous filaments, reduces foreground stars, resizes the
+image and shades the derived density texture in blue.
+
+Moon Color Map
+Solar System Scope / INOVE
+https://www.solarsystemscope.com/textures/
+The game converts the color map to greyscale, tints it and lights it on a sphere.
+
+Both original images are licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/

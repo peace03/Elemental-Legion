@@ -32,6 +32,10 @@ namespace ElementalLegion.Client.Legion
         private float burstFollow = .36f;
         [SerializeField, Range(.5f, 1.2f), Tooltip("맵 가장자리에서 빅뱅의 잔광을 화면 안쪽으로 옮기는 정도입니다. 값 1은 화면의 짧은 변을 기준으로 약 4분의 1을 옮깁니다.")]
         private float burstFraming = 1f;
+        [SerializeField, Range(20, 85), Tooltip("전투 중 카메라가 맵 아래쪽 끝(Z=0)에 있을 때 빅뱅을 내려다보는 각도(도)입니다. 위쪽 끝 각도와 함께 빅뱅의 고정 위치와 깊이를 정합니다.")]
+        private float burstSightFromBottom = 47.5f;
+        [SerializeField, Range(25, 89), Tooltip("전투 중 카메라가 맵 위쪽 끝에 있을 때 빅뱅을 내려다보는 각도(도)입니다. 아래쪽 끝 각도보다 커야 합니다.")]
+        private float burstSightFromTop = 77.5f;
         [SerializeField, Min(1), Tooltip("원소의 이동 높이에서 별밭까지 아래로 잰 거리(m)입니다.")]
         private float starDepth = 4400;
         [SerializeField, Min(1), Tooltip("별밭 텍스처가 한 번 반복되는 월드 거리(m)입니다.")]
@@ -88,6 +92,7 @@ namespace ElementalLegion.Client.Legion
         private Vector4 openingNucleus, openingNucleusVortex;
 
         internal Material SpaceMaterial => spaceMaterial;
+        internal bool UsesWorldBurst => spaceMaterial != null && spaceMaterial.IsKeywordEnabled("_LEGION_BURST_CROSS_PARTICLES");
         internal float AnimationSeconds => openingSeconds ?? (Application.isPlaying ? Time.unscaledTime - animationStart : 0);
         private Vector2 MapCenter => Vector2.one * (worldSize * .5f);
         private Vector2 WorldCenter => centerOnWorld && worldSize > 0
@@ -99,6 +104,23 @@ namespace ElementalLegion.Client.Legion
             {
                 Vector2 center = worldSize > 0 ? MapCenter : WorldCenter + burstOffset;
                 return new Vector3(center.x, -Mathf.Max(1, burstDepth), center.y);
+            }
+        }
+
+        /// <summary>
+        /// 전투 중 빅뱅의 고정 월드 위치. 맵 아래쪽 끝과 위쪽 끝에서 정한 각도로 내려다보이도록
+        /// 맵 크기에 맞춰 깊이와 Z를 구한다. 카메라와 무관하므로 돌·행성의 광파 도달 시각과 방향이 화면의 섬광과 일치한다.
+        /// </summary>
+        internal Vector3 BattleBurstOrigin
+        {
+            get
+            {
+                if (worldSize <= 0) return OpeningOrigin;
+                float bottom = 1f / Mathf.Tan(Mathf.Clamp(burstSightFromBottom, 20f, 85f) * Mathf.Deg2Rad);
+                float top = 1f / Mathf.Tan(Mathf.Clamp(burstSightFromTop, 25f, 89f) * Mathf.Deg2Rad);
+                // Z = D·cot(아래쪽 각), Z − 맵 크기 = D·cot(위쪽 각)
+                float depth = worldSize / Mathf.Max(.05f, bottom - top);
+                return new Vector3(worldSize * .5f, -Mathf.Max(1f, depth), depth * bottom);
             }
         }
 
@@ -140,10 +162,10 @@ namespace ElementalLegion.Client.Legion
             internal readonly Vector4 OpeningNucleus, OpeningNucleusVortex;
             internal readonly Vector2 BurstImageOffset;
             internal readonly int FogSteps;
-            internal readonly float WorldSize;
+            internal readonly float WorldSize, LayoutWorldSize;
 
             internal Frame(Vector4 sphere, Vector4 stars, Vector4 burst, Vector2 burstImageOffset, int fogSteps, float worldSize,
-                Vector4 opening, Vector4 openingNucleus, Vector4 openingNucleusVortex)
+                Vector4 opening, Vector4 openingNucleus, Vector4 openingNucleusVortex, float layoutWorldSize)
             {
                 Sphere = sphere;
                 Stars = stars;
@@ -151,6 +173,7 @@ namespace ElementalLegion.Client.Legion
                 BurstImageOffset = burstImageOffset;
                 FogSteps = fogSteps;
                 WorldSize = worldSize;
+                LayoutWorldSize = layoutWorldSize;
                 Opening = opening;
                 OpeningNucleus = openingNucleus;
                 OpeningNucleusVortex = openingNucleusVortex;
@@ -313,9 +336,13 @@ namespace ElementalLegion.Client.Legion
 
             // 직교 카메라의 평행 이동에 시차가 생기도록 렌더링 좌표에만 추종 비율을 적용한다.
             float burstRatio = Mathf.Clamp01(burstFollow);
+            bool usesWorldBurst = UsesWorldBurst;
             Vector3 origin = OpeningOrigin;
+            // 개막의 폭발 지점에서 전투용 고정 위치로 카메라 접근과 함께 옮긴다. 화면 보정 없이 발광점과 광원이 같다.
+            if (usesWorldBurst && worldSize > 0)
+                origin = Vector3.Lerp(origin, BattleBurstOrigin, Mathf.SmoothStep(0f, 1f, battlefieldFraming));
             var burstPosition = new Vector2(origin.x, origin.z);
-            if (worldSize <= 0) burstPosition += cameraOffset * burstRatio;
+            if (!usesWorldBurst && worldSize <= 0) burstPosition += cameraOffset * burstRatio;
             Vector2 starOffset = cameraOffset * Mathf.Max(burstRatio, Mathf.Clamp01(starFollow));
             float starHeight = Mathf.Min(origin.y - 1, -starDepth);
             float light = openingSeconds.HasValue
@@ -325,10 +352,10 @@ namespace ElementalLegion.Client.Legion
                 new Vector4(center.x, sphereCenter.y, center.y, Mathf.Max(1, sphereRadius)),
                 new Vector4(starOffset.x, starOffset.y, starHeight, Mathf.Max(1, starTileSize)),
                 new Vector4(burstPosition.x, burstPosition.y, origin.y, Mathf.Max(1, burstExtent)),
-                FrameBurstImage(camera, origin),
+                usesWorldBurst ? Vector2.zero : FrameBurstImage(camera, origin),
                 Mathf.Clamp(fogSteps, 8, 48), wideShot ? 0f : worldSize,
                 new Vector4(elapsed, light, Mathf.Max(0, openingEjecta), Mathf.Max(.01f, openingCloudRadius)),
-                openingNucleus, openingNucleusVortex);
+                openingNucleus, openingNucleusVortex, worldSize);
         }
 
         private Vector2 FrameBurstImage(WorldCamera camera, Vector3 origin)

@@ -154,6 +154,10 @@ namespace ElementalLegion.Client.UI
             motion = Setting(accessibilityPage, "UI 동작 줄이기", new[] { "끄기", "켜기" }, 149);
             ui.Label(accessibilityPage, "Accessibility hint", "원소와 소속은 색뿐 아니라 아이콘·형태·이름으로도 구분합니다.",
                 17, 26, 232, 864, 68, ObservatoryUi.Muted);
+            ui.Label(accessibilityPage, "Space imagery credits",
+                "전장 성운 이미지 · ESO/VPHAS+ team. Acknowledgement: Cambridge Astronomical Survey Unit\n" +
+                "행성 표면 · Solar System Scope / INOVE　|　CC BY 4.0 · 밀도와 색상 가공",
+                15, 26, 318, 862, 75, ObservatoryUi.Muted);
             vsync.onValueChanged.AddListener(value =>
             {
                 limit.interactable = value == 0;

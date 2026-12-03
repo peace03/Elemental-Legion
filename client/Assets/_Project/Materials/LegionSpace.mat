@@ -11,7 +11,8 @@ Material:
   m_Shader: {fileID: 4800000, guid: 62b7f4683be5dd64bbd415f0fdd52ac0, type: 3}
   m_Parent: {fileID: 2100000, guid: 0699fb56d8b1f8148930fb7660fdc639, type: 2}
   m_ModifiedSerializedProperties: 0
-  m_ValidKeywords: []
+  m_ValidKeywords:
+  - _LEGION_BURST_CROSS_PARTICLES
   m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
@@ -22,19 +23,48 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _BurstFlowTex:
+        m_Texture: {fileID: 2800000, guid: b7f1864f24a44540a659f60ab3524553, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _LegionFarMoon:
+        m_Texture: {fileID: 2800000, guid: 0c21fc345dc14fe78fd396c7f08eb01b, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _LegionFarVeil:
+        m_Texture: {fileID: 2800000, guid: 865bd30cd3b14577ace17c7249bc7ff2, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _BattlefieldBurstGasGain: 1.4
+    - _BurstAmbientRim: 0.2
+    - _BurstBacklightGain: 1
+    - _BurstCrossParticles: 1
+    - _BurstDustGain: 1
+    - _BurstFlowStrength: 1.2
+    - _BurstIntensity: 2
+    - _BurstMoonRimGain: 1
     - _BurstPropagationStrength: 1.65
+    - _BurstRockRimGain: 1
     - _ClipSpaceToWorld: 1
     - _DeepDustBase: 0.11
     - _DeepDustLayers: 0.41
+    - _LegionFarStrength: 1
+    - _FieldSkyExposure: -1.25
+    - _NearDustStrength: 0.64
+    - _NearDustSpacing: 11
     - _StarIntensity: 2
     - _TravelDustBurstReach: 275
     - _TravelDustBurstStrength: 0.38
     - _VolumetricLighting: 1
     m_Colors:
+    - _BurstBattleCross: {r: 0.35, g: 0.5, b: 0, a: 0}
+    - _BurstCameraStream: {r: 1, g: 1, b: 4, a: 32}
+    - _BurstCrossLight: {r: 1.4, g: 4.4, b: 1, a: 1}
     - _BurstFogColor: {r: 0.045, g: 0.57, b: 1, a: 1}
+    - _BurstParticleSettings: {r: 1, g: 1, b: 1, a: 40}
     - _TravelDustColor: {r: 0.14, g: 0.21, b: 0.25, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

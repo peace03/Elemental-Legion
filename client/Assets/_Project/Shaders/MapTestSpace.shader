@@ -4,7 +4,9 @@ Shader "Elemental Legion/MapTest Space"
     {
         [NoScaleOffset] _StarTex ("별밭", 2D) = "black" {}
         [ToggleUI] _DistantStars ("먼 하늘에 별 고정", Float) = 0
-        [ToggleUI] _ClipSpaceToWorld ("전장 경계 밖 배경을 검게 표시", Float) = 0
+        [ToggleUI] _ClipSpaceToWorld ("전장 경계 밖 배경을 어둡게 표시", Float) = 0
+        _OutsideWorldDim ("전장 경계 밖 배경의 밝기 비율", Range(0, 1)) = 0.35
+        _OutsideWorldFade ("경계에서 바깥 밝기까지 어두워지는 거리 (m)", Range(1, 300)) = 60
         _StarTint ("별빛 색", Color) = (1, 1, 1, 1)
         _StarIntensity ("별빛 밝기", Range(0, 4)) = 1
         _FarGroupIntensity ("먼 별무리의 밝기", Range(0, 3)) = 0
@@ -13,7 +15,29 @@ Shader "Elemental Legion/MapTest Space"
         _TwinkleStrength ("별빛이 반짝이는 강도", Range(0, 1)) = 0.32
         _TwinkleSpeed ("별빛이 반짝이는 속도", Range(0, 3)) = 1
         _SpaceColor ("우주 바탕색", Color) = (0.005, 0.012, 0.022, 1)
+        _LegionFarStrength ("원경 행성과 성운의 선명도", Range(0, 1)) = 0
+        _FieldSkyExposure ("전투 배경 노출 보정 (EV)", Range(-2, 1)) = 0
+        _LegionFarPlanet ("맵 중심 기준 행성 중심 XYZ와 반지름 (m)", Vector) = (430, -326, 468, 139.5)
+        _LegionFarCloudAnchor ("맵 중심 기준 성운 중심 XYZ와 밝기", Vector) = (-440, -376, -9, 1)
+        _LegionFarCloudSize ("성운의 가로와 세로 크기 (m)", Vector) = (414, 404, 0, 0)
+        _LegionFarLight ("시설 주광을 향한 월드 방향", Vector) = (0.355, 0.743, -0.567, 0)
+        [NoScaleOffset] _LegionFarMoon ("행성 표면", 2D) = "gray" {}
+        [NoScaleOffset] _LegionFarVeil ("성운의 가스 밀도", 2D) = "black" {}
         [NoScaleOffset] _BurstTex ("빅뱅 발광", 2D) = "black" {}
+        [NoScaleOffset] _BurstFlowTex ("빅뱅의 가는 가스 결", 2D) = "black" {}
+        [Toggle(_LEGION_BURST_CROSS_PARTICLES)] _BurstCrossParticles ("빅뱅에 흰 십자와 푸른 입자 표시", Float) = 0
+        _BurstCrossLight ("십자의 기본 밝기·최대 밝기·크기·맥동 속도", Vector) = (1, 3.8, 1, 1)
+        _BurstBattleCross ("전투 중 십자의 밝기·크기 배율 (섬광 순간에는 기본값으로 커짐)", Vector) = (0.35, 0.5, 0, 0)
+        _BurstCameraStream ("카메라로 날아오는 입자의 밝기·속도 배율·스치는 최소·최대 반경 (m)", Vector) = (1, 1, 4, 32)
+        _BurstParticleSettings ("입자의 밝기·크기·이동 속도·광파 속도", Vector) = (1, 1, 1, 1)
+        _BurstRockRimGain ("광파가 암석의 가장자리를 비추는 밝기", Range(0, 4)) = 1
+        _BurstMoonRimGain ("광파가 달의 가장자리를 비추는 밝기", Range(0, 4)) = 1
+        _BurstBacklightGain ("빅뱅이 원소·시설의 외곽을 뒤에서 비추는 역광 밝기", Range(0, 4)) = 1
+        _BurstDustGain ("광파가 카메라 근처 먼지를 비추는 밝기", Range(0, 4)) = 1
+        _BurstAmbientRim ("섬광이 없을 때도 빅뱅이 암석·달의 가장자리를 은은하게 비추는 비율", Range(0, 1)) = 0.2
+        _BurstFlowStrength ("빅뱅 가스의 밀도와 발광", Range(0, 2)) = 0
+        _BattlefieldBurstGasGain ("전장 빅뱅 가스의 발광 보정", Range(1, 2)) = 1
+        _BurstFlowSpeed ("빅뱅 가스가 흐르는 속도", Range(0, 2)) = 1
         _BurstIntensity ("빅뱅 밝기", Range(0, 8)) = 1.45
         _BurstPulseStrength ("빅뱅 빛결의 강도", Range(0, 0.95)) = 0.52
         _BurstPulseSpeed ("빅뱅 빛결이 퍼지는 속도", Range(0, 3)) = 1
@@ -39,6 +63,9 @@ Shader "Elemental Legion/MapTest Space"
         _WispScale ("성운 무늬 배율", Range(0.3, 3)) = 1
         _DriftSpeed ("성운이 흐르는 속도", Range(0, 3)) = 0.4
         [Header(Traveling battlefield dust)]
+        _NearDustStrength ("가까운 광물 먼지의 선명도", Range(0, 1)) = 0
+        _NearDustSpacing ("가까운 먼지 무리의 간격 (m)", Range(5, 24)) = 11
+        _NearDustTint ("가까운 광물 먼지의 색", Color) = (0.54, 0.64, 0.65, 1)
         _TravelDustBase ("전장에 고르게 깔리는 먼지 밀도", Range(0, 0.02)) = 0
         _TravelDustPatches ("이동하는 구역의 추가 먼지 밀도", Range(0, 0.03)) = 0
         _TravelDustWidth ("이동하는 먼지층의 간격 (m)", Range(24, 320)) = 126
@@ -69,6 +96,9 @@ Shader "Elemental Legion/MapTest Space"
 
         TEXTURE2D(_StarTex); SAMPLER(sampler_StarTex);
         TEXTURE2D(_BurstTex); SAMPLER(sampler_BurstTex);
+        TEXTURE2D(_BurstFlowTex); SAMPLER(sampler_BurstFlowTex);
+        TEXTURE2D(_LegionFarMoon); SAMPLER(sampler_LegionFarMoon);
+        TEXTURE2D(_LegionFarVeil); SAMPLER(sampler_LegionFarVeil);
         TEXTURE3D(_NoiseTex); SAMPLER(sampler_NoiseTex);
         TEXTURE2D(_MapTestFog);
         TEXTURE2D_X_FLOAT(_MapTestDustDepth);
@@ -78,11 +108,19 @@ Shader "Elemental Legion/MapTest Space"
             float4 _StarTint, _SpaceColor, _FogShadow, _FogLight, _BurstFogColor;
             float4 _VeilCenter, _VeilRadii, _DustTint;
             float4 _FarGroupBounds, _FarGroupTint;
+            float4 _NearDustTint;
+            float4 _BurstCrossLight, _BurstParticleSettings, _BurstBattleCross, _BurstCameraStream;
+            float _BurstRockRimGain, _BurstMoonRimGain, _BurstAmbientRim, _BurstDustGain, _BurstBacklightGain;
+            float4 _LegionFarPlanet, _LegionFarCloudAnchor, _LegionFarCloudSize, _LegionFarLight;
+            float _LegionFarStrength;
+            float _FieldSkyExposure;
+            float _BurstFlowStrength, _BurstFlowSpeed, _BattlefieldBurstGasGain;
+            float _NearDustStrength, _NearDustSpacing;
             float _StarIntensity, _BurstIntensity, _FogDensity, _WispScale, _DriftSpeed;
             float _TwinkleStrength, _TwinkleSpeed, _BurstPulseStrength, _BurstPulseSpeed;
             float _VolumeFill, _BurstScatter, _BurstScatterReach, _VeilDensity;
             float _HaloStrength, _DustIntensity, _DustSize, _FarGroupIntensity;
-            float _DistantStars, _ClipSpaceToWorld;
+            float _DistantStars, _ClipSpaceToWorld, _OutsideWorldDim, _OutsideWorldFade;
             float _DeepDustBase, _DeepDustLayers, _TravelDustHalfHeight;
             float _VolumetricLightStrength, _VolumetricLightSteps, _VolumetricLightAnisotropy, _VolumetricLightDustShadows;
         CBUFFER_END
@@ -93,9 +131,12 @@ Shader "Elemental Legion/MapTest Space"
         // 원시핵의 월드 중심과 먼지 반경, 응집 진행률·회전량·흰 섬광의 밝기·출현 진행률입니다.
         float4 _OpeningNucleus, _OpeningNucleusVortex;
         float _FogSteps, _SpaceTime, _MapTestSpaceWorldSize;
+        float _LegionLayoutWorldSize;
         float _MapTestVolumetricActive;
         float4 _MapTestVolumetricDepthScale, _MapTestVolumetricSize;
         #include "LegionOpeningSpace.hlsl"
+        #include "LegionBurstFlow.hlsl"
+        #include "LegionBurstParticles.hlsl"
 
         struct Varyings
         {
@@ -132,6 +173,27 @@ Shader "Elemental Legion/MapTest Space"
         bool HasSpaceWorldBounds()
         {
             return _ClipSpaceToWorld > 0.5 && _MapTestSpaceWorldSize > 0.0;
+        }
+
+        #include "LegionNearDust.hlsl"
+        #include "LegionFarSpace.hlsl"
+
+        // 시선이 이동면에 닿은 점이 맵 밖으로 나간 거리(m)입니다. 위를 보는 시선은 무한히 먼 바깥으로 봅니다.
+        float OutsideSpaceWorldDistance(float3 origin, float3 direction)
+        {
+            float distance = PlaneDistance(origin, direction, 0.0);
+            if (distance < 0.0) return 1e6;
+            float2 ground = origin.xz + distance * direction.xz;
+            float2 beyond = max(-ground, ground - _MapTestSpaceWorldSize);
+            return max(beyond.x, beyond.y);
+        }
+
+        // 맵 밖 배경을 끊지 않고 경계부터 서서히 어둡게 합니다.
+        float OutsideSpaceWorldDim(float3 origin, float3 direction)
+        {
+            [branch] if (!HasSpaceWorldBounds()) return 1.0;
+            float beyond = OutsideSpaceWorldDistance(origin, direction);
+            return lerp(1.0, saturate(_OutsideWorldDim), smoothstep(0.0, max(1.0, _OutsideWorldFade), beyond));
         }
 
         bool IsOutsideSpaceWorld(float3 origin, float3 direction)
@@ -275,6 +337,7 @@ Shader "Elemental Legion/MapTest Space"
                 float stepTransmission = exp(-sampleDepth);
                 float visibleScatter = transmission * (1.0 - stepTransmission);
                 litScatter += visibleScatter * wisp.y;
+                #if !defined(_LEGION_BURST_CROSS_PARTICLES)
                 [branch] if (_MapTestVolumetricActive < 0.5)
                 {
                     float distanceFactor = dot(fromBurst, fromBurst) * inverseScatterRadiusSq;
@@ -295,6 +358,7 @@ Shader "Elemental Legion/MapTest Space"
                     }
                     burstScatter += visibleScatter * illumination;
                 }
+                #endif
                 transmission *= stepTransmission;
                 depth += sampleDepth;
                 // 빅뱅 평면을 가로지르는 구간은 앞쪽 길이만 감쇠에 포함한다.
@@ -420,12 +484,48 @@ Shader "Elemental Legion/MapTest Space"
             return _DustTint.rgb * (_DustIntensity * dust.x * exp(-frontDepth * fraction));
         }
 
+        float4 NearDustBurstLight()
+        {
+            #if defined(_LEGION_BURST_CROSS_PARTICLES)
+            return float4(_BurstCrossLight.w, _BurstParticleSettings.w, _BurstAmbientRim, _BurstDustGain);
+            #else
+            return 0.0;
+            #endif
+        }
+
+        float3 BurstCross(float3 eye, float3 ray)
+        {
+            float3 center = _BurstLayer.xzy + float3(_BurstImageOffset.x, 0.0, _BurstImageOffset.y);
+            float3 forward = -UNITY_MATRIX_V[2].xyz;
+            float distanceAlong = dot(center - eye, forward) / max(.001, dot(ray, forward));
+            float3 onPlane = eye + ray * distanceAlong - center;
+            float2 delta = float2(dot(onPlane, UNITY_MATRIX_V[0].xyz), dot(onPlane, UNITY_MATRIX_V[1].xyz));
+            // 발광점과 같은 깊이에서 픽셀 단위로 폭을 정해, 기울어진 화면에서도 두 축의 두께를 유지한다.
+            float2 pixels = abs(delta) / max(fwidth(delta), .00001);
+            float displayScale = max(.4, _ScaledScreenParams.y / 940.0);
+            float pulse = LegionBurstPulse(_SpaceTime, 0.0);
+            // 전투 중에는 역광을 받은 원소가 주인공이 되도록 십자를 작고 어둡게 두고, 섬광 순간에만 키운다.
+            float battle = _SpaceOpening.x < 0.0 ? 1.0 : smoothstep(8.5, 10.0, _SpaceOpening.x);
+            float2 battleCross = lerp(1.0, lerp(saturate(_BurstBattleCross.xy), 1.0, pulse * pulse), battle);
+            pixels /= displayScale * max(.01, _BurstCrossLight.z * battleCross.y);
+            float gain = lerp(_BurstCrossLight.x, _BurstCrossLight.y, pulse) * battleCross.x;
+            float armScale = lerp(21.0, 34.0, pulse);
+            float2 arms = exp2(-pixels.xy / (armScale * float2(1.12, .92)))
+                        * exp2(-pixels.yx * pixels.yx / .68);
+            float radius = length(pixels);
+            float core = exp2(-.38 * radius * radius) + .42 * exp2(-radius * .44);
+            float halo = .23 * exp2(-radius / 6.5) + .035 * exp2(-radius / 24.0);
+            float3 light = (core + .75 * (arms.x + arms.y)) * float3(.91, .96, 1.0)
+                         + halo * float3(.14, .54, 1.0);
+            return distanceAlong > 0.0 && _BurstCrossLight.z > 0.0
+                ? light * (max(0.0, gain) * LegionBurstReveal(_SpaceOpening.x)) : 0.0;
+        }
+
         float4 CompositeSpace(Varyings input) : SV_Target
         {
             float3 origin, direction;
             WorldRay(input.uv, origin, direction);
-            [branch] if (HasSpaceWorldBounds() && IsOutsideSpaceWorld(origin, direction))
-                return float4(0.0, 0.0, 0.0, 1.0);
+            float outsideDim = OutsideSpaceWorldDim(origin, direction);
 
             float4 fog = SAMPLE_TEXTURE2D_LOD(_MapTestFog, sampler_LinearClamp, input.uv, 0);
 
@@ -450,13 +550,22 @@ Shader "Elemental Legion/MapTest Space"
             float3 background = _SpaceColor.rgb + stars * _StarTint.rgb * _StarIntensity;
 
             float burstDistance = PlaneDistance(origin, direction, _BurstLayer.z);
+            #if defined(_LEGION_BURST_CROSS_PARTICLES)
+            float3 burst = BurstCross(origin, direction);
+            #else
             float2 burstPosition = origin.xz + max(0.0, burstDistance) * direction.xz;
             float2 burstLocal = (burstPosition - _BurstLayer.xy - _BurstImageOffset.xy) / max(_BurstLayer.w, 0.001);
             float2 burstUV = burstLocal * 0.5 + 0.5;
             float3 burst = SAMPLE_TEXTURE2D(_BurstTex, sampler_BurstTex, burstUV).rgb;
             float borderFade = 1.0 - smoothstep(0.86, 1.0, max(abs(burstLocal.x), abs(burstLocal.y)));
             burst *= borderFade * _BurstIntensity * step(0.0, burstDistance) * BurstPulse(burstLocal) * _SpaceOpening.y;
+            LegionCompositeBurstFlow(burst, background, eyeFromBurst, direction, burstLocal,
+                max(length(ddx(burstLocal)), length(ddy(burstLocal))));
+            #endif
 
+            // 전장 배경의 노출 보정이 빅뱅 발광과 산란광을 낮추지 않도록 분리한다.
+            float skyGain = LegionFieldSkyGain(elapsed);
+            burst *= rcp(skyGain);
             float transmission = exp(-fog.x);
             float3 scatter = _FogShadow.rgb * (1.0 - transmission) + (_FogLight.rgb - _FogShadow.rgb) * fog.z;
             float3 midDust = MidDepthDust(origin, direction, burstDistance, fog.y);
@@ -464,16 +573,25 @@ Shader "Elemental Legion/MapTest Space"
             {
                 float ambient = lerp(.015, 1.0, smoothstep(.7, 3.9, elapsed));
                 scatter *= ambient;
+                #if defined(_LEGION_BURST_CROSS_PARTICLES)
+                midDust *= ambient;
+                #else
                 midDust = midDust * ambient + OpeningEjecta(eyeFromBurst, direction, elapsed);
                 burst += OpeningSeed(eyeFromBurst, direction, elapsed);
+                #endif
             }
-            scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w * _MapTestBurstPropagation.w);
-            float3 space = background * transmission + burst * exp(-fog.y) + scatter + midDust;
+            scatter += _BurstFogColor.rgb * (_BurstIntensity * _BurstScatter * fog.w * _MapTestBurstPropagation.w / skyGain);
+            float3 space = background * transmission + burst * exp(-fog.y) + scatter;
+            space = LegionCompositeFarSpace(space, origin, direction) + midDust;
             float2 travelDust = MapTestDustAlongRay(origin, direction, 1e6);
             space = MapTestDustPremultiplied(space, 1.0, travelDust);
+            space *= skyGain;
+            space = LegionCompositeNearDust(space, origin, direction, _MapTestSpaceWorldSize,
+                elapsed, _NearDustStrength, _NearDustSpacing, _NearDustTint.rgb, _MapTestDustFlow,
+                _BurstLayer.xzy, _SpaceTime, NearDustBurstLight());
             [branch] if (_OpeningNucleus.w > 0.0)
                 space += OpeningNucleusAssembly(origin, direction);
-            return float4(space, 1.0);
+            return float4(space * outsideDim, 1.0);
         }
 
         float4 CompositeDustGeometry(Varyings input) : SV_Target
@@ -535,6 +653,7 @@ Shader "Elemental Legion/MapTest Space"
                 float forward = max(dot(direction, GetViewForwardDir()), 0.0001);
                 range.y = min(range.y, (sceneDepth - originDepth) / forward);
             }
+            else range.y = LegionLimitScatterToPlanet(origin, direction, range.y);
             if (range.y <= range.x)
                 return float4(0.0, 0.0, 0.0, sceneDepth);
 
@@ -629,6 +748,7 @@ Shader "Elemental Legion/MapTest Space"
         {
             Name "IntegrateFog"
             HLSLPROGRAM
+            #pragma shader_feature_local_fragment _LEGION_BURST_CROSS_PARTICLES
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment IntegrateFog
@@ -638,6 +758,7 @@ Shader "Elemental Legion/MapTest Space"
         {
             Name "CompositeSpace"
             HLSLPROGRAM
+            #pragma shader_feature_local_fragment _LEGION_BURST_CROSS_PARTICLES
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment CompositeSpace
@@ -675,6 +796,20 @@ Shader "Elemental Legion/MapTest Space"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment CompositeVolumetricLighting
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "LegionBurstParticles"
+            Blend One One
+            ColorMask RGB
+            ZTest LEqual
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex BurstParticleVertex
+            #pragma fragment BurstParticleFragment
+            #include "LegionBurstParticleDraw.hlsl"
             ENDHLSL
         }
     }
