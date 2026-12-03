@@ -13,6 +13,7 @@ using LiteNetLib.Utils;
 using NUnit.Framework;
 using TMPro;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -248,6 +249,81 @@ namespace ElementalLegion.Client.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        [TestCase(1f)]
+        [TestCase(16f / 9f)]
+        [TestCase(4f)]
+        public void PerspectiveWheelRoundTripKeepsItsGroundPivotAndVisionBounds(float aspect)
+        {
+            var scene = EditorSceneManager.OpenPreviewScene(ClientSceneBuilder.ScenePath);
+            try
+            {
+                var camera = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LegionCamera>(true)).Single();
+                var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
+                var rules = new GameRules(new GameDataDocument(data.text));
+                camera.View.aspect = aspect;
+                typeof(LegionCamera).GetMethod("Awake", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(camera, null);
+                camera.ConfigureVision(rules);
+                var origin = new WorldPoint(300, 300);
+                camera.SnapFollow(origin, origin);
+                Vector3 start = camera.View.transform.position;
+                Quaternion rotation = camera.View.transform.rotation;
+                float fov = camera.View.fieldOfView;
+                var plane = new Plane(Vector3.up, Vector3.zero);
+
+                void CheckGround(WorldPoint pivot)
+                {
+                    AssertCenter(camera, pivot);
+                    for (int x = 0; x <= 1; x++)
+                    for (int y = 0; y <= 1; y++)
+                    {
+                        Ray ray = camera.View.ViewportPointToRay(new Vector3(x, y));
+                        Assert.That(plane.Raycast(ray, out float t), Is.True);
+                        Vector3 ground = ray.GetPoint(t);
+                        Assert.That(Mathf.Abs(ground.x - pivot.X), Is.LessThanOrEqualTo(rules.CameraVisionHalfSize.X - rules.CameraVisionPadding + .02f));
+                        Assert.That(Mathf.Abs(ground.z - pivot.Y), Is.LessThanOrEqualTo(rules.CameraVisionHalfSize.Y - rules.CameraVisionPadding + .02f));
+                    }
+                }
+
+                for (int i = 0; i < 8; i++)
+                {
+                    camera.ZoomByWheel(1);
+                    camera.UpdateCamera(1f / 60f);
+                    CheckGround(origin);
+                }
+                for (int i = 0; i < 60; i++) camera.UpdateCamera(1f / 30f);
+                CheckGround(origin);
+                if (aspect == 4f)
+                {
+                    // 이 화면비에서는 시야 한도 때문에 허용되는 확대가 1%도 되지 않는다.
+                    Assert.That(Quaternion.Angle(rotation, camera.View.transform.rotation), Is.LessThan(1f));
+                    Assert.That(camera.View.fieldOfView, Is.EqualTo(fov).Within(1f));
+                }
+                else
+                {
+                    Assert.That(camera.View.transform.forward.y, Is.GreaterThan((rotation * Vector3.forward).y));
+                    Assert.That(Quaternion.Angle(rotation, camera.View.transform.rotation), Is.GreaterThan(10f));
+                }
+                var inspected = new WorldPoint(380, 275);
+                camera.Inspect(inspected);
+                CheckGround(inspected);
+                camera.CenterOnLegion();
+                CheckGround(origin);
+
+                for (int i = 0; i < 8; i++)
+                {
+                    camera.ZoomByWheel(-1);
+                    CheckGround(origin);
+                    camera.UpdateCamera(1f / 144f);
+                    CheckGround(origin);
+                }
+                for (int i = 0; i < 60; i++) camera.UpdateCamera(1f / 30f);
+                Assert.That(Vector3.Distance(camera.View.transform.position, start), Is.LessThan(.02f));
+                Assert.That(Quaternion.Angle(camera.View.transform.rotation, rotation), Is.LessThan(.05f));
+                Assert.That(camera.View.fieldOfView, Is.EqualTo(fov).Within(.01f));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
+        }
+
         [Test]
         public void MinimapClickPinsTheViewAndCenterButtonReturnsToTheMovingLegion()
         {
@@ -377,6 +453,7 @@ namespace ElementalLegion.Client.Tests
         public void EdgeScrollPinsTheViewAndRecenteringWaitsForThePointerToLeaveTheEdge()
         {
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            var renderTarget = new RenderTexture(960, 540, 0);
             try
             {
                 const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -384,6 +461,8 @@ namespace ElementalLegion.Client.Tests
                 var data = AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json");
                 var rules = new GameRules(new GameDataDocument(data.text)).ForRoom(2);
                 camera.ConfigureVision(rules);
+                // 작은 배치 모드 화면에서도 지정한 뷰포트의 오른쪽 가장자리까지 검사한다.
+                camera.View.targetTexture = renderTarget;
                 camera.View.pixelRect = new Rect(60, 40, 800, 450);
                 var origin = new WorldPoint(100, 100);
                 camera.SnapFollow(origin, origin);
@@ -409,9 +488,9 @@ namespace ElementalLegion.Client.Tests
                 AssertCenter(camera, first);
 
                 Move(new Vector2(858, 488), 20);
-                AssertCenter(camera, new WorldPoint(rules.MapSize, rules.MapSize));
+                AssertViewStopsAtMapEdge(camera, rules.MapSize, high: true);
                 Move(new Vector2(62, 42), 20);
-                AssertCenter(camera, WorldPoint.Zero);
+                AssertViewStopsAtMapEdge(camera, rules.MapSize, high: false);
                 var selected = new WorldPoint(220, 170);
                 camera.SnapFollow(selected, selected);
                 Move(right, .25f);
@@ -420,7 +499,29 @@ namespace ElementalLegion.Client.Tests
                 Move(right, .25f);
                 AssertCenter(camera, selected + new WorldPoint(45, 0));
             }
-            finally { Object.DestroyImmediate(root); }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(renderTarget);
+            }
+        }
+
+        // 맵 끝에서는 화면 가운데 줄의 가장자리 12% 지점이 맵 경계에 멈춘다.
+        private static void AssertViewStopsAtMapEdge(LegionCamera camera, float mapSize, bool high)
+        {
+            var ground = new Plane(Vector3.up, Vector3.zero);
+            Vector3 Hit(Vector2 viewport)
+            {
+                Ray ray = camera.View.ViewportPointToRay(viewport);
+                Assert.That(ground.Raycast(ray, out float distance), Is.True);
+                return ray.GetPoint(distance);
+            }
+            float edge = new SerializedObject(camera).FindProperty("mapEdgeOverscan").floatValue;
+            Assert.That(Hit(new Vector2(high ? 1f - edge : edge, .5f)).x, Is.EqualTo(high ? mapSize : 0f).Within(.05f));
+            Assert.That(Hit(new Vector2(.5f, high ? 1f - edge : edge)).z, Is.EqualTo(high ? mapSize : 0f).Within(.05f));
+            Vector3 center = Hit(new Vector2(.5f, .5f));
+            Assert.That(center.x, Is.InRange(0f, mapSize));
+            Assert.That(center.z, Is.InRange(0f, mapSize));
         }
 
         private static void AssertCenter(LegionCamera camera, WorldPoint expected)
