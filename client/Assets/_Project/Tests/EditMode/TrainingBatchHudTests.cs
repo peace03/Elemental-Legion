@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using ElementalLegion.Client.Bootstrap;
 using ElementalLegion.Client.Editor;
@@ -50,6 +51,8 @@ namespace ElementalLegion.Client.Tests
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1);
             buildings[1] = new BuildingView(2, 1, BuildingKind.EnergyForge, default, 1);
             typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 2);
+            Lanes.Add(TrainingLaneView.Idle(1, ElementGroup.Nature));
+            Lanes.Add(TrainingLaneView.Idle(2, ElementGroup.Energy));
             hud.Apply(frame);
             hud.SetPanel(HudPanelKind.Training);
         }
@@ -179,9 +182,10 @@ namespace ElementalLegion.Client.Tests
             Object.DestroyImmediate(root);
             BuildHud(tactical: true);
             typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 0);
+            Lanes.Clear();
             hud.Apply(frame);
             int orders = 0;
-            hud.TrainRequested += (_, _, _) => orders++;
+            hud.TrainRequested += (_, _, _, _) => orders++;
             var water = Field<Button[]>("train")[rules.ElementIndex("water")];
             var feedback = Field<TMP_Text>("feedback");
             var opacity = feedback.GetComponent<CanvasGroup>();
@@ -221,7 +225,7 @@ namespace ElementalLegion.Client.Tests
             typeof(ClientConnection).GetProperty(nameof(ClientConnection.State)).SetValue(connection, ConnectionState.Connected);
             typeof(ClientBootstrap).GetField("connection", Hidden).SetValue(bootstrap, connection);
             var send = typeof(ClientBootstrap).GetMethod("Train", Hidden);
-            Action<int, int, byte> request = (element, count, target) => send.Invoke(bootstrap, new object[] { element, count, target });
+            Action<int, int, byte, int> request = (element, count, target, forge) => send.Invoke(bootstrap, new object[] { element, count, target, forge });
             hud.TrainRequested += request;
             try
             {
@@ -274,7 +278,7 @@ namespace ElementalLegion.Client.Tests
             Set("CoreBalance", cost - 1); hud.Apply(frame);
             var confirm = Field<Button>("trainingConfirm");
             int orders = 0;
-            hud.TrainRequested += (_, _, _) => orders++;
+            hud.TrainRequested += (_, _, _, _) => orders++;
             Assert.That(confirm.interactable, Is.True);
             confirm.OnPointerClick(new PointerEventData(null) { button = PointerEventData.InputButton.Left });
             Assert.That(orders, Is.Zero);
@@ -319,11 +323,14 @@ namespace ElementalLegion.Client.Tests
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1, 100, 100,
                 -1, 0, 0, new FacilityUpgradeRanks(3, 0), abandoned: true);
+            // 철수한 양성소는 서버가 양성 대기열을 내려보내지 않는다.
+            Lanes.RemoveAt(0);
             hud.Apply(frame);
             Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
             buildings[2] = new BuildingView(3, 1, BuildingKind.NatureForge, default, 1, 100, 100,
                 -1, 0, 0, new FacilityUpgradeRanks(1, 2));
             typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 3);
+            Lanes.Add(TrainingLaneView.Idle(3, ElementGroup.Nature));
             hud.Apply(frame);
             Assert.That(rules.TryGetFacilityUpgrade(BuildingKind.NatureForge, FacilityUpgradeBranch.B, 2, out var upgrade), Is.True);
             Assert.That(detail.text, Does.Contain($"사거리 2m · 공격력 {11 * (1 + upgrade.Effect / 100):0.##}"));
@@ -401,22 +408,61 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void TacticalWindowShowsNatureAndEnergyForgeProgressTogether()
+        public void TacticalWindowShowsOneRowPerForgeAndPinsTheChosenForge()
         {
             Object.DestroyImmediate(root);
             BuildHud(tactical: true);
-            int water = rules.ElementIndex("water"), light = rules.ElementIndex("light");
+            int water = rules.ElementIndex("water"), light = rules.ElementIndex("light"), fire = rules.ElementIndex("fire");
+            var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
+            var discounted = new FacilityUpgradeRanks(3, 0);
+            buildings[2] = new BuildingView(3, 1, BuildingKind.NatureForge, default, 1, 100, 100, -1, 0, 0, discounted);
+            typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 3);
+            Lanes.Add(TrainingLaneView.Idle(3, ElementGroup.Nature));
+            Set("Tick", 0L);
             SetLane(water, 4, 120);
-            SetLane(light, 2, 150);
+            SetLane(light, 4, 150);
             hud.SetPanel(HudPanelKind.Training);
             hud.Apply(frame);
 
-            // 응집로와 점화로가 동시에 양성하면 두 진행 줄이 모두 채워진다.
-            var captions = Field<TMP_Text[]>("trainingLaneCaptions");
-            Assert.That(captions[0].text, Does.Contain("응집로"));
-            Assert.That(captions[1].text, Does.Contain("점화로"));
-            Assert.That(Field<Image[]>("trainingLaneEmblems"), Has.All.Property(nameof(Image.enabled)).True);
-            Assert.That(Field<TMP_Text[]>("trainingLaneRemaining"), Has.All.Property(nameof(TMP_Text.text)).Not.Empty);
+            var panel = Field<RectTransform>("trainingPanel");
+            Transform[] Rows() => panel.GetComponentsInChildren<Transform>()
+                .Where(item => item.name == "Forge queue" && item.gameObject.activeInHierarchy).ToArray();
+            string Text(Transform row, string name) => row.Find(name).GetComponent<TMP_Text>().text;
+            Transform[] rows = Rows();
+            Assert.That(rows.Select(row => Text(row, "Forge name")), Is.EqualTo(new[] { "응집로 1", "응집로 2" }));
+            Assert.That(Text(rows[0], "Total time"), Does.Contain("1기"));
+            Assert.That(Text(rows[0], "Time remaining"), Is.Not.Empty);
+            // 비어 있는 응집로 2가 자동 대상이고, 가격은 그 건물의 할인 단계를 따른다.
+            Assert.That(rows[0].Find("Forge tag").gameObject.activeSelf, Is.False);
+            Assert.That(rows[1].Find("Forge tag").gameObject.activeSelf, Is.True);
+            Assert.That(Text(rows[1].Find("Forge tag"), "Tag"), Is.EqualTo("다음"));
+            Assert.That(Field<TMP_Text>("trainingUnitTime").text, Does.Contain("자동 → 응집로 2"));
+            TMP_Text price = Field<Button[]>("train")[fire].transform.Find("Training price/Training cost").GetComponent<TMP_Text>();
+            Assert.That(price.text, Is.EqualTo(rules.TrainingCost(fire, frame.MainElement, discounted).ToString("N0")));
+
+            var forges = new List<int>();
+            hud.TrainRequested += (_, _, _, forge) => forges.Add(forge);
+            Field<Button[]>("train")[fire].onClick.Invoke();
+            rows[0].GetComponent<Button>().onClick.Invoke();
+            Assert.That(Text(rows[0].Find("Forge tag"), "Tag"), Is.EqualTo("고정"));
+            Assert.That(price.text, Is.EqualTo(rules.TrainingCost(fire, frame.MainElement).ToString("N0")));
+            Field<Button[]>("train")[fire].onClick.Invoke();
+            rows[0].GetComponent<Button>().onClick.Invoke();
+            Field<Button[]>("train")[fire].onClick.Invoke();
+            Assert.That(forges, Is.EqualTo(new[] { TrainingForgeChoice.Auto, 1, TrainingForgeChoice.Auto }));
+
+            // 시설 카드의 "여기서 양성"은 창을 열고 그 양성소를 고정한다. 창을 닫으면 자동으로 돌아간다.
+            hud.TrainAtForge(3);
+            Assert.That(Field<int>("pinnedForgeId"), Is.EqualTo(3));
+            Assert.That(hud.ClosePanel(), Is.True);
+            Assert.That(Field<int>("pinnedForgeId"), Is.EqualTo(TrainingForgeChoice.Auto));
+
+            hud.SetPanel(HudPanelKind.Training);
+            Field<Button[]>("trainingTabs")[(int)ElementGroup.Energy].onClick.Invoke();
+            hud.Apply(frame);
+            Assert.That(Rows().Select(row => Text(row, "Forge name")), Is.EqualTo(new[] { "점화로 1" }));
+            Assert.That(Field<Button[]>("trainingTabs")[(int)ElementGroup.Nature].GetComponentInChildren<TMP_Text>().text,
+                Is.EqualTo("자연 원소 · 응집로 2"));
         }
 
         [Test]
@@ -428,7 +474,7 @@ namespace ElementalLegion.Client.Tests
             int wind = rules.ElementIndex("wind");
             SetLane(water, 4, 120);
             var orders = (List<TrainingOrderView>)typeof(GameplayFrame).GetField("TrainingQueueBuffer", Hidden).GetValue(frame);
-            for (ulong id = 91; id < 99; id++) orders.Add(new TrainingOrderView(id, wind, 4));
+            for (ulong id = 91; id < 99; id++) orders.Add(new TrainingOrderView(id, wind, 4, 1));
             int reserved = orders.Count + 1;
             Set("ReservedPopulation", reserved);
             var squads = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", Hidden).GetValue(frame);
@@ -445,7 +491,11 @@ namespace ElementalLegion.Client.Tests
             Assert.That(Field<Button>("trainingConfirm"), Is.Null);
 
             var requests = new List<(int Element, int Quantity, byte Squad)>();
-            hud.TrainRequested += (element, quantity, squad) => requests.Add((element, quantity, squad));
+            hud.TrainRequested += (element, quantity, squad, forge) =>
+            {
+                Assert.That(forge, Is.EqualTo(TrainingForgeChoice.Auto));
+                requests.Add((element, quantity, squad));
+            };
             var buttons = Field<Button[]>("train");
             Assert.That(buttons[water].IsInteractable(), Is.True);
             buttons[water].onClick.Invoke();
@@ -477,17 +527,30 @@ namespace ElementalLegion.Client.Tests
             Set("CoreBalance", 999);
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[0] = default;
+            Lanes.RemoveAt(0);
             hud.Apply(frame);
             buttons[water].onClick.Invoke();
             Assert.That(requests, Has.Count.EqualTo(2), "해당 원소의 양성소가 없으면 새 주문을 보내지 않습니다.");
 
+            buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1);
+            Lanes.Insert(0, TrainingLaneView.Idle(1, ElementGroup.Nature));
+            SetLane(water, 4, 120);
+            hud.Apply(frame);
             Assert.That(Field<TMP_Text>("trainingQueue").text, Is.EqualTo("예약 8기"));
             var rows = Field<Dictionary<ulong, (Button Button, TMP_Text Label)>>("trainingOrders");
             var first = rows[91];
             Assert.That(first.Label.enabled, Is.False);
             Assert.That(((Image)first.Button.targetGraphic).sprite.name, Is.EqualTo("wind"));
-            Assert.That(((RectTransform)rows[98].Button.transform).anchoredPosition.y,
-                Is.LessThan(((RectTransform)first.Button.transform).anchoredPosition.y));
+            // 대기 아이콘은 7개까지 보이고 나머지는 +n을 눌러 그 칸만 펼친다.
+            Assert.That(rows[97].Button.gameObject.activeSelf, Is.True);
+            Assert.That(rows[98].Button.gameObject.activeSelf, Is.False);
+            var more = Field<RectTransform>("trainingPanel").GetComponentsInChildren<Button>()
+                .Single(button => button.name == "More waiting orders");
+            Assert.That(more.GetComponentInChildren<TMP_Text>().text, Is.EqualTo("+1"));
+            more.onClick.Invoke();
+            Assert.That(rows[98].Button.gameObject.activeSelf, Is.True);
+            Assert.That(((RectTransform)rows[98].Button.transform).anchoredPosition.x,
+                Is.GreaterThan(((RectTransform)first.Button.transform).anchoredPosition.x));
             var canceled = new List<ulong>();
             hud.TrainingCancelRequested += canceled.Add;
             rows[98].Button.onClick.Invoke();
@@ -501,8 +564,26 @@ namespace ElementalLegion.Client.Tests
         private T Field<T>(string name) => (T)typeof(CombatHud).GetField(name, Hidden).GetValue(hud);
         private void Set(string name, object value) => typeof(GameplayFrame).GetProperty(name).SetValue(frame, value);
 
-        private void SetLane(int element, byte target, long endTick) =>
-            ((TrainingLaneView[])typeof(GameplayFrame).GetField("TrainingLaneBuffer", Hidden).GetValue(frame))[(int)rules.Elements[element].Group] =
-                new TrainingLaneView(element, target, 0, endTick);
+        private List<TrainingLaneView> Lanes => (List<TrainingLaneView>)typeof(GameplayFrame).GetField("TrainingLaneBuffer", Hidden).GetValue(frame);
+
+        /// <summary>계열의 첫 양성소(응집로 1번 건물, 점화로 2번 건물)에 양성 중인 원소를 둔다.</summary>
+        private void SetLane(int element, byte target, long endTick, int waiting = 0)
+        {
+            ElementGroup group = rules.Elements[element].Group;
+            int index = Lanes.FindIndex(lane => lane.Group == group);
+            Lanes[index] = new TrainingLaneView(Lanes[index].BuildingId, group, element, target, 0, endTick, waiting);
+        }
+
+        [Test]
+        public void FacilityCardShowsTheRealNextForgePrice()
+        {
+            int first = rules.BuildingCost(BuildingKind.NatureForge);
+            Assert.AreEqual(BuildingTooltip.BuildTerms(rules, BuildingKind.NatureForge), BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, -1));
+            StringAssert.StartsWith($"다음 채 건설 {first * 2}핵", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 1));
+            StringAssert.StartsWith($"다음 채 건설 {first * 3}핵", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 2));
+            Assert.AreEqual($"{rules.ForgeLimit(BuildingKind.NatureForge)}채 모두 건설함", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 3));
+            // 한 채만 짓는 시설은 기본 건설비 그대로다.
+            Assert.AreEqual(BuildingTooltip.BuildTerms(rules, BuildingKind.Dome), BuildingTooltip.CardBuildTerms(rules, BuildingKind.Dome, 1));
+        }
     }
 }

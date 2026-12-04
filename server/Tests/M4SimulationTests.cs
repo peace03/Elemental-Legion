@@ -16,7 +16,6 @@ public sealed class M4SimulationTests
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 225), cores: 300));
         var world = new SimulationWorld(rules, setup, 1);
         world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.NatureForge, 215, 200));
-        world.TryEnqueue(1, SimCommand.Build(2, BuildingKind.NatureForge, 185, 200));
         world.TryEnqueue(1, SimCommand.Train(3, "water"));
         world.Step();
         var view = world.GetView(1);
@@ -24,7 +23,6 @@ public sealed class M4SimulationTests
         Assert.True(forge.IsUnderConstruction);
         Assert.False(view.NatureForge);
         Assert.Equal(300 - rules.BuildingCost(BuildingKind.NatureForge), view.CoreBalance);
-        Assert.Contains(view.Events, e => e.Sequence == 2 && e.Detail == (int)CommandFailure.BuildingLimit);
         Assert.Contains(view.Events, e => e.Sequence == 3 && e.Detail == (int)CommandFailure.NotUnlocked);
         Assert.Equal(0, view.OwnBuildingCount);
 
@@ -251,7 +249,7 @@ public sealed class M4SimulationTests
         WorldView view = world.GetView(2);
         Assert.False(view.NatureForge);
         Assert.True(view.IsTraining);
-        Assert.Equal(rules.ElementIndex("light"), view.TrainingLanes[1].Element);
+        Assert.Equal(rules.ElementIndex("light"), Assert.Single(view.TrainingLanes).Element);
         Assert.Equal(1, view.ReservedPopulation);
         Assert.Empty(view.TrainingQueue);
         Assert.Equal(75, view.CoreBalance);

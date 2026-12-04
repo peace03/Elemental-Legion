@@ -145,10 +145,11 @@ public sealed class FacilityProgressionTests
         Apply(world, SimCommand.Demolish(3, forge.Id));
         Assert.False(player.NatureForge);
         Assert.True(player.EnergyForge);
-        // 응집로 대기열만 비우고 점화로의 양성은 그대로 이어 간다.
-        Assert.Empty(player.TrainingLanes[0].Queue);
-        Assert.Equal(rules.ElementIndex("light"), Assert.Single(player.TrainingLanes[1].Queue).Element);
-        Assert.True(player.TrainingLanes[1].EndTick > state.Tick);
+        // 응집로의 줄만 없애고 점화로의 양성은 그대로 이어 간다.
+        TrainingLane energy = Assert.Single(player.TrainingLanes);
+        Assert.Equal(BuildingKind.EnergyForge, energy.Forge.Kind);
+        Assert.Equal(rules.ElementIndex("light"), Assert.Single(energy.Queue).Element);
+        Assert.True(energy.EndTick > state.Tick);
         Assert.Equal(balance + waitingCost, player.Cores);
     }
 

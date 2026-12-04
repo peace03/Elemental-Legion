@@ -125,6 +125,8 @@ namespace ElementalLegion.Shared.Data
         private readonly Dictionary<int, int> towerSlots = new Dictionary<int, int>();
         private static readonly string[] FacilityKeys = { "base", "forge_nature", "forge_energy", "collector", "tower_nature", "tower_energy", "dome" };
         private readonly int[] buildingCosts = new int[FacilityKeys.Length];
+        // 양성소 종류별 n번째 채(0부터)의 건설비 배율이다. 배열 길이가 최대 채수이며 양성소가 아닌 시설은 null이다.
+        private readonly int[][] buildingCostMultipliers = new int[FacilityKeys.Length][];
         private readonly float[] buildingRadii = new float[FacilityKeys.Length];
         private readonly float[] buildingHealth = new float[FacilityKeys.Length];
         private readonly long[] buildingConstructionTicks = new long[FacilityKeys.Length];
@@ -177,6 +179,8 @@ namespace ElementalLegion.Shared.Data
         public int QuickTransferCount { get; }
         public float GarrisonRadius { get; }
         public int MaxTrainingBatchCount { get; }
+        /// <summary>양성소 종류별 최대 채수의 기술 상한이다. 프레임의 양성 줄 수와 저장 검증이 이 값을 넘지 않는다.</summary>
+        public const int MaxForgesPerKind = 8;
         public long RecallCastTicks { get; }
         public long RecallCooldownTicks { get; }
         public bool RecallCancelOnHit { get; }
@@ -304,6 +308,19 @@ namespace ElementalLegion.Shared.Data
                 buildingCosts[index] = Integer(root, path + ".cost", index == 0 ? 0 : 1);
                 buildingRadii[index] = Positive(root, path + ".radius");
                 buildingHealth[index] = Positive(root, path + ".hp");
+                if (index == (int)BuildingKind.NatureForge || index == (int)BuildingKind.EnergyForge)
+                {
+                    int maxCount = Integer(root, path + ".maxCount", 1, MaxForgesPerKind);
+                    JArray multipliers = Array(root, path + ".costMultipliers");
+                    if (multipliers.Count != maxCount) throw Invalid(path + ".costMultipliers", "최대 채수와 길이가 같아야 합니다.");
+                    buildingCostMultipliers[index] = new int[maxCount];
+                    for (int count = 0; count < maxCount; count++)
+                    {
+                        int multiplier = Integer(root, $"{path}.costMultipliers[{count}]", 1);
+                        if ((long)multiplier * buildingCosts[index] > int.MaxValue) throw Invalid(path + ".costMultipliers", "건설비가 너무 큽니다.");
+                        buildingCostMultipliers[index][count] = multiplier;
+                    }
+                }
                 if (index != (int)BuildingKind.Base)
                 {
                     double ticks = Math.Ceiling(NonnegativeSeconds(root, path + ".buildSeconds", TickRate) * TickRate);
@@ -500,7 +517,7 @@ namespace ElementalLegion.Shared.Data
             StartingElements = starting.AsReadOnly();
 
             var inherited = new HashSet<string>(StringComparer.Ordinal);
-            // 건물 프레임에는 본진, 양성소 두 종류, 자기권과 포집기 최소 한 대의 자리를 남긴다.
+            // 건물 프레임에는 본진, 양성소 두 종류의 최대 채수, 자기권과 포집기 최소 한 대의 자리를 남긴다.
             int buildingCapacity = Net.GameplayCodec.MaxBuildings / MaxPlayers;
             int previousCap = 0, previousLevel = 0, maximumTowerSlots = 0;
             foreach (JToken level in Array(root, "baseLevels"))
@@ -522,7 +539,8 @@ namespace ElementalLegion.Shared.Data
             if (previousLevel == 0 || previousCap != MaxPopulation) throw Invalid("baseLevels", "최대 인구 레벨이 없습니다.");
             MaxBaseLevel = previousLevel;
             // 철수 전후의 시설 두 세트와 본진 한 개가 참가자별 프레임 몫에 들어가게 한다.
-            CollectorSlots = Math.Max(1, (buildingCapacity - 1) / 2 - 3 - maximumTowerSlots);
+            int forgeSlots = ForgeLimit(BuildingKind.NatureForge) + ForgeLimit(BuildingKind.EnergyForge);
+            CollectorSlots = Math.Max(1, (buildingCapacity - 1) / 2 - 1 - forgeSlots - maximumTowerSlots);
             if (StartUnitCount > PopulationCap(1) || StartGarrisonUnitCount > GarrisonCap(1))
                 throw Invalid("start", "시작 수량은 레벨 1의 인구와 수비 수용량 이하여야 합니다.");
             var reactions = new List<ReactionDefinition>();
@@ -581,7 +599,17 @@ namespace ElementalLegion.Shared.Data
         public bool IsBuildingUnlocked(int level, BuildingKind kind) => kind > BuildingKind.Base && kind <= BuildingKind.Dome && IsUnlocked(level, FacilityKeys[(int)kind]);
         public int UpgradeCost(int destinationLevel) => upgradeCosts[destinationLevel];
         public int TowerSlots(int level) => towerSlots[level];
+        /// <summary>그 종류의 첫 채 건설비다. 양성소의 추가 채 비용은 <see cref="BuildingCost(BuildingKind,int)"/>로 구한다.</summary>
         public int BuildingCost(BuildingKind kind) => buildingCosts[(int)kind];
+        /// <summary>이미 보유·건설 중인 같은 종류 수(existing)를 기준으로 다음 한 채의 건설비를 반환한다.</summary>
+        public int BuildingCost(BuildingKind kind, int existing)
+        {
+            int[] multipliers = buildingCostMultipliers[(int)kind];
+            if (multipliers == null || existing <= 0) return buildingCosts[(int)kind];
+            return buildingCosts[(int)kind] * multipliers[Math.Min(existing, multipliers.Length - 1)];
+        }
+        /// <summary>응집로·점화로의 종류별 최대 채수다. 다른 시설(위성·포집기 제외)은 1이다.</summary>
+        public int ForgeLimit(BuildingKind kind) => buildingCostMultipliers[(int)kind]?.Length ?? 1;
         public float BuildingRadius(BuildingKind kind) => buildingRadii[(int)kind];
         public float BuildingHealth(BuildingKind kind) => buildingHealth[(int)kind];
         public long BuildingConstructionTicks(BuildingKind kind) => buildingConstructionTicks[(int)kind];

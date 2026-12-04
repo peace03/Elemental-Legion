@@ -201,6 +201,60 @@ namespace ElementalLegion.Shared.Sim
         }
 
         /// <summary>
+        /// 스키마 6의 계열별 대기열 두 개(응집로 0, 점화로 1)를 스키마 7의 양성소별 대기열로 옮긴다.
+        /// 스키마 6은 계열마다 양성소가 한 채뿐이라 각 대기열은 그 계열의 완공 양성소 한 채(가장 먼저 지은 것)로 그대로 옮긴다.
+        /// 다른 완공 양성소에는 빈 대기열을 만든다. 타이머·주문 번호·지불액은 그대로이며 결과는 일반 로더가 다시 검증한다.
+        /// 받을 양성소가 없는 대기열의 주문은 지불액을 환불하고 버린다.
+        /// </summary>
+        public static void UpgradeForgeTrainingLanes(JObject world)
+        {
+            Check(world["SchemaVersion"]?.Type == JTokenType.Integer && (int)world["SchemaVersion"] == 6, "양성소별 대기열 이관 전 스키마");
+            AssignTrainingLanesToForges(world);
+            world["SchemaVersion"] = 7;
+        }
+
+        private static void AssignTrainingLanesToForges(JObject world)
+        {
+            JArray buildings = RequiredArray(world, "Buildings");
+            foreach (JObject player in RequiredArray(world, "Players"))
+            {
+                JArray groupLanes = RequiredArray(player, "TrainingLanes");
+                Check(groupLanes.Count == 2, "스키마 6 양성 대기열 수");
+                int owner = (int)player["Id"];
+                // 완공되어 가동 중인 양성소만 줄을 가진다. 저장 순서가 건물 ID 오름차순이다.
+                var forges = buildings.OfType<JObject>().Where(building =>
+                {
+                    var kind = (BuildingKind)(int)building["Kind"];
+                    return (int)building["Owner"] == owner && (kind == BuildingKind.NatureForge || kind == BuildingKind.EnergyForge) &&
+                        (long)building["ConstructionEndTick"] == 0 && (bool?)building["Abandoned"] != true;
+                }).OrderBy(building => (int)building["Id"]).ToArray();
+                var lanes = new JArray();
+                var used = new bool[2];
+                foreach (JObject forge in forges)
+                {
+                    int group = (BuildingKind)(int)forge["Kind"] == BuildingKind.NatureForge ? 0 : 1;
+                    JObject lane;
+                    if (!used[group])
+                    {
+                        lane = (JObject)groupLanes[group].DeepClone();
+                        used[group] = true;
+                    }
+                    else lane = new JObject { ["Orders"] = new JArray(), ["StartTick"] = 0L, ["EndTick"] = 0L, ["PausedAtTick"] = -1L };
+                    lane.AddFirst(new JProperty("BuildingId", (int)forge["Id"]));
+                    lanes.Add(lane);
+                }
+                // 받을 완공 양성소가 없는 옛 대기열(구형 공용 대기열에서 나뉜 경우)은 지불액을 모두 돌려주고 비운다.
+                for (int group = 0; group < 2; group++)
+                {
+                    if (used[group]) continue;
+                    foreach (JToken order in RequiredArray((JObject)groupLanes[group], "Orders"))
+                        player["Cores"] = checked((long)player["Cores"] + (int)order["Cost"]);
+                }
+                player["TrainingLanes"] = lanes;
+            }
+        }
+
+        /// <summary>
         /// 공용 대기열 하나를 응집로·점화로 대기열로 나눈다. 양성 중이던 주문의 시설은 기존 타이머를 그대로 쓰고,
         /// 다른 시설의 첫 대기 주문은 이관 틱에 착수한다. 유령이면 같은 틱에 정지한다.
         /// </summary>
@@ -283,6 +337,7 @@ namespace ElementalLegion.Shared.Sim
                 foreach (JObject order in RequiredArray(player, "Training")) order.Add("AttackBonus", 0f);
             }
             SplitTrainingLanes(world, rules);
+            AssignTrainingLanesToForges(world);
             foreach (JObject unit in RequiredArray(world, "Units")) unit.Add("TrainingAttackBonus", 0f);
             foreach (JObject candidate in RequiredArray(world, "Candidates")) candidate.Add("TrainingAttackBonus", 0f);
             JArray buildings = RequiredArray(world, "Buildings");

@@ -27,14 +27,12 @@ namespace ElementalLegion.Shared.Sim
             GameRules rules = world.Rules;
             BuildingKind kind = command.BuildingKind;
             if (!rules.IsBuildingUnlocked(player.BaseLevel, kind)) return CommandFailure.NotUnlocked;
-            int cost = rules.BuildingCost(kind);
-            if (player.Cores < cost) return CommandFailure.InsufficientCores;
-
             bool tower = IsTower(kind);
-            int limit = tower ? rules.TowerSlots(player.BaseLevel) : kind == BuildingKind.Collector ? rules.CollectorSlots : 1;
-            int count = 0;
-            foreach (BuildingState building in world.Buildings)
-                if (building.OwnerId == player.Id && !building.Abandoned && (tower ? IsTower(building.Kind) : building.Kind == kind)) count++;
+            int limit = tower ? rules.TowerSlots(player.BaseLevel) : kind == BuildingKind.Collector ? rules.CollectorSlots : rules.ForgeLimit(kind);
+            int count = CountOwned(world, player, kind);
+            // 양성소는 보유·건설 중인 같은 종류 수에 따라 비싸진다. 다른 시설은 고정 비용이다.
+            int cost = rules.BuildingCost(kind, count);
+            if (player.Cores < cost) return CommandFailure.InsufficientCores;
             if (count >= limit) return CommandFailure.BuildingLimit;
             if (world.Buildings.Count >= Net.GameplayCodec.MaxBuildings) return CommandFailure.BuildingLimit;
 
@@ -151,6 +149,16 @@ namespace ElementalLegion.Shared.Sim
                 building.NextProductionTick = Math.Min(building.NextProductionTick, upgradedTick);
             }
             return CommandFailure.None;
+        }
+
+        /// <summary>철수로 가동 정지된 시설을 뺀 내 같은 종류 시설 수다. 위성은 두 계열을 합쳐 센다. 건설 중인 시설을 포함한다.</summary>
+        internal static int CountOwned(WorldState world, PlayerState player, BuildingKind kind)
+        {
+            bool tower = IsTower(kind);
+            int count = 0;
+            foreach (BuildingState building in world.Buildings)
+                if (building.OwnerId == player.Id && !building.Abandoned && (tower ? IsTower(building.Kind) : building.Kind == kind)) count++;
+            return count;
         }
 
         internal static bool IsTower(BuildingKind kind) => kind == BuildingKind.NatureTower || kind == BuildingKind.EnergyTower;

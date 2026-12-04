@@ -19,7 +19,9 @@ namespace ElementalLegion.Shared.Net
         private const int SquadWaypointCountBytes = 4, RecallHeaderBytes = 1 + 8 + 8 + 2;
         // 시설 레코드의 상태 바이트다. bit0=옛자리 정지, bit1=양자 철수 시전 중인 원시핵.
         private const byte AbandonedBuildingFlag = 1, EvacuatingBuildingFlag = 2;
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=376+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=335+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        // 양성 줄 하나: 건물 ID(4)·계열(1)·원소(4)·목적 분대(1)·시작 틱(8)·완료 틱(8)·대기 수(2).
+        private const int TrainingLaneBytes=28;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -31,7 +33,6 @@ namespace ElementalLegion.Shared.Net
             writer.Reset();PutPoint(writer,view.BasePosition);writer.Put(view.MainElement);writer.Put(view.BaseLevel);writer.Put(view.CoreBalance);
             writer.Put(view.Population);writer.Put(view.ReservedPopulation);writer.Put(view.PopulationCap);writer.Put(view.GarrisonCount);
             writer.Put(view.RallyingCount);
-            foreach(TrainingLaneView lane in view.TrainingLanes){writer.Put(lane.Element);writer.Put(lane.StartTick);writer.Put(lane.EndTick);}
             writer.Put(view.TrainedCount);writer.Put(view.ConvertedCount);
             writer.Put(view.GarrisonArrivals);
             writer.Put(view.OwnBuildingCount); writer.Put(view.BattleWins);
@@ -50,9 +51,14 @@ namespace ElementalLegion.Shared.Net
             writer.Put(view.RecallSquad);writer.Put(view.RecallEndTick);writer.Put(view.RecallReadyTick);
             writer.Put((ushort)view.RecallArrivalSlots.Count);
             foreach(Vector2 slot in view.RecallArrivalSlots)PutPoint(writer,slot);
-            foreach(TrainingLaneView lane in view.TrainingLanes)writer.Put(lane.TargetSquad);
-            if(view.TrainingQueue.Count>Protocol.MaxUnits)throw new ReplicationOverflowException();
-            writer.Put((ushort)view.TrainingQueue.Count);
+            if(view.TrainingLanes.Count>byte.MaxValue||view.TrainingQueue.Count>Protocol.MaxUnits)throw new ReplicationOverflowException();
+            // 양성 줄은 완공 양성소마다 하나이고, 대기 주문은 줄 순서대로 각 줄의 WaitingCount개씩 이어진다.
+            writer.Put((byte)view.TrainingLanes.Count);
+            foreach(TrainingLaneView lane in view.TrainingLanes)
+            {
+                writer.Put(lane.BuildingId);writer.Put((byte)lane.Group);writer.Put(lane.Element);writer.Put(lane.TargetSquad);
+                writer.Put(lane.StartTick);writer.Put(lane.EndTick);writer.Put((ushort)lane.WaitingCount);
+            }
             foreach (TrainingOrderView order in view.TrainingQueue)
             {
                 writer.Put(order.Id);
@@ -159,8 +165,6 @@ namespace ElementalLegion.Shared.Net
             frame.Population=reader.GetInt();frame.ReservedPopulation=reader.GetInt();frame.PopulationCap=reader.GetInt();frame.GarrisonCount=reader.GetInt();
             frame.RallyingCount = reader.GetInt();
             if (frame.RallyingCount < 0 || frame.RallyingCount > frame.GarrisonCount) return false;
-            Span<int> laneElements=stackalloc int[2];Span<long> laneStarts=stackalloc long[2],laneEnds=stackalloc long[2];
-            for(int lane=0;lane<2;lane++){laneElements[lane]=reader.GetInt();laneStarts[lane]=reader.GetLong();laneEnds[lane]=reader.GetLong();}
             frame.TrainedCount=reader.GetLong();frame.ConvertedCount=reader.GetLong();
             frame.GarrisonArrivals = reader.GetLong();
             frame.OwnBuildingCount = reader.GetInt();
@@ -204,7 +208,7 @@ namespace ElementalLegion.Shared.Net
             frame.RecallSlotCount=reader.GetUShort();
             if(frame.RecallSquad>3||frame.RecallReadyTick<0||frame.RecallReadyTick>tick+rules.RecallCooldownTicks||
                 (frame.RecallSquad==0?frame.RecallEndTick!=0:frame.RecallEndTick<=tick||frame.RecallEndTick>tick+rules.RecallCastTicks||frame.RecallReadyTick>tick)||
-                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+4+JourneyBytes+EvacuationBytes+rules.Elements.Count*4+28)return false;
+                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+1+JourneyBytes+EvacuationBytes+rules.Elements.Count*4+28)return false;
             float clearance=rules.BaseRadius+rules.MinimumSeparation*0.5f;
             for(int index=0;index<frame.RecallSlotCount;index++)
             {
@@ -214,20 +218,32 @@ namespace ElementalLegion.Shared.Net
                     if(Vector2.DistanceSquared(slot,frame.RecallSlotBuffer[prior])<rules.MinimumSeparation*rules.MinimumSeparation)return false;
                 frame.RecallSlotBuffer[index]=slot;
             }
-            int active=0;
+            int active=0,waiting=0;
             Span<int> queueReservations=stackalloc int[4];queueReservations.Clear();
-            for(int lane=0;lane<2;lane++)
+            int laneCount=reader.GetByte();
+            int forgeLimit=rules.ForgeLimit(BuildingKind.NatureForge)+rules.ForgeLimit(BuildingKind.EnergyForge);
+            if(laneCount>forgeLimit||reader.AvailableBytes<laneCount*TrainingLaneBytes)return false;
+            frame.TrainingLaneBuffer.Clear();
+            int previousForge=0,natureLanes=0;
+            for(int lane=0;lane<laneCount;lane++)
             {
-                int element=laneElements[lane];byte target=reader.GetByte();
-                // 시설별 양성은 그 시설의 원소 계열만 받고, 비어 있으면 목적지와 시각이 모두 0이다.
+                int buildingId=reader.GetInt();int group=reader.GetByte();int element=reader.GetInt();byte target=reader.GetByte();
+                long start=reader.GetLong(),end=reader.GetLong();int laneWaiting=reader.GetUShort();
+                // 줄은 건물 ID 오름차순이고 계열마다 최대 채수 이하다.
+                if(buildingId<=previousForge||group>(int)ElementGroup.Energy)return false;
+                if(group==(int)ElementGroup.Nature)natureLanes++;
+                if(natureLanes>rules.ForgeLimit(BuildingKind.NatureForge)||lane+1-natureLanes>rules.ForgeLimit(BuildingKind.EnergyForge))return false;
+                // 양성소는 그 계열의 원소만 받고, 비어 있으면 목적지·시각·대기 수가 모두 0이다.
                 // 서버는 완료 틱에 같은 틱 안에서 유닛을 내보내므로 진행 중인 줄의 종료 틱은 항상 현재 틱보다 뒤다.
-                if(element<-1||element>=rules.Elements.Count||element>=0&&(int)rules.Elements[element].Group!=lane||
-                    (element>=0 ? target<1||target>4||laneStarts[lane]<0||laneStarts[lane]>tick||laneEnds[lane]<=tick
-                        : target!=0||laneStarts[lane]!=0||laneEnds[lane]!=0))return false;
-                frame.TrainingLaneBuffer[lane]=element<0?TrainingLaneView.Idle:new TrainingLaneView(element,target,laneStarts[lane],laneEnds[lane]);
+                if(element<-1||element>=rules.Elements.Count||element>=0&&(int)rules.Elements[element].Group!=group||
+                    (element>=0 ? target<1||target>4||start<0||start>tick||end<=tick
+                        : target!=0||start!=0||end!=0||laneWaiting!=0))return false;
+                frame.TrainingLaneBuffer.Add(element<0?TrainingLaneView.Idle(buildingId,(ElementGroup)group)
+                    :new TrainingLaneView(buildingId,(ElementGroup)group,element,target,start,end,laneWaiting));
                 if(element>=0){active++;queueReservations[target-1]++;}
+                waiting+=laneWaiting;
+                previousForge=buildingId;
             }
-            int waiting=reader.GetUShort();
             if (frame.GarrisonArrivals < 0 || frame.OwnBuildingCount < 0 || frame.OwnBuildingCount > MaxBuildings ||
                 frame.BattleWins < 0 || frame.BattleWins > int.MaxValue) return false;
             if(!ValidPoint(frame.BasePosition,rules)||!rules.StartingElements.Contains(frame.MainElement)||frame.BaseLevel<1||frame.BaseLevel>rules.MaxBaseLevel||frame.CoreBalance<0||frame.Population<0||frame.Population>rules.MaxPopulation||(!allowOverPopulationCap&&frame.PopulationCap<frame.Population)||frame.PopulationCap>rules.MaxPopulation||frame.GarrisonCount<0||frame.GarrisonCount>frame.Population||frame.TrainedCount<0||frame.ConvertedCount<0||frame.TrainedCount>long.MaxValue-frame.ConvertedCount)return false;
@@ -242,31 +258,27 @@ namespace ElementalLegion.Shared.Net
             int available = reader.AvailableBytes - JourneyBytes - EvacuationBytes - rules.Elements.Count * 4 - 28;
             if (available < 0 || waiting > available / TrainingOrderBytes) return false;
             frame.TrainingQueueBuffer.Clear();
-            ulong previousOrder = 0;
-            int previousLane = 0, natureCount = 0, natureCursor = 0;
-            for (int index = 0; index < waiting; index++)
+            for (int lane = 0; lane < frame.TrainingLaneBuffer.Count; lane++)
             {
-                ulong orderId = reader.GetULong();
-                int element = reader.GetByte();
-                byte target=reader.GetByte();
-                if (element >= rules.Elements.Count||target<1||target>4) return false;
-                // 대기 주문은 응집로 대기열 다음에 점화로 대기열 순서이고, 시설 안에서만 번호가 오름차순이다.
-                int lane = (int)rules.Elements[element].Group;
-                if (lane < previousLane || !frame.TrainingLaneBuffer[lane].Active) return false;
-                if (lane != previousLane) { previousOrder = 0; natureCount = frame.TrainingQueueBuffer.Count; }
-                if (orderId <= previousOrder) return false;
-                // 주문 번호는 두 시설이 공유하는 플레이어 번호라 시설 사이에서도 겹치지 않는다(겹치면 취소 대상이 모호해진다).
-                // 두 줄 모두 오름차순이므로 응집로 번호를 한 번만 훑으며 비교한다.
-                if (lane == 1)
+                TrainingLaneView forgeLane = frame.TrainingLaneBuffer[lane];
+                ulong previousOrder = 0;
+                for (int index = 0; index < forgeLane.WaitingCount; index++)
                 {
-                    while (natureCursor < natureCount && frame.TrainingQueueBuffer[natureCursor].Id < orderId) natureCursor++;
-                    if (natureCursor < natureCount && frame.TrainingQueueBuffer[natureCursor].Id == orderId) return false;
+                    ulong orderId = reader.GetULong();
+                    int element = reader.GetByte();
+                    byte target=reader.GetByte();
+                    // 대기 주문은 그 양성소 계열의 원소이고, 양성소 안에서는 번호가 오름차순이다.
+                    if (element >= rules.Elements.Count||target<1||target>4||rules.Elements[element].Group!=forgeLane.Group||orderId<=previousOrder) return false;
+                    frame.OrderIdScratch[frame.TrainingQueueBuffer.Count] = orderId;
+                    queueReservations[target-1]++;
+                    frame.TrainingQueueBuffer.Add(new TrainingOrderView(orderId, element,target,forgeLane.BuildingId));
+                    previousOrder = orderId;
                 }
-                previousLane = lane;
-                queueReservations[target-1]++;
-                frame.TrainingQueueBuffer.Add(new TrainingOrderView(orderId, element,target));
-                previousOrder = orderId;
             }
+            // 주문 번호는 양성소들이 공유하는 플레이어 번호라 양성소 사이에서도 겹치지 않는다(겹치면 취소 대상이 모호해진다).
+            Array.Sort(frame.OrderIdScratch, 0, waiting);
+            for (int index = 1; index < waiting; index++)
+                if (frame.OrderIdScratch[index] == frame.OrderIdScratch[index - 1]) return false;
             for(int index=0;index<4;index++)if(queueReservations[index]>frame.SquadBuffer[index].ReservedPopulation)return false;
             if(!TryReadJourney(reader,owner,out var journey))return false;
             frame.Journey=journey;

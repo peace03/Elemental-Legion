@@ -493,10 +493,19 @@ namespace ElementalLegion.Client.UI
 
         private static string LaneProgress(GameplayFrame frame, GameRules rules, string[] names, ElementGroup group)
         {
-            TrainingLaneView lane = frame.TrainingLanes[(int)group];
             string forge = group == ElementGroup.Nature ? "응집로" : "점화로";
-            return !lane.Active ? $"{forge} 대기" :
-                $"{forge} {names[lane.Element]} {Math.Max(0, (lane.EndTick - frame.Tick) * rules.DeltaTime):0.0}초";
+            int forges = 0, active = 0;
+            double soonest = double.MaxValue;
+            foreach (TrainingLaneView lane in frame.TrainingLanes)
+            {
+                if (lane.Group != group) continue;
+                forges++;
+                if (!lane.Active) continue;
+                active++;
+                soonest = Math.Min(soonest, Math.Max(0, (lane.EndTick - frame.Tick) * rules.DeltaTime));
+            }
+            if (forges == 0) return $"{forge} 없음";
+            return active == 0 ? $"{forge} {forges}채 대기" : $"{forge} {active}/{forges}채 양성 · 다음 {soonest:0.0}초";
         }
 
         private void ObserveDashboardRoster(GameplayFrame frame, GameRules rules, string[] names)

@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 38;
+        public const ushort Version = 39;
         public const string OnlineUserAgent = "ElementalLegion-Online/1.0";
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
@@ -226,11 +226,14 @@ namespace ElementalLegion.Shared.Net
 
         public static void WriteTrain(NetDataWriter writer,ulong sequence,int element)
             => WriteTrain(writer,sequence,element,1,4);
-        public static void WriteTrain(NetDataWriter writer,ulong sequence,int element,int count,byte targetSquad)
+        /// <summary>forge는 <see cref="TrainingForgeChoice"/>의 자동(0)·전체(-1) 값이거나 내 양성소 ID다. 서버가 소유·완공·계열을 검증한다.</summary>
+        public static void WriteTrain(NetDataWriter writer,ulong sequence,int element,int count,byte targetSquad,int forge=TrainingForgeChoice.Auto)
         {
             if(element<0||element>byte.MaxValue)throw new ArgumentOutOfRangeException(nameof(element));
             if(count<1||count>byte.MaxValue)throw new ArgumentOutOfRangeException(nameof(count));
+            if(!TrainingForgeChoice.ValidTarget(forge))throw new ArgumentOutOfRangeException(nameof(forge));
             writer.Reset();writer.Put((byte)PacketKind.Train);writer.Put(sequence);writer.Put((byte)element);writer.Put((byte)count);writer.Put(targetSquad);
+            writer.Put(forge);
         }
         public static void WriteCancelTraining(NetDataWriter writer, ulong sequence, ulong orderId)
         {
@@ -370,11 +373,11 @@ namespace ElementalLegion.Shared.Net
                 command = SimCommand.Build(sequence, building, x, z, towerElement);
                 return true;
             }
-            if(kind!=PacketKind.Train||reader.AvailableBytes!=3)return false;
+            if(kind!=PacketKind.Train||reader.AvailableBytes!=3+sizeof(int))return false;
             int element=reader.GetByte();if(element>=rules.Elements.Count)return false;
-            int trainCount=reader.GetByte();byte trainingTarget=reader.GetByte();
-            if(trainCount<1||trainCount>rules.MaxTrainingBatchCount||trainingTarget<1||trainingTarget>4)return false;
-            command=SimCommand.Train(sequence,rules.Elements[element].Id,trainCount,trainingTarget);return true;
+            int trainCount=reader.GetByte();byte trainingTarget=reader.GetByte();int forge=reader.GetInt();
+            if(trainCount<1||trainCount>rules.MaxTrainingBatchCount||trainingTarget<1||trainingTarget>4||!TrainingForgeChoice.ValidTarget(forge))return false;
+            command=SimCommand.Train(sequence,rules.Elements[element].Id,trainCount,trainingTarget,forge);return true;
         }
 
         public static void WritePose(NetDataWriter writer, WorldView view)
