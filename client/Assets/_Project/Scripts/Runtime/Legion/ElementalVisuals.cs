@@ -1050,6 +1050,7 @@ namespace ElementalLegion.Client.Legion
             ReleaseUnitActions();
             ReleaseGlow();
             ReleaseOwnership();
+            ReleaseCores();
             if (poolRoot != null)
             {
                 if (Application.isPlaying) Destroy(poolRoot);
