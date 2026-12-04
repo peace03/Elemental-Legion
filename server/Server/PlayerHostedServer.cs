@@ -16,6 +16,8 @@ public static class PlayerHostedServer
     private const int MaxStartupChars = 1024;
     private const int MaxControlBytes = 2048;
     private static readonly TimeSpan AuthenticationTimeout = TimeSpan.FromSeconds(5);
+    // 설치·갱신 직후 첫 실행은 백신 검사와 디스크 적재로 방 생성까지 5초를 넘길 수 있다. 중계 예약(30초) 안에서 여유를 둔다.
+    internal static readonly TimeSpan HostStartupTimeout = TimeSpan.FromSeconds(20);
     private static readonly HttpMessageInvoker Transport = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -44,6 +46,8 @@ public static class PlayerHostedServer
         try
         {
             request = await ReadStartup(input, startup.Token).WaitAsync(startup.Token);
+            // 예비 서버는 중계의 승계 후보 시한을 따르므로 방장 시작에만 긴 준비 시간을 준다.
+            if (!request.Standby) startup.CancelAfter(HostStartupTimeout);
             using ClientWebSocket control = connectSocketFactory?.Invoke() ?? new ClientWebSocket();
             await Authenticate(control, SocketUri(request.Origin, request.RoomId, request.Standby ? "standby" : "host"),
                 (byte[])request.Key.Clone(), connectSocketFactory == null, startup.Token);
