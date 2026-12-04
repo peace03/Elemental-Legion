@@ -177,6 +177,90 @@ public sealed class MultiForgeTests
         Assert.Null(Publish(state.Rules, view));
     }
 
+    [Fact]
+    public void EachForgeOrderRejectsAllWhenPopulationRoomIsShort()
+    {
+        var (world, state, player, forges) = ThreeNatureForges();
+        long cores = player.Cores;
+        // 인구 여유가 2기뿐이면 3채 x 1기 전체 주문을 통째로 거절하고 핵·예약·슬롯을 건드리지 않는다.
+        player.PopulationCap = player.Population + player.ReservedPopulation + 2;
+        int slots = state.ReservedUnitSlots;
+        Reject(world, SimCommand.Train(1, "water", 1, 1, TrainingForgeChoice.EachForge), CommandFailure.PopulationCap);
+        Assert.Equal(0, player.TrainingCount);
+        Assert.Equal(cores, player.Cores);
+        Assert.Equal(slots, state.ReservedUnitSlots);
+        // 같은 여유로 고정 주문 2기는 받는다.
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(2, "water", 2, 1, forges[0].Id)));
+        world.Step();
+        Assert.Equal(2, player.TrainingCount);
+    }
+
+    [Fact]
+    public void FixedForgeTargetMustBeMyCompletedForge()
+    {
+        var rules = GameRulesTests.Rules();
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", Base, new Vector2(200, 230), 3, 2000, natureForge: true));
+        setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(600), new Vector2(600, 630), 3, 2000, natureForge: true));
+        var world = new SimulationWorld(rules, setup, 1);
+        WorldState state = State(world);
+        PlayerState player = state.PlayerById[1];
+        BuildingState foreign = state.Buildings.Single(building => building.OwnerId == 2 && building.Kind == BuildingKind.NatureForge);
+        Apply(world, SimCommand.Build(1, BuildingKind.NatureForge, (int)Sites[0].X, (int)Sites[0].Y));
+        BuildingState building = state.Buildings.Single(b => b.OwnerId == 1 && b.Kind == BuildingKind.NatureForge && b.IsUnderConstruction);
+        long cores = player.Cores;
+        // 남의 양성소, 건설 중인 내 양성소, 본진(양성소 아님)은 모두 받을 줄이 없어 거절된다.
+        Reject(world, SimCommand.Train(2, "water", 1, 1, foreign.Id), CommandFailure.NotUnlocked);
+        Reject(world, SimCommand.Train(3, "water", 1, 1, building.Id), CommandFailure.NotUnlocked);
+        int baseId = state.Buildings.Single(b => b.OwnerId == 1 && b.Kind == BuildingKind.Base).Id;
+        Reject(world, SimCommand.Train(4, "water", 1, 1, baseId), CommandFailure.NotUnlocked);
+        Assert.Equal(cores, player.Cores);
+        Assert.Equal(0, player.TrainingCount);
+        Assert.Equal(0, state.PlayerById[2].TrainingCount);
+        // 완공되면 그 채로 고정 주문을 받는다.
+        while (building.IsUnderConstruction) world.Step();
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(5, "water", 1, 1, building.Id)));
+        world.Step();
+        Assert.Single(player.LaneOf(building.Id).Queue);
+    }
+
+    [Fact]
+    public void DemolishingAnExtraForgeRefundsItsPaidCostAndReleasesOnlyItsReservations()
+    {
+        var rules = GameRulesTests.Rules();
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", Base, new Vector2(200, 230), 3, 2000, natureForge: true));
+        var world = new SimulationWorld(rules, setup, 1);
+        WorldState state = State(world);
+        PlayerState player = state.PlayerById[1];
+        int price = rules.BuildingCost(BuildingKind.NatureForge, 1);
+        Assert.Equal(rules.BuildingCost(BuildingKind.NatureForge) * 2, price);
+        Apply(world, SimCommand.Build(1, BuildingKind.NatureForge, (int)Sites[0].X, (int)Sites[0].Y));
+        BuildingState second = state.Buildings.Single(b => b.Kind == BuildingKind.NatureForge && b.IsUnderConstruction);
+        Assert.Equal(price, second.PaidCores);
+        while (second.IsUnderConstruction) world.Step();
+        BuildingState first = state.Buildings.Single(b => b.Kind == BuildingKind.NatureForge && b != second);
+        int water = rules.ElementIndex("water");
+        int cost = rules.TrainingCost(water, water);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(2, "water", 3, 4, second.Id)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, "water", 2, 4, first.Id)));
+        world.Step();
+        long cores = player.Cores;
+        int slots = state.ReservedUnitSlots;
+        int garrison = TrainingSystem.GarrisonSlotsUsed(state, player);
+
+        Apply(world, SimCommand.Demolish(4, second.Id));
+        // 철거 환급(실제 지불한 2배 건설비 기준) + 대기 2기 환불. 착수 1기는 소실된다.
+        Assert.Equal(cores + (long)decimal.Floor(price * rules.DemolitionRefundRatio) + cost * 2, player.Cores);
+        Assert.Null(player.LaneOf(second.Id));
+        Assert.Equal(2, player.TrainingCount);
+        Assert.Equal(slots - 3, state.ReservedUnitSlots);
+        Assert.Equal(garrison - 3, TrainingSystem.GarrisonSlotsUsed(state, player));
+        Assert.Equal(2, player.ReservedPopulation);
+        // 다음 응집로는 다시 2배 가격이다.
+        Assert.Equal(price, rules.BuildingCost(BuildingKind.NatureForge, ConstructionSystem.CountOwned(state, player, BuildingKind.NatureForge)));
+    }
+
     private static (SimulationWorld World, WorldState State, PlayerState Player, BuildingState[] Forges) ThreeNatureForges()
     {
         var rules = GameRulesTests.Rules();
