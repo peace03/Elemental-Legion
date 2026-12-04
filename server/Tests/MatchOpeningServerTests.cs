@@ -6,6 +6,7 @@ using Xunit;
 
 namespace ElementalLegion.Tests;
 
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class MatchOpeningServerTests
 {
     [Fact]

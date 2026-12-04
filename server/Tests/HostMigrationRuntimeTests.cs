@@ -11,6 +11,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>방 런타임의 승계 상태와 제한된 백업 직렬화를 검사한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostMigrationRuntimeTests
 {
     [Fact]
