@@ -62,6 +62,17 @@ namespace ElementalLegion.Client.Legion
         internal static float CoreRingAngle(float seconds, float period, int firstTurns, int ring) =>
             Mathf.Repeat(seconds / period, 1) * (firstTurns + ring) * 360;
 
+        /// <summary>
+        /// 핵별 고리 주기 안의 시각(초)과 전체 회전각(도). 접속 시간이나 개체 번호가 커져도
+        /// 움직임이 끊기지 않도록 double로 계산해 한 주기 안으로 줄인 뒤 float로 바꾼다.
+        /// </summary>
+        internal static void CorePhase(double time, int id, float period, float spinDegrees, out float seconds, out float yaw)
+        {
+            // 핵마다 위상을 어긋나게 해 한 무더기가 똑같이 움직이지 않게 한다.
+            seconds = (float)((time + id * 1.37) % period);
+            yaw = (float)((time * spinDegrees + id * 47.0) % 360);
+        }
+
         /// <summary>남은 시간으로 정하는 점멸 위상. 빈도가 hz.x에서 hz.y로 끊김 없이 빨라진다.</summary>
         internal static bool CoreBlinkOn(float remaining, float window, Vector2 hz)
         {
@@ -72,7 +83,7 @@ namespace ElementalLegion.Client.Legion
 
         private void RenderCores(GameplayFrame frame, double tick)
         {
-            float time = Time.time;
+            double time = Time.timeAsDouble;
             int rings = 0;
             Array.Clear(coreStateCounts, 0, CoreStates);
             Quaternion tilt = Quaternion.AngleAxis(coreRingTilt, Vector3.right);
@@ -82,9 +93,8 @@ namespace ElementalLegion.Client.Legion
             {
                 float ground = GroundHeight(core.Position.X, core.Position.Y);
                 var center = new Vector3(core.Position.X, ground + coreHeight, core.Position.Y);
-                // 핵마다 위상을 어긋나게 해 한 무더기가 똑같이 움직이지 않게 한다.
-                float local = time + core.Id * 1.37f;
-                Quaternion axis = Quaternion.Euler(-coreAxisElevation, time * coreSpinDegrees + core.Id * 47f, 0);
+                CorePhase(time, core.Id, coreAlignSeconds, coreSpinDegrees, out float local, out float yaw);
+                Quaternion axis = Quaternion.Euler(-coreAxisElevation, yaw, 0);
                 Vector3 step = axis * Vector3.forward * coreRingSpacing;
                 for (int ring = 0; ring < CoreRingCount; ring++)
                     coreRings[rings++] = Matrix4x4.TRS(center + step * (ring - (CoreRingCount - 1) * .5f),
