@@ -236,6 +236,30 @@ namespace ElementalLegion.Client.UI
                 controls.Reset();
                 SaveControls("기본 조작 키를 복원했습니다.");
             });
+            BuildEdgeScroll();
+        }
+
+        private void BuildEdgeScroll()
+        {
+            ui.Label(bindings, "Edge scroll label", "가장자리 이동 속도", 17, 384, 443, 180, 42);
+            var slider = ui.Slider(bindings, 0, 570, Menu ? 453 : 452, 240);
+            slider.name = "Edge scroll speed";
+            slider.maxValue = ClientPreferences.MaxEdgeScroll;
+            slider.SetValueWithoutNotify(preferences.EdgeScroll);
+            if (Menu) StyleVolumeSlider(slider);
+            var level = ui.Label(bindings, "Edge scroll value", "", 17, 822, 443, 74, 42);
+            level.alignment = TextAlignmentOptions.Center;
+            void ShowLevel(float value) => level.text = value <= 0 ? "끔" : $"{value:0.0}×";
+            ShowLevel(preferences.EdgeScroll);
+            slider.onValueChanged.AddListener(value =>
+            {
+                // 0.1 단위로 맞춘다.
+                preferences.EdgeScroll = Mathf.Round(value * 10) / 10;
+                slider.SetValueWithoutNotify(preferences.EdgeScroll);
+                ShowLevel(preferences.EdgeScroll);
+                applyPreferences();
+                preferences.Save();
+            });
         }
 
         private void SwitchTab(int selected)
