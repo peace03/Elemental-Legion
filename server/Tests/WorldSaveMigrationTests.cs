@@ -491,7 +491,7 @@ public sealed class WorldSaveMigrationTests
         int collector = view.Buildings.Single(building => building.Kind == BuildingKind.Collector).Id;
         Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Demolish(1, collector)));
         restored.Step();
-        Assert.Equal(balance + 10, view.CoreBalance);
+        Assert.Equal(balance + 7, view.CoreBalance);
     }
 
     [Fact]
@@ -841,6 +841,15 @@ public sealed class WorldSaveMigrationTests
         byte[] sourceBytes = File.ReadAllBytes(primary);
         // 스키마 6 로더는 스키마 5 저장을 직접 열지 않는다.
         Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("test"));
+        if (v37Data)
+        {
+            // 밸런스 1단계(R1)가 v37 대비 포집기·인구 상한을 바꿔 현재 이관 범위를 벗어난다.
+            // 스키마 7 이관에서 R1 경로를 허용할 때 이 분기를 없애고 아래 전체 검사를 다시 적용한다.
+            Assert.Throws<InvalidDataException>(() => WorldSaveMigration.Run(source, output, sourceData, TargetData));
+            Assert.False(Directory.Exists(output));
+            Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
+            return;
+        }
 
         Assert.Equal(0, WorldSaveMigration.Run(source, output, sourceData, TargetData));
 
@@ -1011,7 +1020,7 @@ public sealed class WorldSaveMigrationTests
         Assert.True(network.TryResume(1));
         WorldView view = network.World.GetView(1);
         Assert.Equal(4, view.BaseLevel);
-        Assert.Equal(100, view.PopulationCap);
+        Assert.Equal(rules.PopulationCap(4), view.PopulationCap);
         Assert.Equal(world.GetView(1).CoreBalance, view.CoreBalance);
         Assert.Equal(1, view.ReservedPopulation);
         BuildingView producer = Assert.Single(view.Buildings, building => building.Id == collector.Id);

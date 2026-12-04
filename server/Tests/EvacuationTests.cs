@@ -62,6 +62,38 @@ public sealed class EvacuationTests
     }
 
     [Fact]
+    public void Level4PopulationAboveTheFixedRecallSlotsStillEvacuatesAndRestores()
+    {
+        // 인구 상한이 귀환 예약 칸(저장 배치 100칸)을 넘는 Lv4에서도 수비대와 귀환 칸이 함께 옮겨진다.
+        var (rules, world, state, owner, _, _) = Create();
+        Vector2 origin = owner.BasePosition;
+        var slots = owner.RecallArrivalSlots.ToArray();
+        Assert.Equal(100, slots.Length);
+        Assert.True(rules.PopulationCap(owner.BaseLevel) > slots.Length);
+        var guards = new List<UnitState>();
+        for (int i = 0; i < rules.GarrisonCap(owner.BaseLevel); i++)
+            guards.Add(state.AddUnit(owner.Id, owner.MainElement, slots[i], garrison: true));
+        while (owner.Population < rules.PopulationCap(owner.BaseLevel))
+            state.AddUnit(owner.Id, owner.MainElement, owner.Squads[0].Position);
+        var guardOffsets = guards.Select(guard => guard.Position - origin).ToArray();
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+        world.Step();
+        WorldView view = world.GetView(owner.Id);
+        Assert.True(view.Evacuation.IsCasting);
+        while (state.Tick < view.Evacuation.EndTick) world.Step();
+
+        Vector2 destination = view.BasePosition;
+        Assert.NotEqual(origin, destination);
+        Assert.True(view.Evacuation.Used);
+        Assert.Equal(rules.PopulationCap(owner.BaseLevel), view.Population);
+        Assert.Equal(slots.Select(slot => slot - origin + destination), view.RecallArrivalSlots);
+        Assert.All(guards, guard => Assert.Contains(guard.Position, view.RecallArrivalSlots));
+        var restored = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
+        Assert.Equal(view.RecallArrivalSlots, restored.GetView(owner.Id).RecallArrivalSlots);
+    }
+
+    [Fact]
     public void EvacuationMovesTheWholeBaseAndPreservesAssetState()
     {
         var (rules, world, state, owner, _, core) = Create();
