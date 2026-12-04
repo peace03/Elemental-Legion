@@ -443,7 +443,7 @@ MonoBehaviour:
   height: 48
   backward: 25
   viewSize: 30
-  minimumViewSize: 6.7
+  minimumViewSize: 5
   closeZoomPitch: 34
   zoomStep: 0.2
   followSeconds: 0.12
