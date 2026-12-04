@@ -60,6 +60,7 @@ namespace ElementalLegion.Client.Legion
         private void PublishObservedQuantum(int owner, float now)
         {
             if (targetCamera == null) return;
+            QuantumRecallDistortionRendererFeature.BeginObserved(targetCamera, this);
             observedFootprintCount = 0;
             CollectObservedCasts(owner);
             for (int index = 0; index < observedFootprintCount; index++)

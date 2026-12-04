@@ -56,6 +56,18 @@ namespace ElementalLegion.Client.Legion
             entry.PrimaryFrame = Time.frameCount;
         }
 
+        /// <summary>
+        /// 이번 그리기의 상대 연출 목록을 비운다. 편집기에서는 Time.frameCount가 멈춰 있어 프레임 번호만으로는
+        /// 이전 그리기의 렌즈가 지워지지 않고 같은 렌즈가 겹쳐 쌓이므로, 매 그리기 시작에 명시적으로 비운다.
+        /// </summary>
+        internal static void BeginObserved(WorldCamera camera, ElementalVisuals owner)
+        {
+            if (ReferenceEquals(camera, null)) return;
+            CameraLenses entry = Entry(camera, owner);
+            entry.ObservedFrame = Time.frameCount;
+            entry.ObservedCount = 0;
+        }
+
         /// <summary>시야 안 상대의 양자 연출을 이번 프레임에 추가한다. 상한을 넘으면 false다.</summary>
         internal static bool PublishObserved(WorldCamera camera, ElementalVisuals owner, Lens lens)
         {
