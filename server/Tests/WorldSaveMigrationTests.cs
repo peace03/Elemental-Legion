@@ -17,6 +17,8 @@ public sealed class WorldSaveMigrationTests
     private static string Root => FindRoot();
     private static string SourceData => Path.Combine(Root, "server/Tests/Fixtures/main-world-v1-gamedata.json");
     private static string TargetData => Path.Combine(Root, "shared/Data/gamedata.json");
+    // 696adb6(v37, 스키마 5) 시점의 gamedata. 공용 이동속도 강화(forgeMoveSpeed)가 없다.
+    private static string V37Data => Path.Combine(Root, "server/Tests/Fixtures/v37-gamedata.json");
 
     [Fact]
     public void LegacyDemolitionUsesSourceConstructionCostWhenTargetPriceChanges()
@@ -749,9 +751,13 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
     }
 
-    [Fact]
-    public void SchemaFiveMigrationMovesTheChosenBranchRankWithoutChangingOtherState()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SchemaFiveMigrationMovesTheChosenBranchRankWithoutChangingOtherState(bool v37Data)
     {
+        // 실제 v37 저장은 v37 gamedata 해시로 기록되어 있고, 현재 gamedata와 원본이 다르다.
+        string sourceData = v37Data ? V37Data : TargetData;
         using var directory = new TestDirectory();
         GameRules rules = GameRulesTests.Rules();
         var setup = new WorldSetup();
@@ -764,7 +770,9 @@ public sealed class WorldSaveMigrationTests
         foreach (var command in new[] {
                      SimCommand.UpgradeFacility(1, forges[0].Id, FacilityUpgradeBranch.B, 1),
                      SimCommand.UpgradeFacility(2, forges[0].Id, FacilityUpgradeBranch.B, 2),
-                     SimCommand.UpgradeFacility(3, forges[1].Id, FacilityUpgradeBranch.A, 1) })
+                     SimCommand.UpgradeFacility(3, forges[1].Id, FacilityUpgradeBranch.A, 1),
+                     // 스키마 5의 공용 대기열이 시설별 대기열로 나뉘는지도 함께 본다.
+                     SimCommand.Train(4, "water"), SimCommand.Train(5, "light"), SimCommand.Train(6, "water") })
             Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, command));
         world.Step();
         string source = directory.Child("before"), output = directory.PathFor("after");
@@ -776,12 +784,18 @@ public sealed class WorldSaveMigrationTests
         JObject expected = (JObject)checkpoint.DeepClone();
         ToSchemaFive(checkpoint);
         checkpoint["SchemaVersion"] = 5;
+        if (v37Data)
+        {
+            string v37Hash = new GameDataDocument(File.ReadAllText(V37Data)).Sha256;
+            Assert.NotEqual(rules.DataHash, v37Hash);
+            wrapper["DataHash"] = checkpoint["DataHash"] = v37Hash;
+        }
         File.WriteAllText(primary, wrapper.ToString(Formatting.None));
         byte[] sourceBytes = File.ReadAllBytes(primary);
         // 스키마 6 로더는 스키마 5 저장을 직접 열지 않는다.
         Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("test"));
 
-        Assert.Equal(0, WorldSaveMigration.Run(source, output, TargetData, TargetData));
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, sourceData, TargetData));
 
         JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-test.json")))["Save"]!["World"]!;
         Assert.True(JToken.DeepEquals(expected, migrated));
@@ -792,13 +806,15 @@ public sealed class WorldSaveMigrationTests
             .OrderBy(building => building.Kind).ToArray();
         Assert.Equal(new FacilityUpgradeRanks(0, 2), after[0].UpgradeRanks);
         Assert.Equal(new FacilityUpgradeRanks(1, 0), after[1].UpgradeRanks);
+        Assert.True(restored.GetView(1).TrainingLanes.All(lane => lane.Active));
+        Assert.Single(restored.GetView(1).TrainingQueue);
         Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
 
         // 스키마 5 형식이 아닌 값은 출력 없이 거절한다.
         foreach (JObject building in checkpoint["Buildings"]!)
             if ((int)building["Id"]! == forges[0].Id) building["UpgradeBranch"] = 0;
         File.WriteAllText(primary, wrapper.ToString(Formatting.None));
-        Assert.Throws<ArgumentException>(() => WorldSaveMigration.Run(source, directory.PathFor("rejected"), TargetData, TargetData));
+        Assert.Throws<ArgumentException>(() => WorldSaveMigration.Run(source, directory.PathFor("rejected"), sourceData, TargetData));
         Assert.False(Directory.Exists(directory.PathFor("rejected")));
     }
 

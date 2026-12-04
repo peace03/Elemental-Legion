@@ -34,7 +34,7 @@ public static class WorldSaveMigration
         var targetRules = new GameRules(new GameDataDocument(targetJson));
         bool currentRulesMatch = OnlyCompatibleSettingsChanged(sourceData, targetData);
         // 스키마 5 → 6은 저장 형식만 바뀌므로 게임 데이터가 같아도 변환한다.
-        bool schemaFiveRulesMatch = currentRulesMatch || SameJson(sourceData, targetData);
+        bool schemaFiveRulesMatch = SchemaFiveRulesCompatible(sourceData, targetData);
         bool previousMapRulesMatch = LegacyMapRulesCompatible(sourceData, targetData);
         bool facilityRulesMatch = FacilityRulesCompatible(sourceData, targetData);
         WorldCheckpointUpgrade.LegacyRules? legacyRules = null;
@@ -163,6 +163,24 @@ public static class WorldSaveMigration
                      "legion.evacuation.minimumDistance", "construction.demolitionRefundRatio", "world.roomMapSizeAtTwoPlayers",
                      "neutral.respawnSeconds", "neutral.energyNeutralsOnlyInCenter" })
             data.SelectToken(path)?.Parent?.Remove();
+    }
+
+    private const string ForgeMoveSpeedPath = "facilityUpgrades.forgeMoveSpeed";
+
+    // v37(스키마 5) 데이터에는 공용 이동속도 강화가 없다. 원본에 없을 때만 대상의 새 항목을 빼고 비교해
+    // 이미 이동속도 강화가 있는 데이터끼리의 밸런스 변경은 그대로 거절한다. 저장에 없는 단계는 0으로 시작한다.
+    private static bool SchemaFiveRulesCompatible(JObject source, JObject target)
+    {
+        var before = (JObject)source.DeepClone();
+        var after = (JObject)target.DeepClone();
+        if (before.SelectToken(ForgeMoveSpeedPath) == null)
+        {
+            after.SelectToken(ForgeMoveSpeedPath)?.Parent?.Remove();
+            if (after.SelectToken("_meta.placeholderPaths") is JArray paths)
+                foreach (JToken path in paths.Where(path => (string?)path == ForgeMoveSpeedPath).ToArray())
+                    path.Remove();
+        }
+        return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
     }
 
     private static bool LegacyMapRulesCompatible(JObject source, JObject target)
