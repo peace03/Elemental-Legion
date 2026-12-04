@@ -573,5 +573,17 @@ namespace ElementalLegion.Client.Tests
             int index = Lanes.FindIndex(lane => lane.Group == group);
             Lanes[index] = new TrainingLaneView(Lanes[index].BuildingId, group, element, target, 0, endTick, waiting);
         }
+
+        [Test]
+        public void FacilityCardShowsTheRealNextForgePrice()
+        {
+            int first = rules.BuildingCost(BuildingKind.NatureForge);
+            Assert.AreEqual(BuildingTooltip.BuildTerms(rules, BuildingKind.NatureForge), BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, -1));
+            StringAssert.StartsWith($"다음 채 건설 {first * 2}핵", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 1));
+            StringAssert.StartsWith($"다음 채 건설 {first * 3}핵", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 2));
+            Assert.AreEqual($"{rules.ForgeLimit(BuildingKind.NatureForge)}채 모두 건설함", BuildingTooltip.CardBuildTerms(rules, BuildingKind.NatureForge, 3));
+            // 한 채만 짓는 시설은 기본 건설비 그대로다.
+            Assert.AreEqual(BuildingTooltip.BuildTerms(rules, BuildingKind.Dome), BuildingTooltip.CardBuildTerms(rules, BuildingKind.Dome, 1));
+        }
     }
 }
