@@ -7,6 +7,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>후보 준비 후 끊긴 참가자만 로그아웃하고 나머지 입력을 보존한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostMigrationReconcileTests
 {
     [Fact]
