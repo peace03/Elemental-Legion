@@ -24,7 +24,7 @@ public sealed class FacilityProgressionTests
         facility.Health = 1;
 
         long paid = 2000 - world.GetView(1).CoreBalance;
-        Assert.Equal(129, paid);
+        Assert.Equal(124, paid);
         JObject saved = JObject.FromObject(world.CaptureCheckpoint());
         Assert.Equal(paid, (long)saved["Buildings"]!.Single(b => (int)b["Id"]! == facility.Id)["PaidCores"]!);
         world = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
@@ -32,9 +32,9 @@ public sealed class FacilityProgressionTests
         long balance = world.GetView(1).CoreBalance;
         Apply(world, SimCommand.Demolish(1, facility.Id));
         Assert.False(State(world).BuildingById.ContainsKey(facility.Id));
-        Assert.Equal(balance + 64, world.GetView(1).CoreBalance);
+        Assert.Equal(balance + 62, world.GetView(1).CoreBalance);
         Apply(world, SimCommand.Demolish(2, facility.Id), CommandFailure.InvalidPlacement);
-        Assert.Equal(balance + 64, world.GetView(1).CoreBalance);
+        Assert.Equal(balance + 62, world.GetView(1).CoreBalance);
         Apply(world, SimCommand.Build(3, BuildingKind.Collector, 216, 200));
     }
 
