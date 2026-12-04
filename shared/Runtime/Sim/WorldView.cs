@@ -103,10 +103,10 @@ namespace ElementalLegion.Shared.Sim
         public int RallyingCount { get; internal set; }
         public bool IsRallying => RallyingCount > 0;
         public long GarrisonArrivals { get; internal set; }
-        internal readonly TrainingLaneView[] TrainingLaneBuffer = { TrainingLaneView.Idle, TrainingLaneView.Idle };
-        /// <summary>응집로(0)·점화로(1)의 현재 양성이다.</summary>
+        internal readonly List<TrainingLaneView> TrainingLaneBuffer = new List<TrainingLaneView>();
+        /// <summary>완공된 양성소마다의 현재 양성이다. 건물 ID 오름차순이다.</summary>
         public ReadOnlyCollection<TrainingLaneView> TrainingLanes { get; }
-        /// <summary>두 양성소의 대기 주문이다. 응집로 주문을 먼저, 시설 안에서는 접수 순서대로 담는다.</summary>
+        /// <summary>양성소들의 대기 주문이다. TrainingLanes 순서대로, 양성소 안에서는 접수 순서대로 담는다.</summary>
         public ReadOnlyCollection<TrainingOrderView> TrainingQueue { get; }
         public long TrainedCount { get; internal set; }
         public long ConvertedCount { get; internal set; }
@@ -137,7 +137,7 @@ namespace ElementalLegion.Shared.Sim
             Buildings=BuildingBuffer.AsReadOnly(); Areas=AreaBuffer.AsReadOnly(); ElementCounts=Array.AsReadOnly(ElementBuffer);
             Candidates = CandidateBuffer.AsReadOnly();
             TrainingQueue = TrainingQueueBuffer.AsReadOnly();
-            TrainingLanes = Array.AsReadOnly(TrainingLaneBuffer);
+            TrainingLanes = TrainingLaneBuffer.AsReadOnly();
             OwnerColors = OwnerColorBuffer.AsReadOnly();
             Squads = Array.AsReadOnly(SquadBuffer);
         }

@@ -60,8 +60,9 @@ namespace ElementalLegion.Shared.Sim
             new SimCommand(CommandKind.CancelEvacuation, sequence, Vector2.Zero, null);
         public static SimCommand AcknowledgeJourney(ulong sequence) => new SimCommand(CommandKind.AcknowledgeJourney, sequence, Vector2.Zero, null);
         public static SimCommand Train(ulong sequence, string element) => Train(sequence, element, 1, 4);
-        public static SimCommand Train(ulong sequence, string element, int count, byte targetSquad)
-            => new SimCommand(CommandKind.Train, sequence, Vector2.Zero, element, targetSquad: targetSquad, count: count);
+        /// <summary>forge는 <see cref="TrainingForgeChoice"/>의 자동(0)·전체(-1) 값이거나 주문을 넣을 내 양성소 ID다. BuildingId에 담는다.</summary>
+        public static SimCommand Train(ulong sequence, string element, int count, byte targetSquad, int forge = TrainingForgeChoice.Auto)
+            => new SimCommand(CommandKind.Train, sequence, Vector2.Zero, element, targetSquad: targetSquad, count: count, buildingId: forge);
         public static SimCommand CancelTraining(ulong sequence, ulong orderId)
             => new SimCommand(CommandKind.CancelTraining, sequence, Vector2.Zero, null, trainingOrderId: orderId);
         public static SimCommand Rally(ulong sequence) => Rally(sequence, 1, 0);
