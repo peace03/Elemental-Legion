@@ -218,8 +218,9 @@ namespace ElementalLegion.Shared.Net
             {
                 int element=laneElements[lane];byte target=reader.GetByte();
                 // 시설별 양성은 그 시설의 원소 계열만 받고, 비어 있으면 목적지와 시각이 모두 0이다.
+                // 서버는 완료 틱에 같은 틱 안에서 유닛을 내보내므로 진행 중인 줄의 종료 틱은 항상 현재 틱보다 뒤다.
                 if(element<-1||element>=rules.Elements.Count||element>=0&&(int)rules.Elements[element].Group!=lane||
-                    (element>=0 ? target<1||target>4||laneStarts[lane]<0||laneStarts[lane]>tick||laneEnds[lane]<tick
+                    (element>=0 ? target<1||target>4||laneStarts[lane]<0||laneStarts[lane]>tick||laneEnds[lane]<=tick
                         : target!=0||laneStarts[lane]!=0||laneEnds[lane]!=0))return false;
                 frame.TrainingLaneBuffer[lane]=element<0?TrainingLaneView.Idle:new TrainingLaneView(element,target,laneStarts[lane],laneEnds[lane]);
                 if(element>=0){active++;queueReservations[target-1]++;}
@@ -240,7 +241,7 @@ namespace ElementalLegion.Shared.Net
             if (available < 0 || waiting > available / TrainingOrderBytes) return false;
             frame.TrainingQueueBuffer.Clear();
             ulong previousOrder = 0;
-            int previousLane = 0;
+            int previousLane = 0, natureCount = 0, natureCursor = 0;
             for (int index = 0; index < waiting; index++)
             {
                 ulong orderId = reader.GetULong();
@@ -250,8 +251,15 @@ namespace ElementalLegion.Shared.Net
                 // 대기 주문은 응집로 대기열 다음에 점화로 대기열 순서이고, 시설 안에서만 번호가 오름차순이다.
                 int lane = (int)rules.Elements[element].Group;
                 if (lane < previousLane || !frame.TrainingLaneBuffer[lane].Active) return false;
-                if (lane != previousLane) previousOrder = 0;
+                if (lane != previousLane) { previousOrder = 0; natureCount = frame.TrainingQueueBuffer.Count; }
                 if (orderId <= previousOrder) return false;
+                // 주문 번호는 두 시설이 공유하는 플레이어 번호라 시설 사이에서도 겹치지 않는다(겹치면 취소 대상이 모호해진다).
+                // 두 줄 모두 오름차순이므로 응집로 번호를 한 번만 훑으며 비교한다.
+                if (lane == 1)
+                {
+                    while (natureCursor < natureCount && frame.TrainingQueueBuffer[natureCursor].Id < orderId) natureCursor++;
+                    if (natureCursor < natureCount && frame.TrainingQueueBuffer[natureCursor].Id == orderId) return false;
+                }
                 previousLane = lane;
                 queueReservations[target-1]++;
                 frame.TrainingQueueBuffer.Add(new TrainingOrderView(orderId, element,target));

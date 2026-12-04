@@ -299,7 +299,9 @@ namespace ElementalLegion.Shared.Sim
                     foreach (TrainingData item in savedLane.Orders)
                     {
                         // 각 시설 대기열에는 그 시설 계열의 원소만 들어간다.
+                        // 주문 번호는 플레이어 공용이라 앞 시설 대기열의 번호와도 겹치지 않는다.
                         Check(item.Id > order && item.Id < saved.NextTrainingOrderId && Element(rules, item.Element) &&
+                            (laneIndex == 0 || !player.TrainingLanes[0].Queue.Exists(prior => prior.Id == item.Id)) &&
                             (int)rules.Elements[item.Element].Group == laneIndex &&
                             ValidTrainingOrder(rules, player, item) && item.TargetSquad >= 1 && item.TargetSquad <= 4, "양성 예약");
                         lane.Queue.Add((item.Id, item.Element, item.Cost, item.TargetSquad, item.AttackBonus));

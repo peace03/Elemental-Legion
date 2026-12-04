@@ -6,6 +6,8 @@ using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using LiteNetLib.Utils;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace ElementalLegion.Tests;
@@ -168,6 +170,63 @@ public sealed class M4ProtocolTests
             entry.Data.Detail == (int)CommandKind.CancelTraining);
         Protocol.WriteCancelTraining(writer, 4, 4);
         Assert.True(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out _));
+    }
+
+    [Fact]
+    public void OwnTrainingStateRejectsSharedOrderIdsAndDueLanes()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        world.TryEnqueue(1, SimCommand.Train(1, "water"));
+        world.TryEnqueue(1, SimCommand.Train(2, "light"));
+        world.TryEnqueue(1, SimCommand.Train(3, "fire"));
+        world.TryEnqueue(1, SimCommand.Train(4, "life"));
+        world.Step();
+        WorldView view = world.GetView(1);
+        Assert.True(TryPublish(view, rules));
+
+        // 점화로 대기 주문이 응집로 대기 주문과 같은 번호를 쓰면 취소 대상이 모호하므로 받지 않는다.
+        TrainingOrderView life = view.TrainingQueueBuffer[1];
+        view.TrainingQueueBuffer[1] = new TrainingOrderView(view.TrainingQueueBuffer[0].Id, life.Element, life.TargetSquad);
+        Assert.False(TryPublish(view, rules));
+        view.TrainingQueueBuffer[1] = life;
+
+        // 서버는 종료 틱에 바로 완료하므로 진행 중인 줄의 종료 틱이 현재 틱과 같을 수 없다.
+        TrainingLaneView lane = view.TrainingLaneBuffer[0];
+        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.Element, lane.TargetSquad, lane.StartTick, view.Tick);
+        Assert.False(TryPublish(view, rules));
+        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.Element, lane.TargetSquad, lane.StartTick, view.Tick + 1);
+        Assert.True(TryPublish(view, rules));
+
+        // 저장본도 시설 사이에 겹치는 주문 번호를 거절해 서버가 그런 상태를 만들지 않게 한다.
+        var checkpoint = JObject.Parse(JsonConvert.SerializeObject(world.CaptureCheckpoint()));
+        JToken lanes = checkpoint["Players"]![0]!["TrainingLanes"]!;
+        SimulationWorld.RestoreCheckpoint(rules, checkpoint.ToObject<WorldCheckpoint>()!);
+        lanes[1]!["Orders"]![1]!["Id"] = lanes[0]!["Orders"]![1]!["Id"];
+        Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, checkpoint.ToObject<WorldCheckpoint>()!));
+    }
+
+    private static bool TryPublish(WorldView view, GameRules rules)
+    {
+        var writer = new NetDataWriter();
+        var sender = new GameplayReplicationState(rules);
+        sender.Prepare(view, 1);
+        using var replica = new GameplayReplica(rules);
+        Assert.True(replica.BindPlayer(view.PlayerId));
+        for (int part = 0; part < sender.ChunkCount; part++)
+        {
+            sender.WriteChunk(writer, part);
+            replica.TryAccept(new NetDataReader(writer.CopyData()), 0);
+        }
+        var fogSender = new FogReplicationState(rules);
+        fogSender.Prepare(view);
+        var fog = new FogStateReplica(rules);
+        for (int part = 0; part < fogSender.ChunkCount; part++)
+        {
+            fogSender.WriteChunk(writer, part);
+            fog.TryAccept(new NetDataReader(writer.CopyData()));
+        }
+        return replica.TryPublish(fog, out _);
     }
 
     [Fact]
