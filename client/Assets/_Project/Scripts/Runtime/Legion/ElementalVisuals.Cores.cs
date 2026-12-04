@@ -29,6 +29,8 @@ namespace ElementalLegion.Client.Legion
         [SerializeField, Range(1, 6), Tooltip("한 주기에 첫 고리가 도는 바퀴 수입니다. 다음 고리마다 한 바퀴씩 더 돕니다.")] private int coreRingTurns = 1;
         [SerializeField, Tooltip("원소핵 전체가 세로축을 도는 속도(도/초)입니다.")] private float coreSpinDegrees = 24;
         [SerializeField, Range(.1f, 2f), Tooltip("중심광의 지름(m)입니다.")] private float coreLightSize = .34f;
+        [SerializeField, Range(.1f, 3f), Tooltip("최대 축소에서의 중심광 지름(m)입니다. 중간·확대 줌은 중심광 지름을 그대로 씁니다.")] private float coreLightFarSize = .8f;
+        [SerializeField, Tooltip("중심광이 커지는 화면 반높이(m)입니다. x에서 커지기 시작해 y부터 최대 축소 지름입니다. 실제 최대 축소는 16:9에서 약 22.5m, 21:9에서 약 17.3m입니다.")] private Vector2 coreLightFarView = new Vector2(14, 17);
         [SerializeField, Range(0f, 3f), Tooltip("원소핵이 주변 표면을 비추는 반지름(m)입니다. 이 거리 밖과 우주 배경은 밝아지지 않습니다.")] private float coreSpillRadius = 1.4f;
         [SerializeField, Range(0f, 2f), Tooltip("주변 비춤의 세기입니다. 화면 가운데에서 가까운 원소핵 16개까지 원소와 우주 시설을 비춥니다. 0이면 끕니다.")] private float coreSpillIntensity = .22f;
         [SerializeField, ColorUsage(false, true), Tooltip("평상시 중심광·주변 비춤 색입니다.")] private Color coreLightColor = new Color(.16f, .55f, 1.5f);
@@ -110,6 +112,12 @@ namespace ElementalLegion.Client.Legion
             yaw = (float)((time * spinDegrees + id * 47.0) % 360);
         }
 
+        /// <summary>
+        /// 화면 반높이에 따른 중심광 지름. 시작 값 이하에서는 평소 크기이고 끝 값까지 끊김 없이 커진다.
+        /// </summary>
+        internal static float CoreLightDiameter(float near, float far, Vector2 view, float halfHeight) =>
+            Mathf.Lerp(near, far, Mathf.SmoothStep(0, 1, Mathf.InverseLerp(view.x, view.y, halfHeight)));
+
         /// <summary>남은 시간으로 정하는 점멸 위상. 빈도가 hz.x에서 hz.y로 끊김 없이 빨라진다.</summary>
         internal static bool CoreBlinkOn(float remaining, float window, Vector2 hz)
         {
@@ -127,6 +135,7 @@ namespace ElementalLegion.Client.Legion
             Ray view = targetCamera.ViewportPointToRay(new Vector3(.5f, .5f));
             if (new Plane(Vector3.up, Vector3.zero).Raycast(view, out float reach)) focus = view.GetPoint(reach);
             Array.Clear(coreStateCounts, 0, CoreStates);
+            float lightSize = CoreLightDiameter(coreLightSize, coreLightFarSize, coreLightFarView, MapTestSpacePreview.ReadViewSize(targetCamera));
             foreach (CoreView core in frame.Cores)
             {
                 var center = new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + coreHeight, core.Position.Y);
@@ -148,7 +157,7 @@ namespace ElementalLegion.Client.Legion
                 float remaining = Mathf.Max(0, (float)((core.EndTick - tick) * coreTickSeconds));
                 int state = remaining >= coreWarningSeconds ? 0 : CoreBlinkOn(remaining, coreWarningSeconds, coreBlinkHz) ? 1 : 2;
                 int index = coreStateCounts[state]++;
-                coreLights[state][index] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * coreLightSize);
+                coreLights[state][index] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * lightSize);
                 if (coreSpillIntensity <= 0) continue;
                 float dx = center.x - focus.x, dz = center.z - focus.z;
                 OfferCoreSpill(ref spills, dx * dx + dz * dz, new Vector4(center.x, center.y, center.z, coreSpillRadius),

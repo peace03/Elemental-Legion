@@ -5157,6 +5157,8 @@ MonoBehaviour:
   coreRingTurns: 1
   coreSpinDegrees: 24
   coreLightSize: 0.34
+  coreLightFarSize: 0.8
+  coreLightFarView: {x: 14, y: 17}
   coreSpillRadius: 1.4
   coreSpillIntensity: 0.22
   coreLightColor: {r: 0.16, g: 0.55, b: 1.5, a: 1}
