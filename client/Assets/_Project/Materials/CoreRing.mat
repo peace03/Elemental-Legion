@@ -25,11 +25,11 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _LineRadius: 0.011
-    - _MinPixels: 1.1
+    - _LineRadius: 0.0045
+    - _MinPixels: 1.5
+    - _FarBrightness: 0.45
     - _TubeRadius: 0.016
     m_Colors:
-    - _Color: {r: 0.62, g: 0.67, b: 0.76, a: 1}
-    - _Highlight: {r: 1.9, g: 2.05, b: 2.4, a: 1}
+    - _Color: {r: 0.68, g: 0.7, b: 0.76, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

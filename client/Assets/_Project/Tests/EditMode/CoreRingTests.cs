@@ -51,6 +51,21 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void ElectronsSpreadAndMoveSmoothly()
+        {
+            const double week = 7 * 24 * 3600, frame = 1.0 / 60;
+            var turns = new float[ElementalVisuals.CoreRingCount];
+            for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
+            {
+                turns[ring] = ElementalVisuals.CoreElectronTurn(week, 10_000_000, ring, .55f);
+                float next = ElementalVisuals.CoreElectronTurn(week + frame, 10_000_000, ring, .55f);
+                // 1초에 최대 한 바퀴 미만으로 같은 방향으로 움직인다.
+                Assert.That(Mathf.Repeat(next - turns[ring], 1), Is.GreaterThan(0).And.LessThan((float)frame));
+            }
+            Assert.That(turns.Distinct().Count(), Is.EqualTo(turns.Length), "고리마다 위치가 달라야 합니다.");
+        }
+
+        [Test]
         public void PhaseStaysSmoothAfterLongUptimeAndLargeIds()
         {
             const double week = 7 * 24 * 3600, frame = 1.0 / 60;
@@ -114,7 +129,7 @@ namespace ElementalLegion.Client.Tests
             const string prefab = "Assets/_Project/Prefabs/LegionClient.prefab";
             var visuals = AssetDatabase.LoadAssetAtPath<GameObject>(prefab).GetComponent<ElementalVisuals>();
             var data = new SerializedObject(visuals);
-            foreach (string field in new[] { "coreRingMesh", "coreQuad", "coreRingMaterial", "coreLightMaterial", "coreHaloMaterial" })
+            foreach (string field in new[] { "coreRingMesh", "coreQuad", "coreRingMaterial", "coreLightMaterial", "coreHaloMaterial", "coreElectronMaterial" })
                 Assert.That(data.FindProperty(field).objectReferenceValue, Is.Not.Null, field);
             // 프리팹 의존성에 있어야 Player 빌드에 셰이더가 포함된다.
             string[] dependencies = AssetDatabase.GetDependencies(prefab);
