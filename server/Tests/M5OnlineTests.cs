@@ -24,6 +24,7 @@ using Xunit.Abstractions;
 namespace ElementalLegion.Tests;
 
 /// <summary>실제 루프백 TLS에서 계정·입장권·대기실·복귀 경계를 확인한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class M5OnlineTests(ITestOutputHelper output)
 {
     [Fact]

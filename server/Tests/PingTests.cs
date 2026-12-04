@@ -8,6 +8,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>핑 HUD가 쓰는 왕복 지연 측정의 형식, 실제 UDP 왕복, 싱글플레이을 검사한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class PingTests
 {
     [Fact]

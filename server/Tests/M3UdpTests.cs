@@ -6,6 +6,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>실제 UDP에서 초기 상태·양성·집결·플레이어 격리와 종료 초기화를 검사한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class M3UdpTests
 {
     [Theory]

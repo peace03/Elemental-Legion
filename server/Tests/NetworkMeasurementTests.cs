@@ -13,6 +13,7 @@ using Xunit.Abstractions;
 namespace ElementalLegion.Tests;
 
 /// <summary>실제 UDP 두 수신자로 같은 프로토콜·시야 복제·전송 통계의 시나리오 비용을 측정한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class NetworkMeasurementTests(ITestOutputHelper output)
 {
     [Fact]

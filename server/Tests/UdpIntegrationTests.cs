@@ -9,6 +9,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>실제 루프백 UDP와 Unity가 사용하는 동일 연결 코드로 두 세션을 검사한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class UdpIntegrationTests
 {
     [Fact]

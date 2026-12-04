@@ -24,6 +24,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>인증된 실제 WSS 연결을 유지한 채 방장 프로세스와 대기실·전장 상태를 승계한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostMigrationIntegrationTests
 {
     [Fact]
