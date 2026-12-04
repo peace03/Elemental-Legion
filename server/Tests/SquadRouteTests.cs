@@ -59,6 +59,31 @@ public sealed class SquadRouteTests
     }
 
     [Fact]
+    public void UnreachableWaypointIsSkippedInsteadOfStallingTheRoute()
+    {
+        var world = World();
+        // 본진 중심(건물 안)은 도달할 수 없다. 예전에는 표면에서 MoveTo로 영구히 멈춰 뒤 경유점이 남았다.
+        Vector2 baseCenter = new(100, 100);
+        world.TryEnqueue(1, SimCommand.MoveTo(1, 1, baseCenter));
+        world.TryEnqueue(1, SimCommand.MoveTo(2, 1, First, RouteMode.Append));
+        world.TryEnqueue(1, SimCommand.MoveTo(3, 1, baseCenter, RouteMode.Append));
+        bool reachedFirst = false;
+        for (int tick = 0; tick < 1200; tick++)
+        {
+            world.Step();
+            reachedFirst |= world.GetView(1).Squads[0].Position == First;
+        }
+        SquadView squad = world.GetView(1).Squads[0];
+        Assert.True(reachedFirst);
+        Assert.Empty(Waypoints(world, 1));
+        // 도달 가능한 First는 실제로 거쳤고, 마지막 점이 막혀 있으면 단일 이동처럼 표면에서 MoveTo로 남는다.
+        Assert.Equal(baseCenter, squad.Destination);
+        Assert.Equal(SquadOrderKind.MoveTo, squad.Order);
+        Assert.NotEqual(baseCenter, squad.Position);
+        Assert.True(Vector2.Distance(squad.Position, baseCenter) < Vector2.Distance(First, baseCenter));
+    }
+
+    [Fact]
     public void ReplaceLastMovesOnlyTheLastPointAndPlainOrdersClearTheRoute()
     {
         var world = World();
