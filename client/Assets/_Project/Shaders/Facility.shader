@@ -127,6 +127,7 @@ Shader "ElementalLegion/Facility"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #include "SpaceFacilityMeshSurface.hlsl"
+            #include "CoreSpill.hlsl"
             half4 Frag(Varyings input, FRONT_FACE_TYPE face:FRONT_FACE_SEMANTIC):SV_Target
             {
                 Coverage(input.positionCS.xy);
@@ -167,7 +168,7 @@ Shader "ElementalLegion/Facility"
                 [branch] if (_SpaceSurfaceEnabled > .5)
                 {
                     half3 spaceColor=ShadeSpaceFacilityMesh(input.uv,base,rough,metal,lighting,surface);
-                    return half4(MixFog(spaceColor,input.fog),1);
+                    return half4(MixFog(spaceColor+LegionCoreSpill(input.world,normal),input.fog),1);
                 }
                 half3 sourceGlow=base;
                 surface.emission=(sourceGlow*lightMask+half3(.08,.65,.85)*mask.b*_HasTeamMask)*_EmissionStrength;

@@ -27,9 +27,11 @@ Material:
     m_Floats:
     - _LineRadius: 0.0045
     - _MinPixels: 1.5
-    - _FarBrightness: 0.45
+    - _FarBrightness: 0.6
+    - _Glow: 0.28
+    - _GlowRadius: 0.02
     - _TubeRadius: 0.016
     m_Colors:
-    - _Color: {r: 0.68, g: 0.7, b: 0.76, a: 1}
+    - _Color: {r: 0.72, g: 0.75, b: 0.82, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -66,6 +66,17 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void TrailEndsWhereTheElectronWasHalfASecondAgo()
+        {
+            for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
+            {
+                float moved = Mathf.Repeat(ElementalVisuals.CoreElectronTurn(100.5, 7, ring, .55f) - ElementalVisuals.CoreElectronTurn(100, 7, ring, .55f), 1);
+                Assert.That(ElementalVisuals.CoreTrailTurns(.5f, .55f, ring), Is.EqualTo(moved).Within(.0001f));
+                Assert.That(moved, Is.LessThan(.5f), "고리 대부분은 보이지 않아야 합니다.");
+            }
+        }
+
+        [Test]
         public void PhaseStaysSmoothAfterLongUptimeAndLargeIds()
         {
             const double week = 7 * 24 * 3600, frame = 1.0 / 60;
@@ -119,6 +130,8 @@ namespace ElementalLegion.Client.Tests
 
                 var states = (int[])typeof(ElementalVisuals).GetField("coreStateCounts", hidden).GetValue(visuals);
                 Assert.That(states.Sum(), Is.EqualTo(count));
+                // 원소핵이 몇 개든 주변을 비추는 빛은 예산 안에 머문다.
+                Assert.That(Shader.GetGlobalFloat("_LegionCoreLightCount"), Is.EqualTo(Mathf.Min(count, ElementalVisuals.CoreLightBudget)));
             }
             finally { Object.DestroyImmediate(root); }
         }
@@ -129,7 +142,7 @@ namespace ElementalLegion.Client.Tests
             const string prefab = "Assets/_Project/Prefabs/LegionClient.prefab";
             var visuals = AssetDatabase.LoadAssetAtPath<GameObject>(prefab).GetComponent<ElementalVisuals>();
             var data = new SerializedObject(visuals);
-            foreach (string field in new[] { "coreRingMesh", "coreQuad", "coreRingMaterial", "coreLightMaterial", "coreHaloMaterial", "coreElectronMaterial" })
+            foreach (string field in new[] { "coreRingMesh", "coreQuad", "coreRingMaterial", "coreLightMaterial", "coreElectronMaterial" })
                 Assert.That(data.FindProperty(field).objectReferenceValue, Is.Not.Null, field);
             // 프리팹 의존성에 있어야 Player 빌드에 셰이더가 포함된다.
             string[] dependencies = AssetDatabase.GetDependencies(prefab);

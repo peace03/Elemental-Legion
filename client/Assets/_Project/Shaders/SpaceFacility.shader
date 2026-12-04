@@ -38,6 +38,7 @@ Shader "ElementalLegion/SpaceFacility"
             #include "SpaceFacilityCommon.hlsl"
             #include "SpaceFacilityShapes.hlsl"
             #include "LegionBurstBacklight.hlsl"
+            #include "CoreSpill.hlsl"
 
             TEXTURE2D(_NucleusSteelMap);
             SAMPLER(sampler_NucleusSteelMap);
@@ -374,6 +375,7 @@ Shader "ElementalLegion/SpaceFacility"
                         float3 normalWS = normalize(RotateVectorByQuat(_FacilityRotation, normal));
                         float3 viewWS = normalize(RotateVectorByQuat(_FacilityRotation, -direction));
                         shaded += LegionBurstBacklight(FacilityLocalToWorld(hitPosition), normalWS, viewWS);
+                        shaded += LegionCoreSpill(FacilityLocalToWorld(hitPosition), normalWS);
                         output.color = float4(shaded, 1.0);
                     }
                 }
