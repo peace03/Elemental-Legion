@@ -9,8 +9,9 @@ namespace ElementalLegion.Client.Legion
     /// <summary>
     /// 시야 안 상대의 양자 이동·철수를 그린다. 서버가 시야로 거른 시전 표시(유닛·원시핵 비트)와
     /// 출발·도착 사건만 사용하며, 남은 시간과 목적지는 받지 않으므로 시전 중에는 일렁임만 보인다.
-    /// 출발 사건이 오면 마지막으로 본 병력·시설을 자기 연출과 같은 변환으로 한 점에 빨아들이고,
-    /// 도착 사건 뒤 새로 나타난 병력은 한 점에서 펼친다. 두 연출 모두 사건 이후에만 시작하므로 남은 시간을 드러내지 않는다.
+    /// 출발 사건이 오면 서버가 함께 옮기는 병력(시전 표시 유닛·원시핵 수비대)과 시설의 마지막 모습을
+    /// 자기 연출과 같은 변환으로 한 점에 빨아들이고, 도착 사건 직후 도착점에 한꺼번에 나타난 한 분대를 한 점에서 펼친다.
+    /// 사건은 익명이므로 유닛은 소유자·분대·처음 나타난 시각으로만 고르며, 두 연출 모두 사건 이후에만 시작해 남은 시간을 드러내지 않는다.
     /// </summary>
     public sealed partial class ElementalVisuals
     {
@@ -26,9 +27,13 @@ namespace ElementalLegion.Client.Legion
         private const int MaxObservedCasts = QuantumRecallDistortionRendererFeature.MaxLenses - 1;
         private const int MaxObservedAfterimages = 96;
         private const float ObservedFootprintMatch = 20f;
-        private const float ObservedAfterimageMatch = 4f;
-        // 귀환 병력은 본진 주변 대형 위치에 흩어져 나타나므로 도착점에서 이 거리 안의 새 상대 유닛을 펼친다.
+        // 귀환 사건의 도착 좌표에는 첫 유닛이 정확히 놓이므로, 이 거리 안에 새로 나타난 유닛으로 분대를 고른다.
+        private const float ObservedArrivalLock = 4f;
+        // 고른 분대 가운데 도착점에서 이 거리 안, 같은 그리기 묶음에 처음 나타난 유닛만 펼친다.
         private const float ObservedArrivalReach = 30f;
+        private const float ObservedArrivalWindow = .15f;
+        // 스냅샷 보간 지연으로 떠난 유닛이 사건 뒤에도 잠시 그려진다. 이 시간이 지나도 보이면 떠나지 않은 유닛이다.
+        private const float ObservedAfterimageGrace = .3f;
         // 셰이더의 두 물결(sin(9r-w), sin(5r-0.73w))이 함께 반복되는 위상 주기 200π. 큰 실행 시간에서 정밀도를 잃지 않게 감는다.
         private const float ObservedWavePeriod = 200f * Mathf.PI;
 
@@ -42,7 +47,9 @@ namespace ElementalLegion.Client.Legion
         {
             internal RecallFootprint Footprint;
             internal float EventAt, StartedAt;
-            internal bool Arrival, Measured;
+            internal int Owner;
+            internal byte Squad;
+            internal bool Arrival, Evacuation, Measured;
         }
 
         /// <summary>출발 사건 직전에 본 상대 유닛·시설의 모습. 한 점으로 빨려 드는 동안만 그린다.</summary>
@@ -90,7 +97,11 @@ namespace ElementalLegion.Client.Legion
             }
             // 동시에 많은 사건이 오면 가장 오래된 연출부터 교체한다.
             int slot = observedPulseCount < observedPulses.Length ? observedPulseCount++ : OldestObservedPulse();
-            observedPulses[slot] = new ObservedPulse { Footprint = footprint, EventAt = now, StartedAt = now, Arrival = arrival, Measured = !arrival };
+            observedPulses[slot] = new ObservedPulse
+            {
+                Footprint = footprint, EventAt = now, StartedAt = now, Owner = -1,
+                Arrival = arrival, Evacuation = evacuation, Measured = !arrival,
+            };
             return true;
         }
 
@@ -109,6 +120,7 @@ namespace ElementalLegion.Client.Legion
             {
                 ref ObservedPulse pulse = ref observedPulses[index];
                 float duration = Mathf.Max(.1f, pulse.Arrival ? recallArrivalDuration : recallCollapseDuration);
+                if (!pulse.Measured) LockArrivalSquad(ref pulse, owner, now);
                 if (!pulse.Measured)
                 {
                     // 자기 도착처럼 새 병력의 스냅샷이 올 때까지 도착점의 작은 굴절로 기다린다.
@@ -215,17 +227,21 @@ namespace ElementalLegion.Client.Legion
                         Building = evacuatingFacilities[index], IsBuilding = true,
                         Center = footprint.Center, StartedAt = now, PointScale = pointScale,
                     };
-            // 원시핵 수비대도 함께 옮겨지므로 같은 점으로 빨려 든다.
+            // 서버는 원시핵 수비대만 함께 옮기므로 다른 분대는 잔상으로 남기지 않는다.
             CaptureUnitAfterimages(owner, footprint, castingOnly: false, now, pointScale);
         }
 
+        /// <summary>
+        /// 출발 사건과 같은 틱에 서버가 옮기는 유닛만 잔상으로 남긴다. 귀환은 시전 표시 유닛, 철수는 수비대 분대다.
+        /// </summary>
         private void CaptureUnitAfterimages(int owner, RecallFootprint footprint, bool castingOnly, float now, float pointScale = RecallPointScale)
         {
             float reach = footprint.Radius * Mathf.Clamp(recallDistortionRadius, 1f, 2.5f);
             for (int index = 0; index < renderedUnitCount && observedAfterimageCount < observedAfterimages.Length; index++)
             {
                 ref DisplayUnit item = ref displayUnits[index];
-                if (item.Unit.OwnerId != owner || item.Unit.Ghost || castingOnly && !item.Unit.QuantumCasting) continue;
+                if (item.Unit.OwnerId != owner || item.Unit.Ghost || item.Unit.IsReinforcing ||
+                    (castingOnly ? !item.Unit.QuantumCasting : item.Unit.SquadId != EvacuationGuardSquad)) continue;
                 if ((item.Position - new WorldPoint(footprint.Center.x, footprint.Center.z)).LengthSquared() > reach * reach) continue;
                 observedAfterimages[observedAfterimageCount++] = new ObservedAfterimage
                 {
@@ -241,8 +257,39 @@ namespace ElementalLegion.Client.Legion
             new QuantumTransform(input, image.Center, Mathf.SmoothStep(0f, 1f, progress), image.PointScale);
 
         /// <summary>
-        /// 아직 화면에 남은 상대 시전 유닛은 출발 사건 이후 한 점으로 당기고,
-        /// 도착 사건 이후 도착점 근처에 처음 나타난 상대 유닛은 한 점에서 펼친다.
+        /// 도착 사건 직후 도착점에 새로 나타난 상대 유닛 하나로 펼칠 분대(소유자·분대 번호)를 정한다.
+        /// 유닛 루프보다 먼저 정해야 같은 묶음의 앞쪽 유닛이 한 프레임 원래 크기로 보이지 않는다.
+        /// </summary>
+        private void LockArrivalSquad(ref ObservedPulse pulse, int owner, float now)
+        {
+            if (!pulse.Arrival) return;
+            float lockReach = pulse.Evacuation ? pulse.Footprint.Radius * Mathf.Clamp(recallDistortionRadius, 1f, 2.5f) : ObservedArrivalLock;
+            float best = lockReach * lockReach;
+            for (int index = 0; index < renderedUnitCount; index++)
+            {
+                ref DisplayUnit item = ref displayUnits[index];
+                NetworkUnit unit = item.Unit;
+                // 이미 그리던 유닛(움직임 기록이 있는 유닛)은 제외한다.
+                if (unit.OwnerId == owner || unit.Ghost || unit.IsReinforcing ||
+                    motions.TryGetValue(unit.Id, out MotionState motion) && motion.HasPosition ||
+                    (pulse.Evacuation ? unit.SquadId != EvacuationGuardSquad : unit.SquadId < 1 || unit.SquadId > 3)) continue;
+                float distance = ArrivalDistanceSquared(pulse, item.Position);
+                if (distance > best) continue;
+                best = distance;
+                pulse.Owner = unit.OwnerId;
+                pulse.Squad = unit.SquadId;
+            }
+            if (pulse.Owner < 0) return;
+            pulse.Measured = true;
+            pulse.StartedAt = now;
+        }
+
+        private static float ArrivalDistanceSquared(in ObservedPulse pulse, WorldPoint position) =>
+            (position - new WorldPoint(pulse.Footprint.Center.x, pulse.Footprint.Center.z)).LengthSquared();
+
+        /// <summary>
+        /// 도착 사건 직후 같은 묶음으로 처음 나타난, 고른 분대의 유닛만 한 점에서 펼친다.
+        /// 출발한 유닛이 아직 그려지는 동안은 원래 모습 그대로 두고, 사라진 뒤 잔상으로 이어 수축한다.
         /// </summary>
         private QuantumTransform ObservedUnitWarp(in NetworkUnit unit, WorldPoint position, int owner, float now, float firstSeenAt)
         {
@@ -250,29 +297,29 @@ namespace ElementalLegion.Client.Legion
             for (int index = 0; index < observedAfterimageCount; index++)
             {
                 ref ObservedAfterimage image = ref observedAfterimages[index];
-                if (image.IsBuilding || image.Unit.Id != unit.Id || image.Unit.OwnerId != unit.OwnerId ||
-                    (image.Position - position).LengthSquared() > ObservedAfterimageMatch * ObservedAfterimageMatch) continue;
+                if (image.IsBuilding || image.Unit.Id != unit.Id || image.Unit.OwnerId != unit.OwnerId) continue;
                 image.Seen = true;
-                float progress = ObservedDepartureProgress(image, now);
-                return unit.QuantumCasting && progress < 1f ? DepartureWarp(image, image.Center, progress) : default;
+                break;
             }
             for (int index = 0; index < observedPulseCount; index++)
             {
                 ref ObservedPulse pulse = ref observedPulses[index];
-                if (!pulse.Arrival || firstSeenAt < pulse.EventAt) continue;
-                float reach = Mathf.Max(ObservedArrivalReach, pulse.Footprint.Radius * Mathf.Clamp(recallDistortionRadius, 1f, 2.5f));
-                Vector3 offset = new Vector3(position.X, 0, position.Y) - new Vector3(pulse.Footprint.Center.x, 0, pulse.Footprint.Center.z);
-                if (offset.sqrMagnitude > reach * reach) continue;
-                if (!pulse.Measured)
-                {
-                    pulse.Measured = true;
-                    pulse.StartedAt = now;
-                }
+                if (!pulse.Arrival || pulse.Owner != unit.OwnerId || pulse.Squad != unit.SquadId ||
+                    Mathf.Abs(firstSeenAt - pulse.StartedAt) > ObservedArrivalWindow ||
+                    ArrivalDistanceSquared(pulse, position) > ObservedArrivalReach * ObservedArrivalReach) continue;
                 float progress = Mathf.Clamp01((now - pulse.StartedAt) / Mathf.Max(.1f, recallArrivalDuration));
                 float contraction = 1f - Mathf.SmoothStep(0f, 1f, progress);
                 return contraction > 0 ? new QuantumTransform(pulse.Footprint.Center, pulse.Footprint.Center, contraction) : default;
             }
             return default;
+        }
+
+        /// <summary>죽은 유닛의 잔상은 즉시 지운다. 출발과 같은 틱에 죽은 유닛이 빨려 드는 것처럼 보이지 않게 한다.</summary>
+        private void DropObservedAfterimage(int unit)
+        {
+            for (int index = observedAfterimageCount - 1; index >= 0; index--)
+                if (!observedAfterimages[index].IsBuilding && observedAfterimages[index].Unit.Id == unit)
+                    observedAfterimages[index] = observedAfterimages[--observedAfterimageCount];
         }
 
         private void RenderObservedUnitAfterimages(float now)
@@ -281,7 +328,9 @@ namespace ElementalLegion.Client.Legion
             {
                 ObservedAfterimage image = observedAfterimages[index];
                 float progress = ObservedDepartureProgress(image, now);
-                if (progress >= 1f)
+                // 수축이 끝났거나, 보간 지연이 지나도 계속 보이는 유닛(실제로 떠나지 않음)은 즉시 정리한다.
+                bool stayed = !image.IsBuilding && image.Seen && now - image.StartedAt > ObservedAfterimageGrace;
+                if (progress >= 1f || stayed)
                 {
                     observedAfterimages[index] = observedAfterimages[--observedAfterimageCount];
                     continue;
@@ -301,10 +350,16 @@ namespace ElementalLegion.Client.Legion
 
         private void RenderObservedFacilityAfterimages(float now)
         {
-            for (int index = 0; index < observedAfterimageCount; index++)
+            for (int index = observedAfterimageCount - 1; index >= 0; index--)
             {
                 ObservedAfterimage image = observedAfterimages[index];
-                if (!image.IsBuilding || StillObserved(image.Building.Id)) continue;
+                if (!image.IsBuilding) continue;
+                if (StillObserved(image.Building.Id))
+                {
+                    // 시설은 지연 없이 관측되므로 출발 뒤에도 보이면 옮겨지지 않은 시설이다.
+                    observedAfterimages[index] = observedAfterimages[--observedAfterimageCount];
+                    continue;
+                }
                 observedFacilityWarp = DepartureWarp(image, image.Center, ObservedDepartureProgress(image, now));
                 RenderBuilding(image.Building, now);
             }
