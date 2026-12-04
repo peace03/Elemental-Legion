@@ -14,21 +14,40 @@ namespace ElementalLegion.Client.Tests
 {
     public sealed class CoreRingTests
     {
+        // 각도값이 아니라 눈에 보이는 면(법선의 앞뒤 구분 없음)으로 판정한다.
         [Test]
-        public void RingsAlignOnlyOncePerPeriod()
+        public void RingsLookParallelOnlyOncePerPeriod()
         {
-            const float period = 8;
-            for (int step = 0; step < 800; step++)
+            const float period = 8, tilt = 32;
+            for (int step = 0; step < 1600; step++)
             {
-                float seconds = step * period / 800;
-                bool aligned = true;
-                for (int ring = 1; ring < ElementalVisuals.CoreRingCount; ring++)
-                    aligned &= Mathf.Abs(Mathf.DeltaAngle(ElementalVisuals.CoreRingAngle(seconds, period, 1, 0),
-                        ElementalVisuals.CoreRingAngle(seconds, period, 1, ring))) < .5f;
-                Assert.That(aligned, Is.EqualTo(step == 0), $"{seconds}초");
+                float seconds = step * period / 1600;
+                float spread = 0;
+                for (int a = 0; a < ElementalVisuals.CoreRingCount; a++)
+                    for (int b = a + 1; b < ElementalVisuals.CoreRingCount; b++)
+                    {
+                        float angle = Vector3.Angle(ElementalVisuals.CoreRingRotation(seconds, period, 1, a, tilt) * Vector3.forward,
+                            ElementalVisuals.CoreRingRotation(seconds, period, 1, b, tilt) * Vector3.forward);
+                        spread = Mathf.Max(spread, Mathf.Min(angle, 180 - angle));
+                    }
+                if (step == 0) Assert.That(spread, Is.LessThan(.1f));
+                // 정렬 앞뒤 0.5초 밖에서는 반 바퀴 지점을 포함해 크게 어긋나 있어야 한다.
+                else if (seconds > .5f && seconds < period - .5f) Assert.That(spread, Is.GreaterThan(45), $"{seconds}초");
             }
-            for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
-                Assert.That(Mathf.DeltaAngle(ElementalVisuals.CoreRingAngle(period * 3, period, 1, ring), 0), Is.EqualTo(0).Within(.01f));
+        }
+
+        [Test]
+        public void PrefabRingsShrinkWithoutOverlapAndClearTheLight()
+        {
+            var data = new SerializedObject(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/LegionClient.prefab").GetComponent<ElementalVisuals>());
+            float outer = data.FindProperty("coreSize").floatValue, inner = data.FindProperty("coreInnerSize").floatValue;
+            float line = ((Material)data.FindProperty("coreRingMaterial").objectReferenceValue).GetFloat("_LineRadius");
+            for (int ring = 1; ring < ElementalVisuals.CoreRingCount; ring++)
+            {
+                float gap = (ElementalVisuals.CoreRingDiameter(outer, inner, ring - 1) - ElementalVisuals.CoreRingDiameter(outer, inner, ring)) / 2;
+                Assert.That(gap, Is.GreaterThan(line * 4), "이웃 고리 사이");
+            }
+            Assert.That(inner, Is.GreaterThan(data.FindProperty("coreLightSize").floatValue), "중심광이 안쪽 고리 안에 들어야 합니다.");
         }
 
         [Test]

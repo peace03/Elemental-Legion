@@ -29,7 +29,7 @@ Material:
     - _Billboard: 1
     - _Hot: 1.2
     - _Intensity: 1.35
-    - _MinPixels: 22
+    - _MinPixels: 10
     m_Colors:
     - _Color: {r: 0.2, g: 0.55, b: 1, a: 1}
   m_BuildTextureStacks: []

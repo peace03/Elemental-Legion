@@ -6,6 +6,7 @@ Shader "ElementalLegion/CoreRing"
         _Color("금속 색", Color) = (.62,.67,.76,1)
         [HDR] _Highlight("가장자리 하이라이트 색", Color) = (1.9,2.05,2.4,1)
         _TubeRadius("메시의 관 반지름(지름 1 기준)", Float) = .016
+        _LineRadius("고리 선의 반지름(m). 고리 크기와 무관합니다.", Range(.002,.05)) = .011
         _MinPixels("선의 최소 두께(px)", Range(0,4)) = 1.4
     }
     SubShader
@@ -16,7 +17,7 @@ Shader "ElementalLegion/CoreRing"
         CBUFFER_START(UnityPerMaterial)
             half4 _Color;
             half4 _Highlight;
-            float _TubeRadius, _MinPixels;
+            float _TubeRadius, _LineRadius, _MinPixels;
         CBUFFER_END
         struct Attributes { float3 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
         struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; float3 viewWS : TEXCOORD1; };
@@ -28,7 +29,8 @@ Shader "ElementalLegion/CoreRing"
             output.normalWS = TransformObjectToWorldNormal(input.normalOS);
             float scale = length(float3(UNITY_MATRIX_M._m00, UNITY_MATRIX_M._m10, UNITY_MATRIX_M._m20));
             float pixel = 2 * abs(TransformWorldToHClip(positionWS).w) / (abs(UNITY_MATRIX_P._m11) * _ScreenParams.y);
-            positionWS += output.normalWS * max(0, _MinPixels * .5 * pixel - _TubeRadius * scale);
+            // 크기가 다른 고리도 선 굵기는 같게 맞춘다.
+            positionWS += output.normalWS * (max(_LineRadius, _MinPixels * .5 * pixel) - _TubeRadius * scale);
             output.positionCS = TransformWorldToHClip(positionWS);
             output.viewWS = GetWorldSpaceViewDir(positionWS);
             return output;

@@ -25,7 +25,8 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _MinPixels: 1.4
+    - _LineRadius: 0.011
+    - _MinPixels: 1.1
     - _TubeRadius: 0.016
     m_Colors:
     - _Color: {r: 0.62, g: 0.67, b: 0.76, a: 1}
