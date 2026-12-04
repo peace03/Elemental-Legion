@@ -9,18 +9,20 @@ public sealed class BatchTrainingProtocolTests
     public void LegacyCallerIncludesOneUnitAndGuardDestinationExplicitly()
     {
         var rules=GameRulesTests.Rules();var writer=new NetDataWriter();Protocol.WriteTrain(writer,7,rules.ElementIndex("water"));
-        Assert.Equal(12,writer.Length);
+        Assert.Equal(16,writer.Length);
         Assert.True(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()),rules,out var command));
-        Assert.Equal(1,command.Count);Assert.Equal((byte)4,command.TargetSquad);
+        Assert.Equal(1,command.Count);Assert.Equal((byte)4,command.TargetSquad);Assert.Equal(TrainingForgeChoice.Auto,command.BuildingId);
     }
 
     [Fact]
     public void BatchCountAndTargetHaveBoundedExactPayloads()
     {
         var rules=GameRulesTests.Rules();var writer=new NetDataWriter();
-        writer.Put((byte)PacketKind.Train);writer.Put(8UL);writer.Put((byte)rules.ElementIndex("water"));writer.Put((byte)4);writer.Put((byte)2);
+        writer.Put((byte)PacketKind.Train);writer.Put(8UL);writer.Put((byte)rules.ElementIndex("water"));writer.Put((byte)4);writer.Put((byte)2);writer.Put(TrainingForgeChoice.EachForge);
         byte[] valid=writer.CopyData();Assert.True(Protocol.TryReadCommand(new NetDataReader(valid),rules,out var command));
-        Assert.Equal(4,command.Count);Assert.Equal((byte)2,command.TargetSquad);
+        Assert.Equal(4,command.Count);Assert.Equal((byte)2,command.TargetSquad);Assert.Equal(TrainingForgeChoice.EachForge,command.BuildingId);
+        // 양성소 지정은 자동(0)·전체(-1)·양수 건물 ID만 받는다.
+        {var invalid=(byte[])valid.Clone();invalid[12]=0xFE;Assert.False(Protocol.TryReadCommand(new NetDataReader(invalid),rules,out _));}
         for(int length=0;length<valid.Length;length++)Assert.False(Protocol.TryReadCommand(new NetDataReader(valid[..length]),rules,out _));
         Assert.False(Protocol.TryReadCommand(new NetDataReader(valid.Concat(new byte[1]).ToArray()),rules,out _));
         foreach(byte count in new byte[]{0,5,255}){var invalid=(byte[])valid.Clone();invalid[10]=count;Assert.False(Protocol.TryReadCommand(new NetDataReader(invalid),rules,out _));}

@@ -19,6 +19,9 @@ public sealed class WorldSaveMigrationTests
     private static string TargetData => Path.Combine(Root, "shared/Data/gamedata.json");
     // 696adb6(v37, 스키마 5) 시점의 gamedata. 공용 이동속도 강화(forgeMoveSpeed)가 없다.
     private static string V37Data => Path.Combine(Root, "server/Tests/Fixtures/v37-gamedata.json");
+    // aeea1bf(v38, 스키마 6) 시점의 gamedata와 그 코드가 실제로 저장한 월드. 양성소 여러 채 키가 없다.
+    private static string V38Data => Path.Combine(Root, "server/Tests/Fixtures/v38-gamedata.json");
+    private static string V38World => Path.Combine(Root, "server/Tests/Fixtures/v38-schema6-world.json");
 
     [Fact]
     public void LegacyDemolitionUsesSourceConstructionCostWhenTargetPriceChanges()
@@ -49,7 +52,7 @@ public sealed class WorldSaveMigrationTests
     {
         var rules = GameRulesTests.Rules();
         JObject source = LegacyWorld(rules);
-        // 공용 대기열 [물(양성 중), 빛]은 응집로 [물]과 점화로 [빛]으로 나뉜다.
+        // 공용 대기열 [물(양성 중), 빛]은 응집로 [물]과 점화로 [빛]으로 나뉜다. 점화로가 없으면 빛은 환불하고 비운다.
         var light = (JObject)source["Players"]![0]!["Training"]![1]!;
         light["Element"] = rules.ElementIndex("light");
         light["Cost"] = (int)SourceRules().Root.SelectToken("economy.energyUnitCost")!;
@@ -57,11 +60,13 @@ public sealed class WorldSaveMigrationTests
         var lanes = result["Players"]![0]!["TrainingLanes"]!;
         long tick = (long)source["Tick"]!;
         int water = rules.ElementIndex("water");
-        Assert.Equal(7UL, (ulong)Assert.Single((JArray)lanes[0]!["Orders"]!)["Id"]!);
-        Assert.Equal(9UL, (ulong)Assert.Single((JArray)lanes[1]!["Orders"]!)["Id"]!);
-        Assert.All(lanes, lane => Assert.Equal(tick, (long)lane["StartTick"]!));
-        Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(water, water) * rules.TickRate), (long)lanes[0]!["EndTick"]!);
-        Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(rules.ElementIndex("light"), water) * rules.TickRate), (long)lanes[1]!["EndTick"]!);
+        JToken nature = Assert.Single(lanes);
+        int forgeId = (int)((JArray)result["Buildings"]!).Single(building => (int)building["Kind"]! == (int)BuildingKind.NatureForge)["Id"]!;
+        Assert.Equal(forgeId, (int)nature["BuildingId"]!);
+        Assert.Equal(7UL, (ulong)Assert.Single((JArray)nature["Orders"]!)["Id"]!);
+        Assert.Equal(tick, (long)nature["StartTick"]!);
+        Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(water, water) * rules.TickRate), (long)nature["EndTick"]!);
+        Assert.Equal((long)source["Players"]![0]!["Cores"]! + (long)light["Cost"]!, (long)result["Players"]![0]!["Cores"]!);
     }
 
     [Fact]
@@ -93,7 +98,7 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(10UL, (ulong)player["NextTrainingOrderId"]!);
         // 물·불은 모두 응집로 대기열로 옮겨지고 점화로 대기열은 비어 있다.
         var lane = player["TrainingLanes"]![0]!;
-        Assert.Empty((JArray)player["TrainingLanes"]![1]!["Orders"]!);
+        Assert.Single((JArray)player["TrainingLanes"]!);
         Assert.Equal(7UL, (ulong)lane["Orders"]![0]!["Id"]!);
         Assert.Equal(9UL, (ulong)lane["Orders"]![1]!["Id"]!);
         Assert.Equal((long)before["Tick"]!, (long)lane["StartTick"]!);
@@ -749,6 +754,48 @@ public sealed class WorldSaveMigrationTests
         Assert.True(JToken.DeepEquals(currentPlayers, migrated["Players"]));
         Assert.True(JToken.DeepEquals(currentBuildings, migrated["Buildings"]));
         Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
+    }
+
+    [Fact]
+    public void RealSchemaSixSaveMovesEachGroupQueueToItsSingleForge()
+    {
+        using var directory = new TestDirectory();
+        GameRules rules = GameRulesTests.Rules();
+        string source = directory.Child("before"), output = directory.PathFor("after");
+        string primary = Path.Combine(source, "world-v38.json");
+        File.Copy(V38World, primary);
+        byte[] sourceBytes = File.ReadAllBytes(primary);
+        JObject before = (JObject)JObject.Parse(File.ReadAllText(primary))["Save"]!["World"]!;
+        Assert.Equal(6, (int)before["SchemaVersion"]!);
+        Assert.NotEqual(rules.DataHash, (string)before["DataHash"]!);
+        // 스키마 7 로더는 스키마 6 저장을 직접 열지 않는다.
+        Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("v38"));
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, V38Data, TargetData));
+        Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
+
+        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-v38.json")))["Save"]!["World"]!;
+        Assert.Equal(WorldCheckpoint.CurrentSchema, (int)migrated["SchemaVersion"]!);
+        var oldLanes = (JArray)before["Players"]![0]!["TrainingLanes"]!;
+        var newLanes = (JArray)migrated["Players"]![0]!["TrainingLanes"]!;
+        int Forge(BuildingKind kind) => (int)((JArray)before["Buildings"]!).Single(building => (int)building["Kind"]! == (int)kind)["Id"]!;
+        // 응집로 대기열 → 응집로 한 채, 점화로 대기열 → 점화로 한 채. 주문·타이머는 그대로다.
+        Assert.Equal(new[] { Forge(BuildingKind.NatureForge), Forge(BuildingKind.EnergyForge) }, newLanes.Select(lane => (int)lane["BuildingId"]!));
+        for (int group = 0; group < 2; group++)
+            foreach (string field in new[] { "Orders", "StartTick", "EndTick", "PausedAtTick" })
+                Assert.True(JToken.DeepEquals(oldLanes[group]![field], newLanes[group]![field]), field);
+        Assert.Equal(before["Players"]![0]!["Cores"], migrated["Players"]![0]!["Cores"]);
+
+        WorldSave saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("v38"));
+        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
+        Assert.True(restored.TryResumeGhost(1));
+        WorldView view = restored.GetView(1);
+        Assert.Equal(4, view.ReservedPopulation);
+        Assert.Equal(new[] { 2, 0 }, view.TrainingLanes.Select(lane => lane.WaitingCount));
+        // 이관 뒤에는 응집로를 더 지어 같은 계열에서 병렬로 양성할 수 있다.
+        long end = view.TrainingLanes[0].EndTick;
+        while (view.Tick < end) restored.Step();
+        Assert.Equal(1, view.TrainedCount);
     }
 
     [Theory]

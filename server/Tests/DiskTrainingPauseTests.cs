@@ -178,8 +178,8 @@ public sealed class DiskTrainingPauseTests
         var view = world.GetView(2);
         Assert.False(view.NatureForge);
         Assert.Equal(75, view.CoreBalance);
-        Assert.Equal(rules.ElementIndex("light"), view.TrainingLanes[1].Element);
-        Assert.False(view.TrainingLanes[0].Active);
+        // 부서진 응집로의 줄은 사라지고 점화로 줄만 남는다.
+        Assert.Equal(rules.ElementIndex("light"), Assert.Single(view.TrainingLanes).Element);
         Assert.Equal(1, view.ReservedPopulation);
         for (int tick = 0; tick < 100; tick++) world.Step();
         Assert.Equal(0, view.TrainedCount);
@@ -189,8 +189,8 @@ public sealed class DiskTrainingPauseTests
         Assert.True(world.TryResumeGhost(2));
         view = world.GetView(2);
         Assert.Equal(75, view.CoreBalance);
-        long remaining = view.TrainingLanes[1].EndTick - view.Tick;
-        Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(view.TrainingLanes[1].Element, view.MainElement) * rules.TickRate), remaining);
+        long remaining = view.TrainingLanes[0].EndTick - view.Tick;
+        Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(view.TrainingLanes[0].Element, view.MainElement) * rules.TickRate), remaining);
         for (int tick = 0; tick < remaining - 1; tick++) world.Step();
         Assert.Equal(0, view.TrainedCount);
         world.Step();

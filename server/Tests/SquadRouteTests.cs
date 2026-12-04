@@ -213,8 +213,8 @@ public sealed class SquadRouteTests
         Assert.Equal(new[] { Second, Third }, replica.State.Squads[0].Waypoints.ToArray());
         Assert.True(replica.State.Squads[1].Waypoints.IsEmpty);
 
-        // 분대 레코드는 자기 상태의 122번째 바이트부터 67바이트씩이며 마지막 바이트가 경유점 수다.
-        const int firstCount = GameplayCodec.HeaderBytes + 122 + 66, secondCount = firstCount + 67;
+        // 분대 레코드는 자기 상태의 82번째 바이트부터 67바이트씩이며 마지막 바이트가 경유점 수다.
+        const int firstCount = GameplayCodec.HeaderBytes + 82 + 66, secondCount = firstCount + 67;
         using var tooMany = new GameplayReplica(rules);
         Assert.False(Publish(tooMany, packet => packet[firstCount] = SquadView.MaxRoutePoints));
         using var holding = new GameplayReplica(rules);
