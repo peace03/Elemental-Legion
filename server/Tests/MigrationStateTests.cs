@@ -73,7 +73,7 @@ public sealed class MigrationStateTests
         var resumed = RoundTrip(rules, original);
 
         Assert.Equal(original.GetView(1).CoreBalance, resumed.GetView(1).CoreBalance);
-        Assert.Equal(original.GetView(1).TrainingEndTick, resumed.GetView(1).TrainingEndTick);
+        Assert.Equal(original.GetView(1).TrainingLanes[0].EndTick, resumed.GetView(1).TrainingLanes[0].EndTick);
         Assert.Equal(CommandAdmission.StaleSequence, resumed.TryEnqueue(1, SimCommand.Train(3, "water")));
         for (int tick = 0; tick < rules.TickRate * 18; tick++)
         {

@@ -113,8 +113,8 @@ public sealed class RecoveryProtocolTests
         using var receiver = new GameplayReplica(rules);
         var frame = Publish(rules, view, receiver);
         Assert.Equal(1, frame.ReservedPopulation);
-        Assert.Equal(-1, frame.TrainingElement);
-        Assert.Equal(0, frame.TrainingTargetSquad);
+        Assert.Equal(-1, frame.TrainingLanes[0].Element);
+        Assert.Equal(0, frame.TrainingLanes[0].TargetSquad);
         Assert.Empty(frame.TrainingQueue);
         Assert.Equal(1, frame.Squads[0].ReservedPopulation);
     }

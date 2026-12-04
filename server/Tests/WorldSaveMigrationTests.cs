@@ -43,6 +43,26 @@ public sealed class WorldSaveMigrationTests
     }
 
     [Fact]
+    public void SharedTrainingQueueSplitsIntoForgeLanesAndStartsTheIdleForgeAtMigration()
+    {
+        var rules = GameRulesTests.Rules();
+        JObject source = LegacyWorld(rules);
+        // 공용 대기열 [물(양성 중), 빛]은 응집로 [물]과 점화로 [빛]으로 나뉜다.
+        var light = (JObject)source["Players"]![0]!["Training"]![1]!;
+        light["Element"] = rules.ElementIndex("light");
+        light["Cost"] = (int)SourceRules().Root.SelectToken("economy.energyUnitCost")!;
+        var result = JObject.FromObject(WorldCheckpointUpgrade.Upgrade(source.ToString(), SourceRules(), rules));
+        var lanes = result["Players"]![0]!["TrainingLanes"]!;
+        long tick = (long)source["Tick"]!;
+        int water = rules.ElementIndex("water");
+        Assert.Equal(7UL, (ulong)Assert.Single((JArray)lanes[0]!["Orders"]!)["Id"]!);
+        Assert.Equal(9UL, (ulong)Assert.Single((JArray)lanes[1]!["Orders"]!)["Id"]!);
+        Assert.All(lanes, lane => Assert.Equal(tick, (long)lane["StartTick"]!));
+        Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(water, water) * rules.TickRate), (long)lanes[0]!["EndTick"]!);
+        Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(rules.ElementIndex("light"), water) * rules.TickRate), (long)lanes[1]!["EndTick"]!);
+    }
+
+    [Fact]
     public void UpgradePreservesExistingAssetsWithoutRegrantingRewards()
     {
         var rules = GameRulesTests.Rules();
@@ -69,11 +89,14 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(before["Players"]![0]!["Cores"], player["Cores"]);
         Assert.Equal(before["Players"]![0]!["Explored"], player["Explored"]);
         Assert.Equal(10UL, (ulong)player["NextTrainingOrderId"]!);
-        Assert.Equal(7UL, (ulong)player["Training"]![0]!["Id"]!);
-        Assert.Equal(9UL, (ulong)player["Training"]![1]!["Id"]!);
-        Assert.Equal((long)before["Tick"]!, (long)player["TrainingStartTick"]!);
+        // 물·불은 모두 응집로 대기열로 옮겨지고 점화로 대기열은 비어 있다.
+        var lane = player["TrainingLanes"]![0]!;
+        Assert.Empty((JArray)player["TrainingLanes"]![1]!["Orders"]!);
+        Assert.Equal(7UL, (ulong)lane["Orders"]![0]!["Id"]!);
+        Assert.Equal(9UL, (ulong)lane["Orders"]![1]!["Id"]!);
+        Assert.Equal((long)before["Tick"]!, (long)lane["StartTick"]!);
         Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(rules.ElementIndex("water"), rules.ElementIndex("water")) * rules.TickRate),
-            (long)player["TrainingEndTick"]! - (long)player["TrainingStartTick"]!);
+            (long)lane["EndTick"]! - (long)lane["StartTick"]!);
         var oldUnits = (JArray)before["Units"]!;
         var units = (JArray)result["Units"]!;
         Assert.Equal(oldUnits.Count, units.Count);
@@ -97,14 +120,14 @@ public sealed class WorldSaveMigrationTests
         var restored = SimulationWorld.RestoreCheckpoint(rules, checkpoint);
         Assert.Equal(2, restored.GetView(1).ReservedPopulation);
         JObject paused = JObject.FromObject(restored.CaptureCheckpoint());
-        Assert.Equal((long)before["Tick"]!, (long)paused["Players"]![0]!["TrainingPausedAtTick"]!);
+        Assert.Equal((long)before["Tick"]!, (long)paused["Players"]![0]!["TrainingLanes"]![0]!["PausedAtTick"]!);
         restored.Step();
-        Assert.Equal(paused["Players"]![0]!["TrainingEndTick"], JObject.FromObject(restored.CaptureCheckpoint())["Players"]![0]!["TrainingEndTick"]);
+        Assert.Equal(paused["Players"]![0]!["TrainingLanes"]![0]!["EndTick"], JObject.FromObject(restored.CaptureCheckpoint())["Players"]![0]!["TrainingLanes"]![0]!["EndTick"]);
         Assert.True(restored.TryResumeGhost(1));
         Assert.Equal(2, restored.GetView(1).ReservedPopulation);
         JObject resumed = JObject.FromObject(restored.CaptureCheckpoint());
-        Assert.Equal((long)player["TrainingEndTick"]! - (long)player["TrainingStartTick"]!,
-            (long)resumed["Players"]![0]!["TrainingEndTick"]! - (long)resumed["Tick"]!);
+        Assert.Equal((long)lane["EndTick"]! - (long)lane["StartTick"]!,
+            (long)resumed["Players"]![0]!["TrainingLanes"]![0]!["EndTick"]! - (long)resumed["Tick"]!);
         Assert.Equal((long)before["Players"]![0]!["Cores"]!, restored.GetView(1).CoreBalance);
         Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Move(1, Vector2.Zero)));
     }
@@ -284,11 +307,11 @@ public sealed class WorldSaveMigrationTests
         var units = (JArray)source["Units"]!;
         for (int i = 0; i < units.Count; i++) units[i]["Garrison"] = i < remainingGuard;
         var result = JObject.FromObject(WorldCheckpointUpgrade.Upgrade(source.ToString(), SourceRules(), rules));
-        Assert.Equal(4, (int)result["Players"]![0]!["Training"]![0]!["TargetSquad"]!);
-        Assert.Equal(1, (int)result["Players"]![0]!["Training"]![1]!["TargetSquad"]!);
+        Assert.Equal(4, (int)result["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![0]!["TargetSquad"]!);
+        Assert.Equal(1, (int)result["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![1]!["TargetSquad"]!);
         Assert.Equal(source["Players"]![0]!["Cores"], result["Players"]![0]!["Cores"]);
-        Assert.Equal(source["Players"]![0]!["Training"]![0]!["Id"], result["Players"]![0]!["Training"]![0]!["Id"]);
-        Assert.Equal(source["Players"]![0]!["Training"]![1]!["Id"], result["Players"]![0]!["Training"]![1]!["Id"]);
+        Assert.Equal(source["Players"]![0]!["Training"]![0]!["Id"], result["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![0]!["Id"]);
+        Assert.Equal(source["Players"]![0]!["Training"]![1]!["Id"], result["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![1]!["Id"]);
         Assert.Equal(1, (int)result["Units"]![remainingGuard]!["SquadId"]!);
     }
 
@@ -705,8 +728,8 @@ public sealed class WorldSaveMigrationTests
         var checkpoint = (JObject)original["Save"]!["World"]!;
         string hash = new GameDataDocument(originalJson).Sha256;
         original["DataHash"] = checkpoint["DataHash"] = hash;
-        JToken currentBuildings = checkpoint["Buildings"]!.DeepClone();
-        ToSchemaFiveBuildings(checkpoint);
+        JToken currentBuildings = checkpoint["Buildings"]!.DeepClone(), currentPlayers = checkpoint["Players"]!.DeepClone();
+        ToSchemaFive(checkpoint);
         checkpoint["SchemaVersion"] = 4;
         checkpoint.Remove("LayoutVersion");
         File.WriteAllText(input.Primary, original.ToString(Formatting.None));
@@ -719,8 +742,9 @@ public sealed class WorldSaveMigrationTests
         var restored = SimulationWorld.RestoreCheckpoint(input.Rules, saved.World);
         Assert.Null(restored.MapLayout);
         JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(destination, "world-test.json")))["Save"]!["World"]!;
-        foreach (string key in new[] { "Players", "Units", "Cores", "Ecology" })
+        foreach (string key in new[] { "Units", "Cores", "Ecology" })
             Assert.True(JToken.DeepEquals(checkpoint[key], migrated[key]), key);
+        Assert.True(JToken.DeepEquals(currentPlayers, migrated["Players"]));
         Assert.True(JToken.DeepEquals(currentBuildings, migrated["Buildings"]));
         Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
     }
@@ -750,7 +774,7 @@ public sealed class WorldSaveMigrationTests
         JObject wrapper = JObject.Parse(File.ReadAllText(primary));
         var checkpoint = (JObject)wrapper["Save"]!["World"]!;
         JObject expected = (JObject)checkpoint.DeepClone();
-        ToSchemaFiveBuildings(checkpoint);
+        ToSchemaFive(checkpoint);
         checkpoint["SchemaVersion"] = 5;
         File.WriteAllText(primary, wrapper.ToString(Formatting.None));
         byte[] sourceBytes = File.ReadAllBytes(primary);
@@ -779,8 +803,9 @@ public sealed class WorldSaveMigrationTests
     }
 
     // 스키마 6의 갈래별 단계를 스키마 5의 선택 갈래·단계 필드로 되돌린다. 테스트 fixture는 한 갈래만 올린 시설만 쓴다.
-    private static void ToSchemaFiveBuildings(JObject checkpoint)
+    private static void ToSchemaFive(JObject checkpoint)
     {
+        foreach (JObject player in checkpoint["Players"]!) MergeTrainingLanes(player);
         foreach (JObject building in checkpoint["Buildings"]!)
         {
             int a = (int)building["UpgradeRankA"]!, b = (int)building["UpgradeRankB"]!;
@@ -1143,13 +1168,29 @@ public sealed class WorldSaveMigrationTests
     {
         world.Remove("MapSize");
         foreach (JObject player in world["Players"]!)
+        {
+            MergeTrainingLanes(player);
             foreach (JObject order in player["Training"]!) order.Remove("AttackBonus");
+        }
         foreach (JObject unit in world["Units"]!) unit.Remove("TrainingAttackBonus");
         if (world["Candidates"] is JArray candidates)
             foreach (JObject candidate in candidates) candidate.Remove("TrainingAttackBonus");
         foreach (JObject building in world["Buildings"]!)
             foreach (string field in new[] { "UpgradeRankA", "UpgradeRankB", "NextProductionTick", "ProductionPausedAtTick", "PaidCores" })
                 building.Remove(field);
+    }
+
+    // 스키마 6 이전의 공용 대기열 하나로 되돌린다. 가장 먼저 접수한 주문이 속한 시설의 타이머를 남긴다.
+    private static void MergeTrainingLanes(JObject player)
+    {
+        if (player["TrainingLanes"] is not JArray lanes) return;
+        player.Remove("TrainingLanes");
+        var orders = lanes.SelectMany(lane => (JArray)lane["Orders"]!).OrderBy(order => (ulong)order["Id"]!).ToArray();
+        JToken? active = orders.Length == 0 ? null : lanes.First(lane => ((JArray)lane["Orders"]!).Any(order => (ulong)order["Id"]! == (ulong)orders[0]["Id"]!));
+        player["Training"] = new JArray(orders.Select(order => order.DeepClone()));
+        player["TrainingStartTick"] = active?["StartTick"]?.DeepClone() ?? 0L;
+        player["TrainingEndTick"] = active?["EndTick"]?.DeepClone() ?? 0L;
+        player["TrainingPausedAtTick"] = active?["PausedAtTick"]?.DeepClone() ?? -1L;
     }
 
     private static JArray RemoveNewUnitFields(JArray units)

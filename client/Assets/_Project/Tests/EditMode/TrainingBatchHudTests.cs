@@ -352,8 +352,7 @@ namespace ElementalLegion.Client.Tests
         [Test]
         public void ActiveAndWaitingDestinationsRemainSeparateAndEachWaitingOrderCancelsById()
         {
-            Set("TrainingElement", 0); Set("TrainingTargetSquad", (byte)2);
-            Set("TrainingEndTick", 120L);
+            SetLane(0, 2, 120);
             var orders = (List<TrainingOrderView>)typeof(GameplayFrame).GetField("TrainingQueueBuffer", Hidden).GetValue(frame);
             orders.Add(new TrainingOrderView(91, 0, 1)); orders.Add(new TrainingOrderView(92, 1, 4));
             var squads = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", Hidden).GetValue(frame);
@@ -402,15 +401,32 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void TacticalWindowShowsNatureAndEnergyForgeProgressTogether()
+        {
+            Object.DestroyImmediate(root);
+            BuildHud(tactical: true);
+            int water = rules.ElementIndex("water"), light = rules.ElementIndex("light");
+            SetLane(water, 4, 120);
+            SetLane(light, 2, 150);
+            hud.SetPanel(HudPanelKind.Training);
+            hud.Apply(frame);
+
+            // 응집로와 점화로가 동시에 양성하면 두 진행 줄이 모두 채워진다.
+            var captions = Field<TMP_Text[]>("trainingLaneCaptions");
+            Assert.That(captions[0].text, Does.Contain("응집로"));
+            Assert.That(captions[1].text, Does.Contain("점화로"));
+            Assert.That(Field<Image[]>("trainingLaneEmblems"), Has.All.Property(nameof(Image.enabled)).True);
+            Assert.That(Field<TMP_Text[]>("trainingLaneRemaining"), Has.All.Property(nameof(TMP_Text.text)).Not.Empty);
+        }
+
+        [Test]
         public void TacticalWindowShowsQueueEmblemsAndRequestsOneGarrisonUnitPerClick()
         {
             Object.DestroyImmediate(root);
             BuildHud(tactical: true);
             int water = rules.ElementIndex("water");
             int wind = rules.ElementIndex("wind");
-            Set("TrainingElement", water);
-            Set("TrainingTargetSquad", (byte)4);
-            Set("TrainingEndTick", 120L);
+            SetLane(water, 4, 120);
             var orders = (List<TrainingOrderView>)typeof(GameplayFrame).GetField("TrainingQueueBuffer", Hidden).GetValue(frame);
             for (ulong id = 91; id < 99; id++) orders.Add(new TrainingOrderView(id, wind, 4));
             int reserved = orders.Count + 1;
@@ -441,9 +457,9 @@ namespace ElementalLegion.Client.Tests
             Assert.That(frame.Population, Is.EqualTo(12));
             Assert.That(frame.ReservedPopulation, Is.EqualTo(reserved));
             Assert.That(frame.Squads[3].ReservedPopulation, Is.EqualTo(reserved));
-            Assert.That(frame.TrainingElement, Is.EqualTo(water));
-            Assert.That(frame.TrainingTargetSquad, Is.EqualTo((byte)4));
-            Assert.That(frame.TrainingEndTick, Is.EqualTo(120));
+            Assert.That(frame.TrainingLanes[0].Element, Is.EqualTo(water));
+            Assert.That(frame.TrainingLanes[0].TargetSquad, Is.EqualTo((byte)4));
+            Assert.That(frame.TrainingLanes[0].EndTick, Is.EqualTo(120));
 
             squads[3] = new SquadView(4, default, default, default, default, SquadOrderKind.Hold, 0,
                 rules.GarrisonCap(frame.BaseLevel) - reserved, 0, reserved);
@@ -484,5 +500,9 @@ namespace ElementalLegion.Client.Tests
 
         private T Field<T>(string name) => (T)typeof(CombatHud).GetField(name, Hidden).GetValue(hud);
         private void Set(string name, object value) => typeof(GameplayFrame).GetProperty(name).SetValue(frame, value);
+
+        private void SetLane(int element, byte target, long endTick) =>
+            ((TrainingLaneView[])typeof(GameplayFrame).GetField("TrainingLaneBuffer", Hidden).GetValue(frame))[(int)rules.Elements[element].Group] =
+                new TrainingLaneView(element, target, 0, endTick);
     }
 }

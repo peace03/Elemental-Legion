@@ -31,25 +31,28 @@ namespace ElementalLegion.Shared.Sim
             if (player.Cores < totalCost) return CommandFailure.InsufficientCores;
             if (!world.TryReserveUnitSlots(count)) return CommandFailure.PopulationCap;
             player.SpendCores(totalCost);
-            bool idle = player.TrainingQueue.Count == 0;
+            // 시설마다 대기열이 따로 있어 응집로와 점화로의 주문은 서로 기다리지 않는다.
+            TrainingLane lane = player.TrainingLanes[nature ? 0 : 1];
+            bool idle = lane.Queue.Count == 0;
             for (int index = 0; index < count; index++)
-                player.TrainingQueue.Add((player.NextTrainingOrderId++, element, cost, targetSquad, attackBonus));
-            if (idle) BeginNext(world, player);
+                lane.Queue.Add((player.NextTrainingOrderId++, element, cost, targetSquad, attackBonus));
+            if (idle) BeginNext(world, player, lane);
             return CommandFailure.None;
         }
 
         internal static CommandFailure CancelWaiting(WorldState world, PlayerState player, ulong orderId)
         {
-            // 첫 항목은 양성 중이므로 예약 번호가 일치해도 취소할 수 없다.
-            for (int index = 1; index < player.TrainingQueue.Count; index++)
-            {
-                var order = player.TrainingQueue[index];
-                if (order.Id != orderId) continue;
-                player.TrainingQueue.RemoveAt(index);
-                world.ReleaseUnitSlots(1);
-                Refund(player, order.Cost);
-                return CommandFailure.None;
-            }
+            // 각 대기열의 첫 항목은 양성 중이므로 예약 번호가 일치해도 취소할 수 없다.
+            foreach (TrainingLane lane in player.TrainingLanes)
+                for (int index = 1; index < lane.Queue.Count; index++)
+                {
+                    var order = lane.Queue[index];
+                    if (order.Id != orderId) continue;
+                    lane.Queue.RemoveAt(index);
+                    world.ReleaseUnitSlots(1);
+                    Refund(player, order.Cost);
+                    return CommandFailure.None;
+                }
             return CommandFailure.TrainingNotWaiting;
         }
 
@@ -58,24 +61,30 @@ namespace ElementalLegion.Shared.Sim
             JoinArrivals(world);
             foreach (PlayerState player in world.Players)
             {
-                if (player.GhostEndTick != 0 || player.TrainingElement < 0) continue;
-                if (player.TrainingEndTick == 0) BeginNext(world, player);
-                if (world.Tick < player.TrainingEndTick) continue;
-                var order = player.TrainingQueue[0];
-                int element = order.Element;
-                player.TrainingQueue.RemoveAt(0);
-                BeginNext(world, player);
-                Vector2 position = ReservePosition(world, player);
-                UnitState unit = world.AddUnit(player.Id, element, position, garrison: order.TargetSquad == 4, consumeReservation: true);
-                unit.TrainingAttackBonus = order.AttackBonus;
-                if (order.TargetSquad != 4)
-                {
-                    unit.SquadId = 0; unit.DestinationSquadId = order.TargetSquad; unit.IsReinforcing = true;
-                }
-                world.Metrics.Trained++;
-                if (player.TrainedCount < long.MaxValue - player.ConvertedCount) player.TrainedCount++;
-                world.Events.Add(new SimEvent(SimEventKind.Trained, player.Id, 0, unit.Id, position,element:element,entityId:unit.Id));
+                if (player.GhostEndTick != 0) continue;
+                foreach (TrainingLane lane in player.TrainingLanes) Complete(world, player, lane);
             }
+        }
+
+        private static void Complete(WorldState world, PlayerState player, TrainingLane lane)
+        {
+            if (lane.Element < 0) return;
+            if (lane.EndTick == 0) BeginNext(world, player, lane);
+            if (world.Tick < lane.EndTick) return;
+            var order = lane.Queue[0];
+            int element = order.Element;
+            lane.Queue.RemoveAt(0);
+            BeginNext(world, player, lane);
+            Vector2 position = ReservePosition(world, player);
+            UnitState unit = world.AddUnit(player.Id, element, position, garrison: order.TargetSquad == 4, consumeReservation: true);
+            unit.TrainingAttackBonus = order.AttackBonus;
+            if (order.TargetSquad != 4)
+            {
+                unit.SquadId = 0; unit.DestinationSquadId = order.TargetSquad; unit.IsReinforcing = true;
+            }
+            world.Metrics.Trained++;
+            if (player.TrainedCount < long.MaxValue - player.ConvertedCount) player.TrainedCount++;
+            world.Events.Add(new SimEvent(SimEventKind.Trained, player.Id, 0, unit.Id, position,element:element,entityId:unit.Id));
         }
 
         private static void JoinArrivals(WorldState world)
@@ -97,60 +106,56 @@ namespace ElementalLegion.Shared.Sim
 
         internal static void Cancel(WorldState world, PlayerState player)
         {
-            foreach (var order in player.TrainingQueue) Refund(player, order.Cost);
-            if (player.TrainingQueue.Count > 0) world.ReleaseUnitSlots(player.TrainingQueue.Count);
-            player.TrainingQueue.Clear();
-            player.TrainingStartTick = player.TrainingEndTick = 0;
-            player.TrainingPausedAtTick = -1;
+            foreach (TrainingLane lane in player.TrainingLanes) Clear(world, player, lane, refundActive: true);
         }
 
         internal static void Pause(WorldState world, PlayerState player)
         {
-            if (player.TrainingQueue.Count > 0 && player.TrainingPausedAtTick < 0)
-                player.TrainingPausedAtTick = world.Tick;
+            foreach (TrainingLane lane in player.TrainingLanes)
+                if (lane.Queue.Count > 0 && lane.PausedAtTick < 0) lane.PausedAtTick = world.Tick;
         }
 
         internal static void Resume(WorldState world, PlayerState player)
         {
-            if (player.TrainingPausedAtTick < 0) return;
-            long elapsed = world.Tick - player.TrainingPausedAtTick;
-            player.TrainingStartTick += elapsed;
-            player.TrainingEndTick += elapsed;
-            player.TrainingPausedAtTick = -1;
+            foreach (TrainingLane lane in player.TrainingLanes)
+            {
+                if (lane.PausedAtTick < 0) continue;
+                long elapsed = world.Tick - lane.PausedAtTick;
+                lane.StartTick += elapsed;
+                lane.EndTick += elapsed;
+                lane.PausedAtTick = -1;
+            }
         }
 
+        /// <summary>파괴·철거된 양성소의 대기열만 비운다. 다른 양성소의 진행은 그대로 둔다.</summary>
         internal static void LoseUnavailableForges(WorldState world, PlayerState player)
         {
-            for (int index = player.TrainingQueue.Count - 1; index >= 0; index--)
-            {
-                var order = player.TrainingQueue[index];
-                bool nature = world.Rules.Elements[order.Element].Group == ElementGroup.Nature;
-                if (nature ? player.NatureForge : player.EnergyForge) continue;
-                // 착수한 원소는 파괴로 소실되고 아직 대기 중인 원소의 비용만 반환한다.
-                if (index != 0 || player.TrainingEndTick == 0) Refund(player, order.Cost);
-                player.TrainingQueue.RemoveAt(index);
-                world.ReleaseUnitSlots(1);
-                if (index == 0) player.TrainingStartTick = player.TrainingEndTick = 0;
-            }
-            if (player.TrainingEndTick == 0)
-            {
-                player.TrainingPausedAtTick = -1;
-                BeginNext(world, player);
-                if (player.GhostEndTick != 0) Pause(world, player);
-            }
+            if (!player.NatureForge) Clear(world, player, player.TrainingLanes[0], refundActive: false);
+            if (!player.EnergyForge) Clear(world, player, player.TrainingLanes[1], refundActive: false);
         }
 
-        private static void BeginNext(WorldState world, PlayerState player)
+        private static void Clear(WorldState world, PlayerState player, TrainingLane lane, bool refundActive)
         {
-            if (player.TrainingElement < 0)
+            for (int index = 0; index < lane.Queue.Count; index++)
+                // 시설을 잃으면 착수한 원소는 소실되고 아직 대기 중인 원소의 비용만 반환한다.
+                if (refundActive || index != 0 || lane.EndTick == 0) Refund(player, lane.Queue[index].Cost);
+            if (lane.Queue.Count > 0) world.ReleaseUnitSlots(lane.Queue.Count);
+            lane.Queue.Clear();
+            lane.StartTick = lane.EndTick = 0;
+            lane.PausedAtTick = -1;
+        }
+
+        private static void BeginNext(WorldState world, PlayerState player, TrainingLane lane)
+        {
+            if (lane.Element < 0)
             {
-                player.TrainingStartTick = player.TrainingEndTick = 0;
-                player.TrainingPausedAtTick = -1;
+                lane.StartTick = lane.EndTick = 0;
+                lane.PausedAtTick = -1;
                 return;
             }
-            player.TrainingStartTick = world.Tick;
-            player.TrainingEndTick = world.Tick +
-                (long)Math.Ceiling(world.Rules.TrainingSeconds(player.TrainingElement, player.MainElement) * world.Rules.TickRate);
+            lane.StartTick = world.Tick;
+            lane.EndTick = world.Tick +
+                (long)Math.Ceiling(world.Rules.TrainingSeconds(lane.Element, player.MainElement) * world.Rules.TickRate);
         }
 
         private static void Refund(PlayerState player, int cost) => player.GainCores(cost);
@@ -158,7 +163,8 @@ namespace ElementalLegion.Shared.Sim
         internal static int ReservedFor(PlayerState player, byte squad)
         {
             int count = player.CandidateSquadReservations[squad - 1];
-            foreach (var order in player.TrainingQueue) if (order.TargetSquad == squad) count++;
+            foreach (TrainingLane lane in player.TrainingLanes)
+                foreach (var order in lane.Queue) if (order.TargetSquad == squad) count++;
             return count;
         }
 

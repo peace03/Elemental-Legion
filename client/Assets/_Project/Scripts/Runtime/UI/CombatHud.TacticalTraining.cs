@@ -1,6 +1,7 @@
 using System;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -16,11 +17,15 @@ namespace ElementalLegion.Client.UI
         private static readonly Color32 TrainingBronze = new Color32(151, 119, 73, 255);
         private static readonly Color32 TrainingCard = new Color32(37, 34, 30, 255);
         private static readonly Color32 TrainingSelected = new Color32(64, 52, 38, 255);
-        private RectTransform tacticalTrainingContent, trainingProgressTip;
-        private Image trainingCrest, trainingDetailEmblem, trainingActiveEmblem;
+        private RectTransform tacticalTrainingContent;
+        private Image trainingCrest, trainingDetailEmblem;
+        // 응집로(0)·점화로(1)는 병렬로 양성하므로 진행 줄을 시설마다 하나씩 둔다.
+        private readonly Image[] trainingLaneEmblems = new Image[2];
+        private readonly TMP_Text[] trainingLaneCaptions = new TMP_Text[2], trainingLaneRemaining = new TMP_Text[2];
+        private readonly RectTransform[] trainingLaneBars = new RectTransform[2], trainingLaneTips = new RectTransform[2];
         private TMP_Text trainingPowerValue, trainingRangeValue, trainingHealthValue;
         private RectTransform trainingAttackGlyph, trainingHealGlyph;
-        private TMP_Text trainingUnitTime, trainingRemaining, trainingProgressCaption;
+        private TMP_Text trainingUnitTime;
         private RectTransform trainingStats;
 
         private void BuildTacticalTrainingLayout(ObservatoryUi ui, GameRules gameRules)
@@ -91,18 +96,23 @@ namespace ElementalLegion.Client.UI
             trainingHealthValue = BuildTrainingStat(ui, 369, "Health", TacticalGlyph.Health, out _);
             trainingUnitTime = ui.Label(tacticalTrainingContent, "Time per unit", "", 18, 143, 624, 382, 38, TrainingMuted);
             trainingUnitTime.alignment = TextAlignmentOptions.MidlineRight;
-            trainingProgressCaption = ui.Label(tacticalTrainingContent, "Training status", "양성 대기", 23, 43, 624, 120, 38, TrainingGold);
-            trainingActiveEmblem = ui.Icon(tacticalTrainingContent, "Active emblem", null, 44, 668, 65, 65);
-            trainingRemaining = ui.Label(tacticalTrainingContent, "Time remaining", "", 21, 354, 661, 172, 35, TrainingPaper);
-            trainingRemaining.alignment = TextAlignmentOptions.MidlineRight;
-            RectTransform track = ObservatoryUi.Panel(tacticalTrainingContent, "Progress bar", 131, 703, 395, 13, TrainingCard);
-            track.GetComponent<LegionUiFrame>().Style(6.5f, 1.2f, TrainingBronze);
-            // 진행률 0에서 끝점이 밖으로 나가지 않도록 양쪽에 여백을 둔다.
-            MoveTrainingRect(trainingProgress, track, 7, 4, 0, 5);
-            trainingProgress.GetComponent<Image>().color = new Color32(244, 191, 110, 255);
-            trainingProgressTip = ObservatoryUi.Panel(track, "Progress tip", 0, 0, 8, 8, TrainingGold);
-            trainingProgressTip.pivot = Vector2.one * .5f;
-            trainingProgressTip.localRotation = Quaternion.Euler(0, 0, 45);
+            for (int lane = 0; lane < trainingLaneBars.Length; lane++)
+            {
+                // 원소당 양성 시간 줄 아래에 응집로·점화로 진행을 한 줄씩 쌓는다.
+                float top = 662 + lane * 44;
+                RectTransform row = ObservatoryUi.Rect(tacticalTrainingContent, lane == 0 ? "Nature forge progress" : "Energy forge progress", 36, top, 492, 44);
+                trainingLaneEmblems[lane] = ui.Icon(row, "Active emblem", null, 4, 2, 40, 40);
+                trainingLaneCaptions[lane] = ui.Label(row, "Training status", "", 17, 54, 0, 260, 24, TrainingGold);
+                trainingLaneRemaining[lane] = ui.Label(row, "Time remaining", "", 17, 320, 0, 172, 24, TrainingPaper);
+                trainingLaneRemaining[lane].alignment = TextAlignmentOptions.MidlineRight;
+                RectTransform track = ObservatoryUi.Panel(row, "Progress bar", 54, 27, 438, 13, TrainingCard);
+                track.GetComponent<LegionUiFrame>().Style(6.5f, 1.2f, TrainingBronze);
+                // 진행률 0에서 끝점이 밖으로 나가지 않도록 양쪽에 여백을 둔다.
+                trainingLaneBars[lane] = ObservatoryUi.Panel(track, "Training progress", 7, 4, 0, 5, new Color32(244, 191, 110, 255));
+                trainingLaneTips[lane] = ObservatoryUi.Panel(track, "Progress tip", 0, 0, 8, 8, TrainingGold);
+                trainingLaneTips[lane].pivot = Vector2.one * .5f;
+                trainingLaneTips[lane].localRotation = Quaternion.Euler(0, 0, 45);
+            }
 
             MoveTrainingRect((RectTransform)trainingQueueScroll.transform, tacticalTrainingContent, 41, 761, 485, 123);
             trainingQueueScroll.GetComponent<Image>().color = Color.clear;
@@ -150,22 +160,27 @@ namespace ElementalLegion.Client.UI
             trainingUnitTime.text = heals ? $"회복량 · 회복 거리   {seconds:0.#}초/기" : $"{seconds:0.#}초/기";
         }
 
-        private void RefreshTacticalTrainingProgress(GameplayFrame frame, float amount)
+        private void RefreshTacticalTrainingProgress(GameplayFrame frame)
         {
-            bool active = frame.TrainingElement >= 0 && frame.TrainingElement < train.Length;
-            trainingActiveEmblem.enabled = active;
-            trainingProgressTip.gameObject.SetActive(active);
-            trainingProgressCaption.text = active ? "진행 중" : "양성 대기";
-            float width = (trainingProgress.parent.GetComponent<RectTransform>().sizeDelta.x - 14) * Mathf.Clamp01(amount);
-            trainingProgress.sizeDelta = new Vector2(width, 5);
-            trainingProgressTip.anchoredPosition = new Vector2(7 + width, -6.5f);
-            if (active)
+            for (int index = 0; index < trainingLaneBars.Length; index++)
             {
-                trainingActiveEmblem.sprite = trainingPortraits[frame.TrainingElement];
-                double seconds = Math.Max(0, frame.TrainingEndTick - frame.Tick) * rules.DeltaTime;
-                trainingRemaining.text = $"{seconds:0.#}초";
+                TrainingLaneView lane = frame.TrainingLanes[index];
+                bool active = lane.Element >= 0 && lane.Element < train.Length;
+                string forge = index == (int)ElementGroup.Nature ? "응집로" : "점화로";
+                trainingLaneEmblems[index].enabled = active;
+                trainingLaneTips[index].gameObject.SetActive(active);
+                trainingLaneCaptions[index].text = active ? $"{forge} · {names[lane.Element]}" : $"{forge} · 양성 대기";
+                float width = (((RectTransform)trainingLaneBars[index].parent).sizeDelta.x - 14) * TrainingAmount(frame.Tick, lane);
+                trainingLaneBars[index].sizeDelta = new Vector2(width, 5);
+                trainingLaneTips[index].anchoredPosition = new Vector2(7 + width, -6.5f);
+                if (active)
+                {
+                    trainingLaneEmblems[index].sprite = trainingPortraits[lane.Element];
+                    double seconds = Math.Max(0, lane.EndTick - frame.Tick) * rules.DeltaTime;
+                    trainingLaneRemaining[index].text = $"{seconds:0.#}초";
+                }
+                else trainingLaneRemaining[index].text = string.Empty;
             }
-            else trainingRemaining.text = string.Empty;
         }
 
         private static void MoveTrainingRect(RectTransform rect, Transform parent, float x, float y, float width, float height)

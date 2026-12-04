@@ -33,7 +33,8 @@ namespace ElementalLegion.Client.Bootstrap
         private Dictionary<int, NetworkUnit> currentAudioUnits = new();
         private HashSet<ulong> previousAudioOrders = new();
         private HashSet<ulong> currentAudioOrders = new();
-        private long audioFrameTick = -1, audioUnitTick = -1, lastTrainingStart, lastGarrisonArrival;
+        private long audioFrameTick = -1, audioUnitTick = -1, lastGarrisonArrival;
+        private readonly long[] lastTrainingStarts = new long[2];
         private int lastRallyingCount;
         private byte audioRecallSquad;
         private long audioRecallEnd, audioRecallReady;
@@ -142,7 +143,10 @@ namespace ElementalLegion.Client.Bootstrap
 
         private void ObserveAudioOrders(GameplayFrame frame, bool afterBaseline)
         {
-            bool newOrder = frame.TrainingElement >= 0 && lastTrainingStart == 0 && previousAudioOrders.Count == 0;
+            // 비어 있던 양성소가 양성을 시작하면 새 주문이다. 응집로와 점화로를 따로 본다.
+            bool newOrder = false;
+            for (int lane = 0; lane < lastTrainingStarts.Length; lane++)
+                newOrder |= frame.TrainingLanes[lane].Active && lastTrainingStarts[lane] == 0;
             for (int index = 0; index < frame.TrainingQueue.Count; index++)
             {
                 ulong id = frame.TrainingQueue[index].Id;
@@ -153,7 +157,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (afterBaseline && newOrder) audioPool.PlayUi("training_order_queued");
             (previousAudioOrders, currentAudioOrders) = (currentAudioOrders, previousAudioOrders);
             currentAudioOrders.Clear();
-            lastTrainingStart = frame.TrainingStartTick;
+            for (int lane = 0; lane < lastTrainingStarts.Length; lane++) lastTrainingStarts[lane] = frame.TrainingLanes[lane].StartTick;
 
             if (afterBaseline)
             {

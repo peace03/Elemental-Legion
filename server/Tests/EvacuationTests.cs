@@ -90,8 +90,8 @@ public sealed class EvacuationTests
         world.Step();
         WorldView view = world.GetView(owner.Id);
         int ownBuildingCount = view.OwnBuildingCount;
-        long trainingStart = view.TrainingStartTick, trainingEnd = view.TrainingEndTick;
-        var trainingOrders = owner.TrainingQueue.ToArray();
+        long trainingStart = view.TrainingLanes[0].StartTick, trainingEnd = view.TrainingLanes[0].EndTick;
+        var trainingOrders = owner.TrainingLanes[0].Queue.ToArray();
         Assert.Equal(3, trainingOrders.Length);
 
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(2)));
@@ -121,9 +121,9 @@ public sealed class EvacuationTests
         Assert.Equal(guardHealth, guard.Health);
         Assert.NotEqual(guardPosition, guard.Position);
         Assert.Equal(fieldPosition, view.Squads[0].Position);
-        Assert.Equal(trainingStart, view.TrainingStartTick);
-        Assert.Equal(trainingEnd, view.TrainingEndTick);
-        Assert.Equal(trainingOrders, owner.TrainingQueue);
+        Assert.Equal(trainingStart, view.TrainingLanes[0].StartTick);
+        Assert.Equal(trainingEnd, view.TrainingLanes[0].EndTick);
+        Assert.Equal(trainingOrders, owner.TrainingLanes[0].Queue);
         Assert.Equal(0, world.Metrics.Drops);
 
         int population = view.Population;

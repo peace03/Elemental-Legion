@@ -177,10 +177,10 @@ namespace ElementalLegion.Shared.Sim
         }
 
         /// <summary>
-        /// 스키마 5의 시설 하나당 선택 갈래·단계를 스키마 6의 갈래별 단계로 옮긴다. 선택한 갈래의 단계만 유지하고 다른 갈래는 0단계다.
-        /// 지불 비용·타이머는 그대로이며 결과는 일반 로더가 다시 검증한다.
+        /// 스키마 5의 시설 하나당 선택 갈래·단계를 스키마 6의 갈래별 단계로 옮기고, 공용 양성 대기열을 시설별 대기열로 나눈다.
+        /// 선택한 갈래의 단계만 유지하고 다른 갈래는 0단계다. 지불 비용은 그대로이며 결과는 일반 로더가 다시 검증한다.
         /// </summary>
-        public static void UpgradeIndependentFacilityBranches(JObject world)
+        public static void UpgradeIndependentFacilityBranches(JObject world, GameRules rules)
         {
             Check(world["SchemaVersion"]?.Type == JTokenType.Integer && (int)world["SchemaVersion"] == 5, "갈래별 시설 단계 이관 전 스키마");
             foreach (JObject building in RequiredArray(world, "Buildings"))
@@ -196,7 +196,51 @@ namespace ElementalLegion.Shared.Sim
                 building.Add("UpgradeRankA", branch == (long)FacilityUpgradeBranch.A ? rank : 0);
                 building.Add("UpgradeRankB", branch == (long)FacilityUpgradeBranch.B ? rank : 0);
             }
+            SplitTrainingLanes(world, rules);
             world["SchemaVersion"] = 6;
+        }
+
+        /// <summary>
+        /// 공용 대기열 하나를 응집로·점화로 대기열로 나눈다. 양성 중이던 주문의 시설은 기존 타이머를 그대로 쓰고,
+        /// 다른 시설의 첫 대기 주문은 이관 틱에 착수한다. 유령이면 같은 틱에 정지한다.
+        /// </summary>
+        private static void SplitTrainingLanes(JObject world, GameRules rules)
+        {
+            long tick = (long)world["Tick"];
+            foreach (JObject player in RequiredArray(world, "Players"))
+            {
+                JArray training = RequiredArray(player, "Training");
+                bool ghost = (long)player["GhostEndTick"] != 0;
+                var lanes = new JArray();
+                int activeLane = -1;
+                for (int lane = 0; lane < 2; lane++)
+                {
+                    var orders = new JArray(training.Where(order =>
+                    {
+                        int element = (int)order["Element"];
+                        Check(element >= 0 && element < rules.Elements.Count, "이관 양성 원소");
+                        return (int)rules.Elements[element].Group == lane;
+                    }).Select(order => order.DeepClone()));
+                    var data = new JObject { ["Orders"] = orders, ["StartTick"] = 0L, ["EndTick"] = 0L, ["PausedAtTick"] = -1L };
+                    if (orders.Count > 0 && (ulong)orders[0]["Id"] == (ulong)training[0]["Id"])
+                    {
+                        activeLane = lane;
+                        data["StartTick"] = player["TrainingStartTick"]; data["EndTick"] = player["TrainingEndTick"];
+                        data["PausedAtTick"] = player["TrainingPausedAtTick"];
+                    }
+                    else if (orders.Count > 0)
+                    {
+                        data["StartTick"] = tick;
+                        data["EndTick"] = checked(tick + (long)Math.Ceiling(
+                            rules.TrainingSeconds((int)orders[0]["Element"], (int)player["MainElement"]) * rules.TickRate));
+                        data["PausedAtTick"] = ghost ? tick : -1L;
+                    }
+                    lanes.Add(data);
+                }
+                Check(training.Count == 0 || activeLane >= 0, "이관 양성 대기열");
+                player.Remove("Training"); player.Remove("TrainingStartTick"); player.Remove("TrainingEndTick"); player.Remove("TrainingPausedAtTick");
+                player["TrainingLanes"] = lanes;
+            }
         }
 
         /// <summary>재생성 주기가 짧아졌을 때 원본에서 유효했던 대기 시간만 새 상한에 맞춘다.</summary>
@@ -238,6 +282,7 @@ namespace ElementalLegion.Shared.Sim
                 if ((long)player["GhostEndTick"] != 0) ghosts.Add((int)player["Id"]);
                 foreach (JObject order in RequiredArray(player, "Training")) order.Add("AttackBonus", 0f);
             }
+            SplitTrainingLanes(world, rules);
             foreach (JObject unit in RequiredArray(world, "Units")) unit.Add("TrainingAttackBonus", 0f);
             foreach (JObject candidate in RequiredArray(world, "Candidates")) candidate.Add("TrainingAttackBonus", 0f);
             JArray buildings = RequiredArray(world, "Buildings");

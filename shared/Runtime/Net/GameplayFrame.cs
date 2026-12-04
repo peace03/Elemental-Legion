@@ -57,10 +57,10 @@ namespace ElementalLegion.Shared.Net
         public int WaitingGarrisonCount => GarrisonCount - RallyingCount;
         public bool IsRallying => RallyingCount > 0;
         public long GarrisonArrivals { get; internal set; }
-        public int TrainingElement { get; internal set; }=-1;
-        public byte TrainingTargetSquad { get; internal set; }
-        public long TrainingStartTick { get; internal set; }
-        public long TrainingEndTick { get; internal set; }
+        internal readonly TrainingLaneView[] TrainingLaneBuffer = { TrainingLaneView.Idle, TrainingLaneView.Idle };
+        /// <summary>응집로(0)·점화로(1)의 현재 양성이다. 색인은 ElementGroup이다.</summary>
+        public ReadOnlySpan<TrainingLaneView> TrainingLanes => TrainingLaneBuffer;
+        public bool IsTraining => TrainingLaneBuffer[0].Active || TrainingLaneBuffer[1].Active;
         public long TrainedCount { get; internal set; }
         public long ConvertedCount { get; internal set; }
         public int OwnBuildingCount { get; internal set; }
@@ -98,12 +98,11 @@ namespace ElementalLegion.Shared.Net
         internal void Clear()
         {
             Tick=-1;PlayerId=-1;Revision=0;SpatialReady=false;BasePosition=default;MainElement=BaseLevel=0;CoreBalance=0;Population=ReservedPopulation=PopulationCap=GarrisonCount=0;
-            RallyingCount=0;GarrisonArrivals=0;TrainingElement=-1;TrainingStartTick=TrainingEndTick=TrainedCount=ConvertedCount=0;BuildingCount=CoreCount=AreaCount=CandidateCount=EventCount=0;
+            RallyingCount=0;GarrisonArrivals=0;TrainingLaneBuffer[0]=TrainingLaneBuffer[1]=TrainingLaneView.Idle;TrainedCount=ConvertedCount=0;BuildingCount=CoreCount=AreaCount=CandidateCount=EventCount=0;
             OwnBuildingCount=0;BattleWins=0;FocusAnchor=1;MoveSpeedRank=0;StandingBuffer.Clear();OwnerColorBuffer.Clear();TrainingQueueBuffer.Clear();
             Journey=default;
             Array.Clear(SquadBuffer,0,SquadBuffer.Length);
             RecallSquad=0;RecallEndTick=RecallReadyTick=0;RecallSlotCount=0;Evacuation=default;
-            TrainingTargetSquad=0;
             Array.Clear(Composition,0,Composition.Length);
         }
     }

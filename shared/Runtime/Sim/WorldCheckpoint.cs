@@ -57,11 +57,17 @@ namespace ElementalLegion.Shared.Sim
             for (int index = 0; index < snapshot.Players.Length; index++)
             {
                 PlayerState player = world.Players[index];
-                var orders = new TrainingData[player.TrainingQueue.Count];
-                for (int order = 0; order < orders.Length; order++)
+                var lanes = new TrainingLaneData[player.TrainingLanes.Length];
+                for (int laneIndex = 0; laneIndex < lanes.Length; laneIndex++)
                 {
-                    var item = player.TrainingQueue[order];
-                    orders[order] = new TrainingData { Id = item.Id, Element = item.Element, Cost = item.Cost, TargetSquad = item.TargetSquad, AttackBonus = item.AttackBonus };
+                    TrainingLane lane = player.TrainingLanes[laneIndex];
+                    var orders = new TrainingData[lane.Queue.Count];
+                    for (int order = 0; order < orders.Length; order++)
+                    {
+                        var item = lane.Queue[order];
+                        orders[order] = new TrainingData { Id = item.Id, Element = item.Element, Cost = item.Cost, TargetSquad = item.TargetSquad, AttackBonus = item.AttackBonus };
+                    }
+                    lanes[laneIndex] = new TrainingLaneData { Orders = orders, StartTick = lane.StartTick, EndTick = lane.EndTick, PausedAtTick = lane.PausedAtTick };
                 }
                 snapshot.Players[index] = new PlayerData
                 {
@@ -72,9 +78,8 @@ namespace ElementalLegion.Shared.Sim
                     Heading = player.Heading, Cores = player.Cores, GhostEndTick = player.GhostEndTick,
                     BattleWins = player.BattleWins, Trained = player.TrainedCount, Converted = player.ConvertedCount,
                     JourneyTotal = new JourneyData(player.JourneyTotal), JourneyAcknowledged = new JourneyData(player.JourneyAcknowledged),
-                    GarrisonArrivals = player.GarrisonArrivals, Explored = player.Vision.Explored.ToArray(), Training = orders,
-                    TrainingStartTick = player.TrainingStartTick, TrainingEndTick = player.TrainingEndTick,
-                    TrainingPausedAtTick = player.TrainingPausedAtTick, NextTrainingOrderId = player.NextTrainingOrderId,
+                    GarrisonArrivals = player.GarrisonArrivals, Explored = player.Vision.Explored.ToArray(), TrainingLanes = lanes,
+                    NextTrainingOrderId = player.NextTrainingOrderId,
                     NextDefenseAlarmTick = player.NextDefenseAlarmTick,
                     RaidWarningEndTick = player.RaidWarningEndTick, SiegeEndTick = player.SiegeEndTick,
                     EvacuationEndTick = player.EvacuationEndTick, EvacuationSequence = player.EvacuationSequence,
@@ -198,8 +203,8 @@ namespace ElementalLegion.Shared.Sim
                 for (int squad = 0; squad < 4; squad++)
                     world.Players[player].Squads[squad].FormationDirty = Players[player].Squads[squad].FormationDirty;
             foreach (PlayerState player in world.Players)
-                if (player.TrainingQueue.Count > 0)
-                    Check(world.TryReserveUnitSlots(player.TrainingQueue.Count), "양성 전역 예약 용량");
+                if (player.TrainingCount > 0)
+                    Check(world.TryReserveUnitSlots(player.TrainingCount), "양성 전역 예약 용량");
 
             RestoreCandidates(world);
             int previous = 0;
@@ -283,19 +288,27 @@ namespace ElementalLegion.Shared.Sim
                     GameRules.FacilityUpgradeRequiredLevel(saved.MoveSpeedRank) <= saved.BaseLevel, "공용 이동속도 단계");
                 RestoreSquads(world, player, saved);
                 Check(player.Vision.TryRestoreExplored(saved.Explored), "탐색 비트맵");
-                Check(saved.Training != null && saved.Training.Length <= player.PopulationCap && saved.NextTrainingOrderId > 0,
-                    "양성 대기열");
-                ulong order = 0;
-                foreach (TrainingData item in saved.Training)
+                Check(saved.TrainingLanes != null && saved.TrainingLanes.Length == player.TrainingLanes.Length &&
+                    saved.NextTrainingOrderId > 0, "양성 대기열");
+                for (int laneIndex = 0; laneIndex < player.TrainingLanes.Length; laneIndex++)
                 {
-                    Check(item.Id > order && item.Id < saved.NextTrainingOrderId && Element(rules, item.Element) &&
-                        ValidTrainingOrder(rules, player, item) && item.TargetSquad >= 1 && item.TargetSquad <= 4, "양성 예약");
-                    player.TrainingQueue.Add((item.Id, item.Element, item.Cost, item.TargetSquad, item.AttackBonus));
-                    order = item.Id;
+                    TrainingLaneData savedLane = saved.TrainingLanes[laneIndex];
+                    TrainingLane lane = player.TrainingLanes[laneIndex];
+                    Check(savedLane?.Orders != null && player.TrainingCount + savedLane.Orders.Length <= player.PopulationCap, "양성 대기열");
+                    ulong order = 0;
+                    foreach (TrainingData item in savedLane.Orders)
+                    {
+                        // 각 시설 대기열에는 그 시설 계열의 원소만 들어간다.
+                        Check(item.Id > order && item.Id < saved.NextTrainingOrderId && Element(rules, item.Element) &&
+                            (int)rules.Elements[item.Element].Group == laneIndex &&
+                            ValidTrainingOrder(rules, player, item) && item.TargetSquad >= 1 && item.TargetSquad <= 4, "양성 예약");
+                        lane.Queue.Add((item.Id, item.Element, item.Cost, item.TargetSquad, item.AttackBonus));
+                        order = item.Id;
+                    }
+                    lane.StartTick = savedLane.StartTick;
+                    lane.EndTick = savedLane.EndTick;
+                    lane.PausedAtTick = savedLane.PausedAtTick;
                 }
-                player.TrainingStartTick = saved.TrainingStartTick;
-                player.TrainingEndTick = saved.TrainingEndTick;
-                player.TrainingPausedAtTick = saved.TrainingPausedAtTick;
                 player.NextTrainingOrderId = saved.NextTrainingOrderId;
                 ValidateTrainingTimer(world, player);
                 world.Players.Add(player);
@@ -495,7 +508,7 @@ namespace ElementalLegion.Shared.Sim
             }
             foreach (PlayerState player in world.Players)
             {
-                Check(player.Population + player.TrainingQueue.Count <= player.PopulationCap, "예약 인구");
+                Check(player.Population + player.TrainingCount <= player.PopulationCap, "예약 인구");
                 Check(TrainingSystem.GarrisonSlotsUsed(world, player) <= rules.GarrisonCap(player.BaseLevel), "수비대 예약 인구");
             }
         }
@@ -610,16 +623,19 @@ namespace ElementalLegion.Shared.Sim
 
         internal static void ValidateTrainingTimer(WorldState world, PlayerState player)
         {
-            bool paused = player.TrainingPausedAtTick >= 0;
-            long at = paused ? player.TrainingPausedAtTick : world.Tick;
-            Check(player.TrainingPausedAtTick >= -1 && at <= world.Tick &&
-                (paused ? player.GhostEndTick != 0 : player.GhostEndTick == 0 || player.TrainingQueue.Count == 0), "양성 정지 상태");
-            Check(player.TrainingQueue.Count == 0
-                ? player.TrainingStartTick == 0 && player.TrainingEndTick == 0 && !paused
-                : player.TrainingStartTick >= 0 && player.TrainingStartTick <= at && player.TrainingEndTick > at &&
-                    player.TrainingEndTick - player.TrainingStartTick ==
-                        (long)Math.Ceiling(world.Rules.TrainingSeconds(player.TrainingElement, player.MainElement) * world.Rules.TickRate),
-                "양성 타이머");
+            foreach (TrainingLane lane in player.TrainingLanes)
+            {
+                bool paused = lane.PausedAtTick >= 0;
+                long at = paused ? lane.PausedAtTick : world.Tick;
+                Check(lane.PausedAtTick >= -1 && at <= world.Tick &&
+                    (paused ? player.GhostEndTick != 0 : player.GhostEndTick == 0 || lane.Queue.Count == 0), "양성 정지 상태");
+                Check(lane.Queue.Count == 0
+                    ? lane.StartTick == 0 && lane.EndTick == 0 && !paused
+                    : lane.StartTick >= 0 && lane.StartTick <= at && lane.EndTick > at &&
+                        lane.EndTick - lane.StartTick ==
+                            (long)Math.Ceiling(world.Rules.TrainingSeconds(lane.Element, player.MainElement) * world.Rules.TickRate),
+                    "양성 타이머");
+            }
         }
 
         private static SquadData[] CaptureSquads(PlayerState player)
@@ -711,12 +727,20 @@ namespace ElementalLegion.Shared.Sim
             public Vector2 BasePosition, LegionPosition, Heading;
             public long Cores, GhostEndTick, Trained, Converted, GarrisonArrivals;
             public JourneyData JourneyTotal, JourneyAcknowledged;
-            public long TrainingStartTick, TrainingEndTick, TrainingPausedAtTick, NextDefenseAlarmTick;
+            public long NextDefenseAlarmTick;
             public ulong NextTrainingOrderId;
             public byte[] Explored;
-            public TrainingData[] Training;
+            // 스키마 6부터 응집로(0)·점화로(1)의 대기열과 타이머를 따로 저장한다.
+            public TrainingLaneData[] TrainingLanes;
             public byte FocusAnchor;
             public SquadData[] Squads;
+        }
+
+        [JsonObject(ItemRequired = Required.Always)]
+        private sealed class TrainingLaneData
+        {
+            public TrainingData[] Orders;
+            public long StartTick, EndTick, PausedAtTick;
         }
 
         [JsonObject(ItemRequired = Required.Always)]

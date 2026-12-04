@@ -194,7 +194,7 @@ public sealed class SquadProtocolTests
         using var rejected=new GameplayReplica(rules);
         for(int part=0;part<sender.ChunkCount;part++)
         {
-            sender.WriteChunk(writer,part);byte[] invalid=writer.CopyData();if(part==0)invalid[GameplayCodec.HeaderBytes+100]=5;
+            sender.WriteChunk(writer,part);byte[] invalid=writer.CopyData();if(part==0)invalid[GameplayCodec.HeaderBytes+120]=5;
             rejected.TryAccept(new NetDataReader(invalid),0);
         }
         Assert.Equal(-1,rejected.State.Tick);Assert.True(rejected.Overflowed);

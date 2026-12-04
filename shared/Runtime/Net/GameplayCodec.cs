@@ -15,7 +15,7 @@ namespace ElementalLegion.Shared.Net
         public const int JourneyBytes=120;
         private const int EvacuationBytes = sizeof(long) * 3 + sizeof(byte);
         private const int SquadCombatBytes = 4 * sizeof(long);
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=356+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=376+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -27,7 +27,8 @@ namespace ElementalLegion.Shared.Net
             writer.Reset();PutPoint(writer,view.BasePosition);writer.Put(view.MainElement);writer.Put(view.BaseLevel);writer.Put(view.CoreBalance);
             writer.Put(view.Population);writer.Put(view.ReservedPopulation);writer.Put(view.PopulationCap);writer.Put(view.GarrisonCount);
             writer.Put(view.RallyingCount);
-            writer.Put(view.TrainingElement);writer.Put(view.TrainingStartTick);writer.Put(view.TrainingEndTick);writer.Put(view.TrainedCount);writer.Put(view.ConvertedCount);
+            foreach(TrainingLaneView lane in view.TrainingLanes){writer.Put(lane.Element);writer.Put(lane.StartTick);writer.Put(lane.EndTick);}
+            writer.Put(view.TrainedCount);writer.Put(view.ConvertedCount);
             writer.Put(view.GarrisonArrivals);
             writer.Put(view.OwnBuildingCount); writer.Put(view.BattleWins);
             writer.Put(view.FocusAnchor);
@@ -42,7 +43,7 @@ namespace ElementalLegion.Shared.Net
             writer.Put(view.RecallSquad);writer.Put(view.RecallEndTick);writer.Put(view.RecallReadyTick);
             writer.Put((ushort)view.RecallArrivalSlots.Count);
             foreach(Vector2 slot in view.RecallArrivalSlots)PutPoint(writer,slot);
-            writer.Put(view.TrainingTargetSquad);
+            foreach(TrainingLaneView lane in view.TrainingLanes)writer.Put(lane.TargetSquad);
             if(view.TrainingQueue.Count>Protocol.MaxUnits)throw new ReplicationOverflowException();
             writer.Put((ushort)view.TrainingQueue.Count);
             foreach (TrainingOrderView order in view.TrainingQueue)
@@ -151,7 +152,9 @@ namespace ElementalLegion.Shared.Net
             frame.Population=reader.GetInt();frame.ReservedPopulation=reader.GetInt();frame.PopulationCap=reader.GetInt();frame.GarrisonCount=reader.GetInt();
             frame.RallyingCount = reader.GetInt();
             if (frame.RallyingCount < 0 || frame.RallyingCount > frame.GarrisonCount) return false;
-            frame.TrainingElement=reader.GetInt();frame.TrainingStartTick=reader.GetLong();frame.TrainingEndTick=reader.GetLong();frame.TrainedCount=reader.GetLong();frame.ConvertedCount=reader.GetLong();
+            Span<int> laneElements=stackalloc int[2];Span<long> laneStarts=stackalloc long[2],laneEnds=stackalloc long[2];
+            for(int lane=0;lane<2;lane++){laneElements[lane]=reader.GetInt();laneStarts[lane]=reader.GetLong();laneEnds[lane]=reader.GetLong();}
+            frame.TrainedCount=reader.GetLong();frame.ConvertedCount=reader.GetLong();
             frame.GarrisonArrivals = reader.GetLong();
             frame.OwnBuildingCount = reader.GetInt();
             frame.BattleWins = reader.GetLong();
@@ -175,7 +178,7 @@ namespace ElementalLegion.Shared.Net
             frame.RecallSlotCount=reader.GetUShort();
             if(frame.RecallSquad>3||frame.RecallReadyTick<0||frame.RecallReadyTick>tick+rules.RecallCooldownTicks||
                 (frame.RecallSquad==0?frame.RecallEndTick!=0:frame.RecallEndTick<=tick||frame.RecallEndTick>tick+rules.RecallCastTicks||frame.RecallReadyTick>tick)||
-                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+3+JourneyBytes+EvacuationBytes+rules.Elements.Count*4+28)return false;
+                frame.RecallSlotCount!=rules.RecallReservedSlotCount||reader.AvailableBytes<frame.RecallSlotCount*8+4+JourneyBytes+EvacuationBytes+rules.Elements.Count*4+28)return false;
             float clearance=rules.BaseRadius+rules.MinimumSeparation*0.5f;
             for(int index=0;index<frame.RecallSlotCount;index++)
             {
@@ -185,34 +188,47 @@ namespace ElementalLegion.Shared.Net
                     if(Vector2.DistanceSquared(slot,frame.RecallSlotBuffer[prior])<rules.MinimumSeparation*rules.MinimumSeparation)return false;
                 frame.RecallSlotBuffer[index]=slot;
             }
-            frame.TrainingTargetSquad=reader.GetByte();
+            int active=0;
+            Span<int> queueReservations=stackalloc int[4];queueReservations.Clear();
+            for(int lane=0;lane<2;lane++)
+            {
+                int element=laneElements[lane];byte target=reader.GetByte();
+                // 시설별 양성은 그 시설의 원소 계열만 받고, 비어 있으면 목적지와 시각이 모두 0이다.
+                if(element<-1||element>=rules.Elements.Count||element>=0&&(int)rules.Elements[element].Group!=lane||
+                    (element>=0 ? target<1||target>4||laneStarts[lane]<0||laneStarts[lane]>tick||laneEnds[lane]<tick
+                        : target!=0||laneStarts[lane]!=0||laneEnds[lane]!=0))return false;
+                frame.TrainingLaneBuffer[lane]=element<0?TrainingLaneView.Idle:new TrainingLaneView(element,target,laneStarts[lane],laneEnds[lane]);
+                if(element>=0){active++;queueReservations[target-1]++;}
+            }
             int waiting=reader.GetUShort();
             if (frame.GarrisonArrivals < 0 || frame.OwnBuildingCount < 0 || frame.OwnBuildingCount > MaxBuildings ||
                 frame.BattleWins < 0 || frame.BattleWins > int.MaxValue) return false;
             if(!ValidPoint(frame.BasePosition,rules)||!rules.StartingElements.Contains(frame.MainElement)||frame.BaseLevel<1||frame.BaseLevel>rules.MaxBaseLevel||frame.CoreBalance<0||frame.Population<0||frame.Population>rules.MaxPopulation||(!allowOverPopulationCap&&frame.PopulationCap<frame.Population)||frame.PopulationCap>rules.MaxPopulation||frame.GarrisonCount<0||frame.GarrisonCount>frame.Population||frame.TrainedCount<0||frame.ConvertedCount<0||frame.TrainedCount>long.MaxValue-frame.ConvertedCount)return false;
-            if (frame.TrainingElement < -1 || frame.TrainingElement >= rules.Elements.Count || frame.ReservedPopulation < 0 ||
+            if (frame.ReservedPopulation < 0 ||
                 // 상한 초과 인구는 싱글플레이 치트 경로에서만 허용하고, 그때도 예약은 플레이어 최대 인구 이하로 제한한다.
                 (allowOverPopulationCap && frame.Population > frame.PopulationCap ? frame.ReservedPopulation > rules.MaxPopulation
                     : frame.ReservedPopulation > frame.PopulationCap - frame.Population) ||
-                waiting>rules.MaxPopulation||(frame.TrainingElement<0&&waiting!=0)||
-                waiting+(frame.TrainingElement>=0?1:0)>frame.ReservedPopulation||
-                (frame.TrainingElement>=0 ? frame.TrainingTargetSquad<1||frame.TrainingTargetSquad>4 : frame.TrainingTargetSquad!=0)) return false;
-            if(frame.TrainingElement>=0 ? frame.TrainingStartTick<0||frame.TrainingStartTick>tick||frame.TrainingEndTick<tick : frame.TrainingStartTick!=0||frame.TrainingEndTick!=0)return false;
+                waiting>rules.MaxPopulation||waiting+active>frame.ReservedPopulation) return false;
             if(frame.SquadBuffer[3].JoinedCount+frame.SquadBuffer[3].ReservedPopulation>rules.GarrisonCap(frame.BaseLevel))return false;
             // 공용 이동속도 단계도 원시핵 레벨 잠금을 지켜야 한다.
             if(frame.MoveSpeedRank>GameRules.MaxFacilityUpgradeRank||frame.MoveSpeedRank!=0&&GameRules.FacilityUpgradeRequiredLevel(frame.MoveSpeedRank)>frame.BaseLevel)return false;
             int available = reader.AvailableBytes - JourneyBytes - EvacuationBytes - rules.Elements.Count * 4 - 28;
             if (available < 0 || waiting > available / TrainingOrderBytes) return false;
             frame.TrainingQueueBuffer.Clear();
-            Span<int> queueReservations=stackalloc int[4];queueReservations.Clear();
-            if(frame.TrainingElement>=0)queueReservations[frame.TrainingTargetSquad-1]++;
             ulong previousOrder = 0;
+            int previousLane = 0;
             for (int index = 0; index < waiting; index++)
             {
                 ulong orderId = reader.GetULong();
                 int element = reader.GetByte();
                 byte target=reader.GetByte();
-                if (orderId <= previousOrder || element >= rules.Elements.Count||target<1||target>4) return false;
+                if (element >= rules.Elements.Count||target<1||target>4) return false;
+                // 대기 주문은 응집로 대기열 다음에 점화로 대기열 순서이고, 시설 안에서만 번호가 오름차순이다.
+                int lane = (int)rules.Elements[element].Group;
+                if (lane < previousLane || !frame.TrainingLaneBuffer[lane].Active) return false;
+                if (lane != previousLane) previousOrder = 0;
+                if (orderId <= previousOrder) return false;
+                previousLane = lane;
                 queueReservations[target-1]++;
                 frame.TrainingQueueBuffer.Add(new TrainingOrderView(orderId, element,target));
                 previousOrder = orderId;

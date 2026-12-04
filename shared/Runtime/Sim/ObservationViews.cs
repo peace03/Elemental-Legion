@@ -95,6 +95,19 @@ namespace ElementalLegion.Shared.Sim
         public TrainingOrderView(ulong id, int element, byte targetSquad = 4) { Id = id; Element = element; TargetSquad = targetSquad; }
     }
 
+    /// <summary>양성소 하나(색인은 ElementGroup)에서 지금 양성 중인 원소와 진행 시각이다. 비어 있으면 Element가 -1이다.</summary>
+    public readonly struct TrainingLaneView
+    {
+        public static readonly TrainingLaneView Idle = new TrainingLaneView(-1, 0, 0, 0);
+        public int Element { get; }
+        public byte TargetSquad { get; }
+        public long StartTick { get; }
+        public long EndTick { get; }
+        public bool Active => Element >= 0;
+        public TrainingLaneView(int element, byte targetSquad, long startTick, long endTick)
+        { Element = element; TargetSquad = targetSquad; StartTick = startTick; EndTick = endTick; }
+    }
+
     /// <summary>모든 접속자에게 공개하는 닉네임, 플레이어 ID, 종합 점수와 소유 색이다.</summary>
     public readonly struct PlayerStanding
     {

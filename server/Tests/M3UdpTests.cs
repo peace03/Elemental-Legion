@@ -25,9 +25,9 @@ public sealed class M3UdpTests
         Assert.Equal(fire, first.Gameplay.State.MainElement);
         long initialCores = first.Gameplay.State.CoreBalance;
         first.SendTrain(1,target);first.SendRally(2);
-        Pump(()=>first.Gameplay.State.TrainingElement==target,host,first,second);
+        Pump(()=>first.Gameplay.State.TrainingLanes[(int)rules.Elements[target].Group].Element==target,host,first,second);
         Assert.Equal(initialCores - cost, first.Gameplay.State.CoreBalance);
-        Assert.Equal(-1,second.Gameplay.State.TrainingElement);
+        Assert.False(second.Gameplay.State.IsTraining);
         Pump(()=>first.Gameplay.State.TrainedCount==1,host,first,second);
         Assert.Equal(0,second.Gameplay.State.TrainedCount);Assert.Equal(1,host.GetGameplayReport(first.PlayerId).Trained);
         Assert.Equal(1, first.Gameplay.State.WaitingGarrisonCount);
