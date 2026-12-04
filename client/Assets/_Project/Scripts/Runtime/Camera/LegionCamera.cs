@@ -57,6 +57,8 @@ namespace ElementalLegion.Client.Camera
         private float formationSize, followBlendAt = -1;
         private bool showingFormation;
         internal UnityEngine.Camera View => view;
+        /// <summary>설정 화면에서 고른 가장자리 스크롤 속도 배율. 0은 끔.</summary>
+        internal float EdgeScrollScale { get; set; } = 1;
         internal float OpeningApproachEnd => OpeningApproachStart + Mathf.Clamp(openingApproachSeconds, .6f, 1.75f);
         internal float OpeningApproachProgress(float seconds) => Mathf.InverseLerp(OpeningApproachStart, OpeningApproachEnd, seconds);
 
@@ -127,11 +129,11 @@ namespace ElementalLegion.Client.Camera
                 waitForEdgeExit = false;
                 return;
             }
-            if (overUi || waitForEdgeExit || seconds <= 0) return;
+            if (overUi || waitForEdgeExit || seconds <= 0 || EdgeScrollScale <= 0) return;
             followBlendAt = -1;
 
             // 미니맵으로 화면을 옮길 때와 같은 보기 위치를 사용해 커서를 떼도 그 위치를 유지한다.
-            Vector2 movement = direction.normalized * (edgeScrollSpeed * seconds);
+            Vector2 movement = direction.normalized * (edgeScrollSpeed * EdgeScrollScale * seconds);
             Vector3 center = inspectionCenter ?? (transform.position - placedOffset);
             inspectionCenter = ClampToMap(center + new Vector3(movement.x, 0, movement.y));
         }

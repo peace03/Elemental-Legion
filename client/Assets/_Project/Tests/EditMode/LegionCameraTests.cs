@@ -501,6 +501,14 @@ namespace ElementalLegion.Client.Tests
                 Move(inside, .25f);
                 Move(right, .25f);
                 AssertCenter(camera, selected + new WorldPoint(45, 0));
+
+                // 설정 배율: 절반이면 이동량도 절반, 0은 끔.
+                camera.EdgeScrollScale = .5f;
+                Move(right, .25f);
+                AssertCenter(camera, selected + new WorldPoint(67.5f, 0));
+                camera.EdgeScrollScale = 0;
+                Move(right, .25f);
+                AssertCenter(camera, selected + new WorldPoint(67.5f, 0));
             }
             finally
             {

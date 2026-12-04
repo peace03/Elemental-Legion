@@ -13,6 +13,9 @@ namespace ElementalLegion.Client.UI
         internal static readonly int[] FrameLimits = { 60, 120, 144, -1 };
         internal readonly float[] Volume = { 0.7f, 0.7f, 0.5f, 0.7f, 0.7f };
         internal readonly bool[] Muted = new bool[5];
+        internal const float MaxEdgeScroll = 2f;
+        /// <summary>화면 가장자리 스크롤 속도 배율. 0은 끔.</summary>
+        internal float EdgeScroll = 1f;
         internal DisplayOptions Display;
         internal string Nickname { get; private set; } = LoadNickname();
 
@@ -46,6 +49,8 @@ namespace ElementalLegion.Client.UI
                 if (!float.IsNaN(value) && !float.IsInfinity(value)) Volume[index] = Mathf.Clamp01(value);
                 Muted[index] = PlayerPrefs.GetInt(Prefix + "Muted" + index, Muted[fallback] ? 1 : 0) == 1;
             }
+            float edgeScroll = PlayerPrefs.GetFloat(Prefix + "EdgeScroll", EdgeScroll);
+            if (!float.IsNaN(edgeScroll)) EdgeScroll = Mathf.Clamp(edgeScroll, 0, MaxEdgeScroll);
             Vector2Int resolution = new Vector2Int(PlayerPrefs.GetInt(Prefix + "Width"), PlayerPrefs.GetInt(Prefix + "Height"));
             if (!Resolutions().Contains(resolution)) resolution = new Vector2Int(Screen.width, Screen.height);
             Display = new DisplayOptions
@@ -92,6 +97,7 @@ namespace ElementalLegion.Client.UI
                 PlayerPrefs.SetFloat(Prefix + "Volume" + index, Volume[index]);
                 PlayerPrefs.SetInt(Prefix + "Muted" + index, Muted[index] ? 1 : 0);
             }
+            PlayerPrefs.SetFloat(Prefix + "EdgeScroll", EdgeScroll);
             PlayerPrefs.SetInt(Prefix + "Width", Display.Resolution.x);
             PlayerPrefs.SetInt(Prefix + "Height", Display.Resolution.y);
             PlayerPrefs.SetInt(Prefix + "Fullscreen", Display.Fullscreen ? 1 : 0);
