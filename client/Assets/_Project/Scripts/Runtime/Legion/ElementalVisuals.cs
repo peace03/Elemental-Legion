@@ -38,7 +38,6 @@ namespace ElementalLegion.Client.Legion
         [SerializeField,Range(0,1),Tooltip("건설 중인 시설의 불투명도입니다.")] private float unfinishedOpacity=0.48f;
         [SerializeField,Min(0.1f),Tooltip("타워 받침과 원소 장식을 합친 높이(m)입니다.")] private float towerHeight=4f;
         [SerializeField, Range(.1f, 2), Tooltip("현재 관측 중인 전향 후보 결정의 표시 크기(m)입니다.")] private float candidateSize = .7f;
-        [SerializeField, Range(.2f, 2f), Tooltip("전장 바닥에 떨어진 원소핵의 표시 크기(m)입니다.")] private float coreSize = .8f;
         private const int GhostUnits=20, GhostBuildings=34, GhostRings=35, Domes=36, Projectiles=37;
         private const int StatusIce=OwnershipStart+OwnershipKinds*(PlayerPalette.Count+1),StatusShield=StatusIce+1;
         private static readonly int Opacity=Shader.PropertyToID("_Opacity"), ElementStyle=Shader.PropertyToID("_Element");
@@ -138,7 +137,7 @@ namespace ElementalLegion.Client.Legion
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
             audioElements = rules.Elements;
-            coreTickSeconds = (float)rules.DeltaTime;
+            InitializeCores((float)rules.DeltaTime);
             InitializeQuantumRecall(rules);
             InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
             waterIndex=rules.ElementIndex("water");fireIndex=rules.ElementIndex("fire");smokeIndex=rules.ElementIndex("smoke");windIndex=rules.ElementIndex("wind");earthIndex=rules.ElementIndex("earth");decayIndex=rules.ElementIndex("decay");magnetismIndex=rules.ElementIndex("magnetism");
@@ -355,7 +354,7 @@ namespace ElementalLegion.Client.Legion
             {
                 foreach (BuildingView building in observation.Buildings)
                     RenderBuilding(building, seconds);
-                RenderCores(observation);
+                RenderCores(observation, tick);
                 foreach (ConversionCandidateView candidate in observation.Candidates)
                 {
                     if (candidate.EndTick <= observation.Tick) continue;
@@ -379,7 +378,6 @@ namespace ElementalLegion.Client.Legion
             // 전체 얼음·자기장 본체를 재사용하면 한 유닛이 여러 원소처럼 보인다.
             DrawBatch(domeMesh,statusShell,StatusIce,frozenShellProperties);
             DrawBatch(domeMesh,statusShell,StatusShield);
-            DrawBatch(crystal,profiles[lightIndex].Body,17);
             DrawBatch(crystal, profiles[crystalIndex].Body, Candidates, unfinishedProperties);
             DrawOwnership();
             UpdateSquadBadgeAnchors(owner);

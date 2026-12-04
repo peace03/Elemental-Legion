@@ -61,6 +61,7 @@ namespace ElementalLegion.Client.Editor
                 var audio=root.GetComponent<CombatAudio>()??root.AddComponent<CombatAudio>();var visuals=root.GetComponent<ElementalVisuals>()??root.AddComponent<ElementalVisuals>();
                 SetArray(audio,"clips",new[]{"impactMetal_light_000","impactSoft_medium_000","impactBell_heavy_000","impactMining_000","impactGlass_light_000","impactWood_light_000","impactGeneric_light_000"}.Select(name=>AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/ThirdParty/Kenney/ImpactSounds/Audio/"+name+".ogg")).ToArray());
                 SetArray(visuals,"profiles",art);SetArray(visuals,"ownership",ownership);SetArray(visuals,"reactions",reactions);Set(visuals,"ring",ring);Set(visuals,"crystal",rock);Set(visuals,"domeMesh",sphere);Set(visuals,"audioPool",audio);
+                SetCoreArt(visuals);
                 Set(visuals,"statusShell",AssetDatabase.LoadAssetAtPath<Material>(ElementStatusArtSetup.MaterialPath));
                 Set(visuals,"targetCamera",root.GetComponentInChildren<UnityEngine.Camera>(true));
                 Set(visuals,"gameData",AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json"));Set(visuals,"healthBar",PrimitiveMesh(PrimitiveType.Cube,"UnitHealthBar"));
@@ -169,6 +170,15 @@ namespace ElementalLegion.Client.Editor
             for(int index=0;index<indices.Length;index+=3){int swap=indices[index+1];indices[index+1]=indices[index+2];indices[index+2]=swap;}
             mesh.Clear();mesh.vertices=vertices;mesh.triangles=indices;mesh.uv=vertices.Select(vertex=>new Vector2(vertex.x*0.5f+0.5f,vertex.z*0.5f+0.5f)).ToArray();mesh.RecalculateNormals();mesh.RecalculateBounds();if(create)AssetDatabase.CreateAsset(mesh,path);else EditorUtility.SetDirty(mesh);return mesh;
         }
+        private static void SetCoreArt(ElementalVisuals visuals)
+        {
+            Set(visuals, "coreRingMesh", AssetDatabase.LoadAssetAtPath<Mesh>("Assets/_Project/Art/Cores/CoreRing.asset"));
+            Set(visuals, "coreQuad", Resources.GetBuiltinResource<Mesh>("Quad.fbx"));
+            Set(visuals, "coreRingMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreRing.mat"));
+            Set(visuals, "coreLightMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreLight.mat"));
+            Set(visuals, "coreHaloMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreHalo.mat"));
+        }
+
         private static void SetArray(UnityEngine.Object target,string field,UnityEngine.Object[] values){var serialized=new SerializedObject(target);var property=serialized.FindProperty(field);property.arraySize=values.Length;for(int index=0;index<values.Length;index++)property.GetArrayElementAtIndex(index).objectReferenceValue=values[index];serialized.ApplyModifiedPropertiesWithoutUndo();}
         private static void Set(UnityEngine.Object target,string field,UnityEngine.Object value){var serialized=new SerializedObject(target);serialized.FindProperty(field).objectReferenceValue=value;serialized.ApplyModifiedPropertiesWithoutUndo();}
         private static void Set(UnityEngine.Object target,string field,string value){var serialized=new SerializedObject(target);serialized.FindProperty(field).stringValue=value;serialized.ApplyModifiedPropertiesWithoutUndo();}
