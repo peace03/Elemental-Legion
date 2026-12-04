@@ -12,6 +12,7 @@
       "baseLevels[4:]",
       "population.max",
       "facilityUpgrades",
+      "facilityUpgrades.forgeMoveSpeed",
       "legion.squads.fieldCount",
       "legion.garrisonRadius",
       "training.maxBatchCount",
@@ -248,6 +249,10 @@
     "forge_energy": {
       "a": [{ "cost": 30, "effect": 20 }, { "cost": 45, "effect": 30 }, { "cost": 65, "effect": 40 }, { "cost": 85, "effect": 50 }],
       "b": [{ "cost": 35, "effect": 15 }, { "cost": 50, "effect": 20 }, { "cost": 70, "effect": 25 }, { "cost": 95, "effect": 30 }]
+    },
+    "forgeMoveSpeed": {
+      "_comment": "응집로·점화로 어디서 사도 오르는 플레이어 공용 분대 이동속도 단계다. effect는 기본 이동속도에 더하는 정수 퍼센트이며 임시값이다. 비용은 응집로 할인(a)과 같다.",
+      "c": [{ "cost": 20, "effect": 5 }, { "cost": 30, "effect": 10 }, { "cost": 45, "effect": 15 }, { "cost": 60, "effect": 20 }]
     }
   },
 

@@ -154,6 +154,8 @@ namespace ElementalLegion.Shared.Sim
         internal Vector2 Heading { get => Squads[0].Heading; set => Squads[0].Heading = value; }
         internal bool FormationDirty { get => Squads[0].FormationDirty; set { foreach (var squad in Squads) squad.FormationDirty = value; } }
         internal bool NatureForge, EnergyForge;
+        // 응집로·점화로에서 산 공용 분대 이동속도 단계다. 체력이 남은 양성소가 하나도 없으면 0으로 돌아간다.
+        internal byte MoveSpeedRank;
         internal bool BaseDestroyed;
         internal int BuildingCount, BattleWins;
         internal readonly List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)> TrainingQueue =

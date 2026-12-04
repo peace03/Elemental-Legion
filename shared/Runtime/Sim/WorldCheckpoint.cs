@@ -78,7 +78,7 @@ namespace ElementalLegion.Shared.Sim
                     NextDefenseAlarmTick = player.NextDefenseAlarmTick,
                     RaidWarningEndTick = player.RaidWarningEndTick, SiegeEndTick = player.SiegeEndTick,
                     EvacuationEndTick = player.EvacuationEndTick, EvacuationSequence = player.EvacuationSequence,
-                    EvacuationUsed = player.EvacuationUsed,
+                    EvacuationUsed = player.EvacuationUsed, MoveSpeedRank = player.MoveSpeedRank,
                     FocusAnchor = player.FocusAnchor, Squads = CaptureSquads(player),
                     RecallSquad = player.RecallSquad, RecallEndTick = player.RecallEndTick, RecallReadyTick = player.RecallReadyTick,
                     RecallSequence = player.RecallSequence, RecallArrivalSlots = CopyRecallSlots(player)
@@ -276,8 +276,11 @@ namespace ElementalLegion.Shared.Sim
                     RaidWarningEndTick = saved.RaidWarningEndTick, SiegeEndTick = saved.SiegeEndTick,
                     EvacuationEndTick = saved.EvacuationEndTick, EvacuationSequence = saved.EvacuationSequence,
                     EvacuationUsed = saved.EvacuationUsed,
+                    MoveSpeedRank = saved.MoveSpeedRank,
                     PopulationCap = rules.PopulationCap(saved.BaseLevel), Vision = new VisionGrid(rules.MapSize, rules.CellSize)
                 };
+                Check(saved.MoveSpeedRank == 0 || saved.MoveSpeedRank <= GameRules.MaxFacilityUpgradeRank &&
+                    GameRules.FacilityUpgradeRequiredLevel(saved.MoveSpeedRank) <= saved.BaseLevel, "공용 이동속도 단계");
                 RestoreSquads(world, player, saved);
                 Check(player.Vision.TryRestoreExplored(saved.Explored), "탐색 비트맵");
                 Check(saved.Training != null && saved.Training.Length <= player.PopulationCap && saved.NextTrainingOrderId > 0,
@@ -402,6 +405,8 @@ namespace ElementalLegion.Shared.Sim
                 previous = saved.Id;
             }
             Check(bases.Count == Players.Length, "본진 수");
+            foreach (PlayerState player in world.Players)
+                Check(player.MoveSpeedRank == 0 || ConstructionSystem.HasMoveSpeedForge(world, player), "이동속도를 유지할 양성소");
         }
 
         private void RestoreUnits(WorldState world)
@@ -699,6 +704,8 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long RaidWarningEndTick, SiegeEndTick, EvacuationEndTick;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int EvacuationSite { get; private set; }
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool EvacuationUsed;
+            // 스키마 6에서 추가한 공용 이동속도 단계다. 0이면 기록하지 않아 스키마 5 이관 결과와 같은 모양을 유지한다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public byte MoveSpeedRank;
             public string Nickname;
             public int Id, Slot, MainElement, BaseLevel, BattleWins;
             public Vector2 BasePosition, LegionPosition, Heading;

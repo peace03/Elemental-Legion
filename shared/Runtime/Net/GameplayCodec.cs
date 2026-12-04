@@ -15,7 +15,7 @@ namespace ElementalLegion.Shared.Net
         public const int JourneyBytes=120;
         private const int EvacuationBytes = sizeof(long) * 3 + sizeof(byte);
         private const int SquadCombatBytes = 4 * sizeof(long);
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=355+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=356+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -31,6 +31,7 @@ namespace ElementalLegion.Shared.Net
             writer.Put(view.GarrisonArrivals);
             writer.Put(view.OwnBuildingCount); writer.Put(view.BattleWins);
             writer.Put(view.FocusAnchor);
+            writer.Put(view.MoveSpeedRank);
             foreach(SquadView squad in view.Squads)
             {
                 writer.Put(squad.Id);PutPoint(writer,squad.Position);PutPoint(writer,squad.Direction);
@@ -155,6 +156,7 @@ namespace ElementalLegion.Shared.Net
             frame.OwnBuildingCount = reader.GetInt();
             frame.BattleWins = reader.GetLong();
             frame.FocusAnchor=reader.GetByte();if(frame.FocusAnchor<1||frame.FocusAnchor>4)return false;
+            frame.MoveSpeedRank=reader.GetByte();
             int squadPopulation=0,squadReservations=0;
             for(int index=0;index<4;index++)
             {
@@ -197,6 +199,8 @@ namespace ElementalLegion.Shared.Net
                 (frame.TrainingElement>=0 ? frame.TrainingTargetSquad<1||frame.TrainingTargetSquad>4 : frame.TrainingTargetSquad!=0)) return false;
             if(frame.TrainingElement>=0 ? frame.TrainingStartTick<0||frame.TrainingStartTick>tick||frame.TrainingEndTick<tick : frame.TrainingStartTick!=0||frame.TrainingEndTick!=0)return false;
             if(frame.SquadBuffer[3].JoinedCount+frame.SquadBuffer[3].ReservedPopulation>rules.GarrisonCap(frame.BaseLevel))return false;
+            // 공용 이동속도 단계도 원시핵 레벨 잠금을 지켜야 한다.
+            if(frame.MoveSpeedRank>GameRules.MaxFacilityUpgradeRank||frame.MoveSpeedRank!=0&&GameRules.FacilityUpgradeRequiredLevel(frame.MoveSpeedRank)>frame.BaseLevel)return false;
             int available = reader.AvailableBytes - JourneyBytes - EvacuationBytes - rules.Elements.Count * 4 - 28;
             if (available < 0 || waiting > available / TrainingOrderBytes) return false;
             frame.TrainingQueueBuffer.Clear();

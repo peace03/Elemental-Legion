@@ -75,6 +75,8 @@ namespace ElementalLegion.Shared.Sim
         internal readonly SquadView[] SquadBuffer = new SquadView[4];
         public ReadOnlyCollection<SquadView> Squads { get; }
         public byte FocusAnchor { get; internal set; } = 1;
+        /// <summary>응집로·점화로에서 산 공용 분대 이동속도 단계(0~4)다.</summary>
+        public byte MoveSpeedRank { get; internal set; }
         public byte RecallSquad { get; internal set; }
         public long RecallEndTick { get; internal set; }
         public long RecallReadyTick { get; internal set; }

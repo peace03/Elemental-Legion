@@ -10,9 +10,11 @@ namespace ElementalLegion.Shared.Sim
     {
         internal static void MoveLegions(WorldState world)
         {
-            float distance = world.Rules.LegionSpeed * (float)world.Rules.DeltaTime;
+            float baseDistance = world.Rules.LegionSpeed * (float)world.Rules.DeltaTime;
             foreach (PlayerState player in world.Players)
             {
+                // 양성소에서 산 공용 이동속도는 이 플레이어의 모든 분대 중심(수비대 포함)에 적용한다.
+                float distance = baseDistance * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
                 foreach (SquadState squad in player.Squads)
                 {
                     if (player.GhostEndTick != 0) continue;
@@ -106,14 +108,17 @@ namespace ElementalLegion.Shared.Sim
             {
                 if (unit.OwnerId < 0 || unit.Health <= 0) continue;
                 unit.MoveStart = unit.Position;
-                unit.MoveStep = step;
                 PlayerState player = world.PlayerById[unit.OwnerId];
+                unit.MoveStep = step * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
                 player.OwnedUnits.Add(unit);
                 if (!unit.IsReinforcing && unit.SquadId >= 1 && unit.SquadId <= 4) player.Squads[unit.SquadId - 1].Units.Add(unit);
             }
             foreach (PlayerState player in world.Players)
             {
                 if (player.GhostEndTick != 0) continue;
+                // 소유 유닛의 기본·복귀 걸음에 공용 이동속도를 곱한다. 중립 걸음은 기본 속도를 유지한다.
+                float speed = world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
+                float playerStep = step * speed, playerCatchUpStep = catchUpStep * speed, playerStepSquared = stepSquared * speed * speed;
                 foreach (SquadState squad in player.Squads)
                 {
                     if (squad.FormationDirty)
@@ -158,7 +163,7 @@ namespace ElementalLegion.Shared.Sim
                             float range = world.Rules.Elements[unit.Element].Range * unit.RangeMultiplier;
                             float reach = building.Radius + range;
                             // 경계의 좌표 반올림에 걸리지 않도록 접근할 때 한 걸음 안쪽을 겨냥한다.
-                            float approach = reach - Math.Min(step, range * 0.5f);
+                            float approach = reach - Math.Min(playerStep, range * 0.5f);
                             destination = length > reach ? unit.Position + offset * ((length - approach) / length) : unit.Position;
                         }
                         else pursuing = false;
@@ -172,9 +177,9 @@ namespace ElementalLegion.Shared.Sim
                         else if (unit.CatchingUp || Vector2.DistanceSquared(unit.Position, squad.Position) >= catchUpDistanceSquared)
                         {
                             // 진형 안의 원소는 그대로 두고, 복귀를 시작하면 기본 이동 한 번으로 슬롯에 닿을 때까지 속도를 유지한다.
-                            float remaining = unit.CatchingUp ? stepSquared : slotSpacingSquared;
+                            float remaining = unit.CatchingUp ? playerStepSquared : slotSpacingSquared;
                             unit.CatchingUp = Vector2.DistanceSquared(unit.Position, destination) > remaining;
-                            if (unit.CatchingUp) unit.MoveStep = catchUpStep;
+                            if (unit.CatchingUp) unit.MoveStep = playerCatchUpStep;
                         }
                         MoveTowards(world, unit, destination);
                     }
@@ -192,7 +197,7 @@ namespace ElementalLegion.Shared.Sim
                 PlayerState player = world.PlayerById[unit.OwnerId];
                 unit.Home = unit.Position;
                 if (player.GhostEndTick != 0) continue;
-                unit.MoveStep = rallyStep;
+                unit.MoveStep = rallyStep * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
                 MoveTowards(world, unit, player.Squads[unit.DestinationSquadId - 1].Position);
             }
             foreach (PlayerState player in world.Players)
