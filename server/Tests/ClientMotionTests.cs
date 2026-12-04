@@ -111,6 +111,20 @@ public sealed class ClientMotionTests
     }
 
     [Fact]
+    public void PredictionUsesTheSharedMoveSpeedRankLikeTheServer()
+    {
+        var rules = GameRulesTests.Rules();
+        var prediction = new MovementPrediction(rules);
+        prediction.Reconcile(new LegionPose(10, 1, 0, new Vector2(100), Vector2.Zero));
+        float baseline = prediction.Sample(Vector2.UnitX, rules.DeltaTime).X - 100;
+        Assert.True(baseline > 0);
+        prediction.SetMoveSpeedRank(2);
+        Assert.Equal(baseline * rules.MoveSpeedMultiplier(2), prediction.Sample(Vector2.UnitX, rules.DeltaTime).X - 100, 3);
+        prediction.SetMoveSpeedRank(0);
+        Assert.Equal(baseline, prediction.Sample(Vector2.UnitX, rules.DeltaTime).X - 100, 3);
+    }
+
+    [Fact]
     public void SelectionAndDiscontinuityResetPredictionWithoutOldInputOrDisplayOffset()
     {
         var prediction = new MovementPrediction(GameRulesTests.Rules());

@@ -26,17 +26,19 @@ namespace ElementalLegion.Client.UI
         private UnityEngine.UI.Button demolish;
         private TMP_Text demolitionLabel;
         private Action<int> demolishFacility;
-        // 시설은 갈래마다 버튼 한 줄을 쓰고, 원시핵은 첫 줄만 쓴다.
-        private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[FacilityUpgradeRanks.BranchCount];
-        private readonly TMP_Text[] actionLabels = new TMP_Text[FacilityUpgradeRanks.BranchCount];
+        // 시설은 갈래(A·B, 양성소는 공용 이동속도 C까지)마다 버튼 한 줄을 쓰고, 원시핵은 첫 줄만 쓴다.
+        private const int ActionSlots = 3;
+        private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[ActionSlots];
+        private readonly TMP_Text[] actionLabels = new TMP_Text[ActionSlots];
         private TMP_Text progression, feedback;
         private Action upgradeBase;
         private Action<int, FacilityUpgradeBranch, byte> upgradeFacility;
         private Action reportInsufficientCores;
-        private readonly FacilityUpgradeBranch[] actionBranches = new FacilityUpgradeBranch[FacilityUpgradeRanks.BranchCount];
-        private readonly byte[] actionRanks = new byte[FacilityUpgradeRanks.BranchCount];
-        private readonly bool[] actionLacksCores = new bool[FacilityUpgradeRanks.BranchCount];
+        private readonly FacilityUpgradeBranch[] actionBranches = new FacilityUpgradeBranch[ActionSlots];
+        private readonly byte[] actionRanks = new byte[ActionSlots];
+        private readonly bool[] actionLacksCores = new bool[ActionSlots];
         private FacilityUpgradeRanks lastRanks;
+        private byte lastMoveSpeedRank;
         private int lastBaseLevel, lastProductionSeconds, requestEntity;
         private long lastCoreBalance;
         private bool lastOwned, lastPinned, waiting;
@@ -264,6 +266,7 @@ namespace ElementalLegion.Client.UI
             bool own = !remembered && observation != null && building.OwnerId == observation.PlayerId;
             int level = own ? observation.BaseLevel : 0;
             long cores = own ? observation.CoreBalance : 0;
+            byte moveSpeedRank = own ? observation.MoveSpeedRank : (byte)0;
             int productionSeconds = own && !ghost && building.NextProductionTick > 0
                 ? (int)Math.Min(int.MaxValue, Math.Ceiling(Math.Max(0, building.NextProductionTick - observation.Tick) * rules.DeltaTime)) : -1;
             if (building.Id != lastEntity || building.Kind != lastKind || building.TowerElement != lastElement ||
@@ -271,7 +274,7 @@ namespace ElementalLegion.Client.UI
                 ghost != lastGhost || remembered != lastRemembered || building.IsUnderConstruction != lastUnderConstruction ||
                 building.Abandoned != lastAbandoned ||
                 own != lastOwned || pinned != lastPinned || level != lastBaseLevel || cores != lastCoreBalance ||
-                building.UpgradeRanks != lastRanks || productionSeconds != lastProductionSeconds ||
+                building.UpgradeRanks != lastRanks || moveSpeedRank != lastMoveSpeedRank || productionSeconds != lastProductionSeconds ||
                 !root.gameObject.activeSelf)
             {
                 if (!root.gameObject.activeSelf || building.Id != lastEntity || !own || !pinned) feedback.text = string.Empty;
@@ -295,6 +298,7 @@ namespace ElementalLegion.Client.UI
                 lastBaseLevel = level;
                 lastCoreBalance = cores;
                 lastRanks = building.UpgradeRanks;
+                lastMoveSpeedRank = moveSpeedRank;
                 lastProductionSeconds = productionSeconds;
                 title.text = IsTower(building.Kind) && building.TowerElement >= 0 && building.TowerElement < elements.Length
                     ? $"{Name(building.Kind)}\n<size=14>{elements[building.TowerElement]}</size>" : Name(building.Kind);
@@ -353,7 +357,7 @@ namespace ElementalLegion.Client.UI
                 int cost = rules.UpgradeCost(next);
                 ConfigureAction(0, $"원시핵 Lv{next} 업그레이드 · {cost}핵", operational, cores < cost,
                     cores < cost ? $"핵 {cost - cores}개 부족" : null);
-                actions[1].gameObject.SetActive(false);
+                for (int slot = 1; slot < actions.Length; slot++) actions[slot].gameObject.SetActive(false);
                 return;
             }
             if (!rules.TryGetFacilityUpgrade(building.Kind, FacilityUpgradeBranch.A, 1, out _))
@@ -367,8 +371,14 @@ namespace ElementalLegion.Client.UI
             for (int slot = 0; slot < actions.Length; slot++)
             {
                 FacilityUpgradeBranch branch = FacilityUpgradeRanks.Branch(slot);
-                byte rank = building.UpgradeRanks[branch];
-                if (slot > 0) text.Append('\n');
+                // 데이터에 표가 있는 갈래만 줄을 만들며, 양성소의 공용 이동속도(C)는 플레이어 단계를 쓴다.
+                if (!rules.TryGetFacilityUpgrade(building.Kind, branch, 1, out _))
+                {
+                    actions[slot].gameObject.SetActive(false);
+                    continue;
+                }
+                byte rank = branch == FacilityUpgradeBranch.C ? lastMoveSpeedRank : building.UpgradeRanks[branch];
+                if (text.Length > 0) text.Append('\n');
                 text.Append(BranchName(building.Kind, branch)).Append(' ').Append(rank).Append('/')
                     .Append(GameRules.MaxFacilityUpgradeRank).Append("단계");
                 if (rank > 0) text.Append(" · ").Append(DescribeEffect(building.Kind, branch, rank));
@@ -417,6 +427,7 @@ namespace ElementalLegion.Client.UI
 
         private static string BranchName(BuildingKind kind, FacilityUpgradeBranch branch)
         {
+            if (branch == FacilityUpgradeBranch.C) return "공용 이동속도";
             bool a = branch == FacilityUpgradeBranch.A;
             if (kind == BuildingKind.Collector) return a ? "생성 주기" : "생산량";
             if (IsTower(kind)) return a ? "사거리" : "공격력";
@@ -426,6 +437,7 @@ namespace ElementalLegion.Client.UI
         private string DescribeEffect(BuildingKind kind, FacilityUpgradeBranch branch, int rank)
         {
             if (!rules.TryGetFacilityUpgrade(kind, branch, rank, out FacilityUpgrade upgrade)) return string.Empty;
+            if (branch == FacilityUpgradeBranch.C) return $"분대 이동속도 +{upgrade.Effect:0}%";
             bool a = branch == FacilityUpgradeBranch.A;
             if (kind == BuildingKind.Collector) return a ? $"주기 {upgrade.Effect:0.##}초" : $"수량 {upgrade.Effect:0}핵/회";
             if (IsTower(kind)) return a ? $"사거리 {upgrade.Effect:0.##}m" : $"공격력 ×{upgrade.Effect:0.##}";

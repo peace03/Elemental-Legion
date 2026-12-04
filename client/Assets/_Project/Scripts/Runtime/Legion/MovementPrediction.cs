@@ -25,13 +25,22 @@ namespace ElementalLegion.Client.Legion
         private IReadOnlyList<MapObstacle> terrain = Array.Empty<MapObstacle>();
         private Vector2 basePosition;
         private bool hasBasePosition;
+        // 서버가 보낸 공용 이동속도 단계를 반영한 분대 중심 속도(m/s)다.
+        private float speed;
         public Vector2 Position { get; private set; }
         public Vector2 ConfirmedPosition { get; private set; }
         public int PendingCount => count;
         public bool Ready => lastTick >= 0;
         internal bool FollowsObservation => followsObservation;
 
-        public MovementPrediction(GameRules rules) { this.rules = rules ?? throw new ArgumentNullException(nameof(rules)); }
+        public MovementPrediction(GameRules rules)
+        {
+            this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
+            speed = rules.LegionSpeed;
+        }
+
+        /// <summary>서버가 확인한 공용 이동속도 단계로 예측 속도를 맞춘다. 서버와 같은 배율을 써야 보정이 튀지 않는다.</summary>
+        public void SetMoveSpeedRank(int rank) => speed = rules.LegionSpeed * rules.MoveSpeedMultiplier(rank);
 
         public void SetMapLayout(WorldMapLayout layout) => terrain = layout?.Obstacles ?? Array.Empty<MapObstacle>();
 
@@ -110,7 +119,7 @@ namespace ElementalLegion.Client.Legion
             }
             displayingDirection = direct;
 
-            float frameTravel = rules.LegionSpeed * (float)Math.Max(0, frameSeconds);
+            float frameTravel = speed * (float)Math.Max(0, frameSeconds);
             bool continuing = direct && frameTravel > 0 && lastDisplayed.HasValue;
             Vector2 start = continuing ? lastDisplayed.GetValueOrDefault() : sample;
             float tolerance = 0;
@@ -118,7 +127,7 @@ namespace ElementalLegion.Client.Legion
             {
                 // 화면의 이동 시간은 명령 접수와 별개다. 미확인 입력과 외삽의 각 한 틱만큼은 속도를 그대로 유지한다.
                 displayOffset = start + Normalize(direction) * frameTravel - sample;
-                tolerance = Math.Min(rules.LegionSpeed * (float)(2 * rules.DeltaTime), rules.CameraVisionPadding * .5f);
+                tolerance = Math.Min(speed * (float)(2 * rules.DeltaTime), rules.CameraVisionPadding * .5f);
             }
             float distance = displayOffset.Length();
             if (distance > tolerance)
@@ -149,7 +158,7 @@ namespace ElementalLegion.Client.Legion
         }
 
         private Vector2 Advance(Vector2 origin, Vector2 direction, double seconds) =>
-            MovePoint(origin, origin + direction * (rules.LegionSpeed * (float)seconds));
+            MovePoint(origin, origin + direction * (speed * (float)seconds));
 
         private Vector2 MovePoint(Vector2 origin, Vector2 destination)
         {

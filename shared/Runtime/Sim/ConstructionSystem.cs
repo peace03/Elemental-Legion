@@ -76,6 +76,8 @@ namespace ElementalLegion.Shared.Sim
                 world.BuildingById.Remove(building.Id);
                 world.Buildings.RemoveAt(index);
             }
+            // 공사 중인 양성소만 남아 공용 이동속도를 유지하던 경우에도 취소되면 단계를 잃는다.
+            if (player.MoveSpeedRank != 0 && !HasMoveSpeedForge(world, player)) player.MoveSpeedRank = 0;
         }
 
         internal static bool ValidDemolitionIntent(SimCommand command) => command.BuildingId > 0;
@@ -115,7 +117,7 @@ namespace ElementalLegion.Shared.Sim
         }
 
         internal static bool ValidUpgradeIntent(SimCommand command)
-            => command.BuildingId > 0 && (command.UpgradeBranch == FacilityUpgradeBranch.A || command.UpgradeBranch == FacilityUpgradeBranch.B) &&
+            => command.BuildingId > 0 && command.UpgradeBranch >= FacilityUpgradeBranch.A && command.UpgradeBranch <= FacilityUpgradeBranch.C &&
                 command.TargetRank > 0 && command.TargetRank <= GameRules.MaxFacilityUpgradeRank;
 
         internal static CommandFailure UpgradeFacility(WorldState world, PlayerState player, SimCommand command)
@@ -126,13 +128,21 @@ namespace ElementalLegion.Shared.Sim
                 return CommandFailure.InvalidPlacement;
             if (building.IsUnderConstruction) return CommandFailure.Busy;
             // 갈래마다 독립적으로 다음 단계만 허용하므로 같은 목표를 다시 보내도 중복 차감되지 않는다.
-            byte current = building.UpgradeRanks[command.UpgradeBranch];
+            // 이동속도(C)는 양성소에서 사지만 단계는 플레이어 하나를 공유한다.
+            bool moveSpeed = command.UpgradeBranch == FacilityUpgradeBranch.C;
+            byte current = moveSpeed ? player.MoveSpeedRank : building.UpgradeRanks[command.UpgradeBranch];
             if (current >= GameRules.MaxFacilityUpgradeRank) return CommandFailure.MaxLevel;
             if (command.TargetRank != current + 1) return CommandFailure.Busy;
             if (player.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(command.TargetRank)) return CommandFailure.NotUnlocked;
             if (player.Cores < upgrade.Cost) return CommandFailure.InsufficientCores;
 
             player.SpendCores(upgrade.Cost);
+            if (moveSpeed)
+            {
+                // 공용 단계는 다른 양성소가 유지하므로 산 시설의 철거 환급 대상(PaidCores)에 넣지 않는다.
+                player.MoveSpeedRank = command.TargetRank;
+                return CommandFailure.None;
+            }
             building.PaidCores += upgrade.Cost;
             building.UpgradeRanks = building.UpgradeRanks.With(command.UpgradeBranch, command.TargetRank);
             if (building.Kind == BuildingKind.Collector && command.UpgradeBranch == FacilityUpgradeBranch.A)
@@ -144,6 +154,16 @@ namespace ElementalLegion.Shared.Sim
         }
 
         internal static bool IsTower(BuildingKind kind) => kind == BuildingKind.NatureTower || kind == BuildingKind.EnergyTower;
+
+        internal static bool IsForge(BuildingKind kind) => kind == BuildingKind.NatureForge || kind == BuildingKind.EnergyForge;
+
+        /// <summary>공용 이동속도 단계를 유지할 양성소가 남았는지 확인한다. 건설 중인 양성소는 포함하고 철수로 가동 정지된 양성소는 제외한다.</summary>
+        internal static bool HasMoveSpeedForge(WorldState world, PlayerState player)
+        {
+            foreach (BuildingState building in world.Buildings)
+                if (building.OwnerId == player.Id && IsForge(building.Kind) && building.Health > 0 && !building.Abandoned) return true;
+            return false;
+        }
 
         private static bool Occupied(WorldState world, Vector2 position, float radius)
         {

@@ -60,6 +60,9 @@ namespace ElementalLegion.Shared.Sim
             }
             world.BuildingById.Remove(building.Id);
             world.Buildings.RemoveAt(index);
+            // 마지막 양성소가 파괴·철거되면 공용 이동속도 효과도 사라지고 재건 시 0단계부터 다시 산다.
+            if (ConstructionSystem.IsForge(building.Kind) && owner.MoveSpeedRank != 0 && !ConstructionSystem.HasMoveSpeedForge(world, owner))
+                owner.MoveSpeedRank = 0;
         }
 
         private static void RemovePlayer(WorldState world, PlayerState player, int playerIndex, bool ghost)

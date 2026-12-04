@@ -992,6 +992,7 @@ namespace ElementalLegion.Client.Bootstrap
             ObserveBattleMusicSiege(frame, now);
             buildingMemory.Observe(frame);
             prediction.SetBasePosition(frame.BasePosition);
+            prediction.SetMoveSpeedRank(frame.MoveSpeedRank);
             if (hud.ObserveEvacuation(frame))
             {
                 CancelInputGestures();

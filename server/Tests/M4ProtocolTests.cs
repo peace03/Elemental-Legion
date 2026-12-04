@@ -92,7 +92,7 @@ public sealed class M4ProtocolTests
             Assert.False(Protocol.TryReadCommand(new NetDataReader(bytes[..length]), rules, out _));
         Assert.False(Protocol.TryReadCommand(new NetDataReader(bytes.Append((byte)0).ToArray()), rules, out _));
         foreach ((ulong sequence, int id, byte branch, byte rank) in new (ulong, int, byte, byte)[]
-            { (0, 9, 2, 4), (17, 0, 2, 4), (17, -1, 2, 4), (17, 9, 0, 4), (17, 9, 3, 4), (17, 9, 2, 0), (17, 9, 2, 5) })
+            { (0, 9, 2, 4), (17, 0, 2, 4), (17, -1, 2, 4), (17, 9, 0, 4), (17, 9, 4, 4), (17, 9, 2, 0), (17, 9, 2, 5) })
         {
             Protocol.WriteUpgradeFacility(writer, sequence, id, (FacilityUpgradeBranch)branch, rank);
             Assert.False(Protocol.TryReadCommand(new NetDataReader(writer.CopyData()), rules, out _));
@@ -449,9 +449,12 @@ public sealed class M4ProtocolTests
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(1, forgeId, FacilityUpgradeBranch.A, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(2, forgeId, FacilityUpgradeBranch.B, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(3, forgeId, FacilityUpgradeBranch.A, 2)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(4, forgeId, FacilityUpgradeBranch.C, 1)));
         world.Step();
         GameplayFrame frame = RoundTrip(world.GetView(1), rules);
         Assert.Equal(new FacilityUpgradeRanks(2, 1), Assert.Single(frame.Buildings.ToArray(), item => item.Id == forgeId).UpgradeRanks);
+        // 공용 이동속도 단계는 시설 레코드가 아니라 자기 상태로 온다.
+        Assert.Equal(1, frame.MoveSpeedRank);
     }
 
     [Fact]

@@ -15,7 +15,7 @@
 - 빠른 전송 병력은 현재 위치에서 새 목적 분대로 걸어간다. 도착 전에는 `SquadId=0`, `DestinationSquadId=목적 분대`, `IsReinforcing=true`다. 도착 전에도 목적 분대의 총원에 포함한다. 합류 병력이 빠질 때만 출발 분대의 양자 이동 시전을 취소한다. 목적 분대의 시전은 이어지고, 합류 전 증원은 귀환 대상에서 제외된다. 접수 후 아직 실행하지 않은 빠른 전송은 호스트 승계에서 보존한다.
 - `Accepted`는 접수를 뜻한다. 실행 실패는 Gameplay의 `CommandRejected`로 본인에게 전달한다. 건설 착공, 시설 철거, 원시핵·시설 업그레이드, 양성 취소, 양자 이동·철수 시전 시작, 수동 철수 취소, 여정 확인과 빠른 전송 출발은 `CommandApplied`로 본인에게 전달한다. 수동 취소 결과에는 취소 명령의 순번을 쓰며, 서버가 시전을 중단하거나 완료에 실패하면 시작 명령의 순번을 쓴다. 철수 완료는 자기 상태의 `used`와 새 본진 좌표로 반영한다.
 - 건설이 시전 중이 아닌 자기 귀환 예약과 겹치면 서버는 겹친 자리만 바깥쪽으로 재배정할 수 있다. 전부 확보했을 때만 착공하고, 바뀐 좌표는 기존 Gameplay 귀환 슬롯 필드로 소유자에게 전송한다. 재배정할 수 없으면 기존 `InvalidPlacement`를 반환한다.
-- `UpgradeFacility`는 소유자가 요청한 시설 ID, 갈래 A(1) 또는 B(2), 그 갈래의 목표 단계 1~4를 담는다. 서버는 시설 소유·완공·해당 갈래의 현재 단계·원시핵 레벨·잔고를 검사한다. 갈래끼리는 독립이므로 다른 갈래를 이미 올렸어도 거절하지 않는다. 목표 단계가 그 갈래의 현재 단계 바로 다음일 때만 적용하므로 같은 목표에 새 순번을 붙여 보내도 중복 차감되지 않는다. 목표 단계 `n`의 최소 원시핵 레벨은 갈래마다 `n+1`이다.
+- `UpgradeFacility`는 소유자가 요청한 시설 ID, 갈래 A(1)·B(2)·C(3), 그 갈래의 목표 단계 1~4를 담는다. C는 응집로·점화로에서만 사는 플레이어 공용 분대 이동속도이며 현재 단계는 시설이 아니라 플레이어 단계다. 서버는 시설 소유·완공·해당 갈래의 현재 단계·원시핵 레벨·잔고를 검사한다. 갈래끼리는 독립이므로 다른 갈래를 이미 올렸어도 거절하지 않는다. 목표 단계가 그 갈래의 현재 단계 바로 다음일 때만 적용하므로 같은 목표에 새 순번을 붙여 보내도 중복 차감되지 않는다. 목표 단계 `n`의 최소 원시핵 레벨은 갈래마다 `n+1`이다.
 - 양성 주문 ID는 플레이어별 `NextTrainingOrderId`에서 발급하며 입력 명령의 sequence와 독립적이다. 취소 요청은 0이 아닌 주문 ID를 보내고, 서버가 실행 시점에 본인 대기열의 대기 주문인지 확인한다. 접수 후 먼저 완료되거나 취소된 주문은 실행 결과로 거절하며, 정상 접수된 미적용 취소 명령은 승계할 수 있다.
 - Pose.appliedSequence까지의 **이동 입력만** 예측에서 제거·재적용한다. Train, Rally, QuickTransfer는 이동 이력에 넣지 않는다. 이미 관측한 건물은 공유 선분–원 헬퍼로 중심을 예측하고 숨겨진 장애물은 서버 보정으로 처리한다.
 - 종료 시 세션 복제·시야·탐색·보간·효과를 초기화한다. 새 Baseline 전에는 전체 미탐색이다. 유령이 유지되는 동안 슬롯을 점유하며 만료나 본진 파괴 뒤 슬롯을 재사용한다. UDP는 LiteNetLib 정상 연결 종료의 추가 데이터121B(reason1B+자기 여정120B)로 패배(1) 또는 승리(2)와 최종 결과를 알린다. WSS는 SessionEnded122B로 같은 정보를 보낸다. 연결을 정리한 뒤에도 마지막 결과는 보존하고 새 접속에서 초기화한다.
@@ -26,11 +26,11 @@ v37은 `Ping`/`Pong`을 추가한다. 전장에 접속한 클라이언트가 자
 
 ## 시설 갈래별 업그레이드
 
-v38부터 시설은 갈래(A·B)마다 단계를 따로 가진다. 서로 다른 갈래는 함께 올릴 수 있고, 같은 갈래는 1단계씩 순서대로 오른다. `UpgradeFacility` 명령 형식은 그대로이며, 시설 관측 레코드의 `upgradeBranch:u8, upgradeRank:u8` 자리가 `upgradeRankA:u8, upgradeRankB:u8`로 바뀌었다(레코드 크기 57B 유지).
+v38부터 시설은 갈래(A·B)마다 단계를 따로 가진다. 서로 다른 갈래는 함께 올릴 수 있고, 같은 갈래는 1단계씩 순서대로 오른다. `UpgradeFacility` 명령 형식은 그대로이며, 시설 관측 레코드의 `upgradeBranch:u8, upgradeRank:u8` 자리가 `upgradeRankA:u8, upgradeRankB:u8`로 바뀌었다(레코드 크기 57B 유지). 응집로·점화로의 갈래 C는 플레이어 공용 이동속도 단계(`moveSpeedRank`)이며 자기 상태에 1바이트로 보낸다. 체력이 남은 자기 응집로·점화로(건설 중 포함, 양자 철수로 가동 정지된 것 제외)가 하나도 없게 되면 0단계로 돌아간다. 이동속도 강화비는 시설 지불액에 넣지 않으므로 철거 환급 대상이 아니다.
 
 ## 메시지와 채널
 
-디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=6`을 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 갈래별 단계(`UpgradeRankA`, `UpgradeRankB`), 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 6과 현재 데이터 해시를 확인한다. 스키마 5 저장은 이관 명령으로 선택 갈래의 단계를 해당 갈래에 옮기고 다른 갈래는 0단계로 둔다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
+디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=6`을 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 갈래별 단계(`UpgradeRankA`, `UpgradeRankB`), 플레이어 공용 이동속도 단계(`MoveSpeedRank`), 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 6과 현재 데이터 해시를 확인한다. 스키마 5 저장은 이관 명령으로 선택 갈래의 단계를 해당 갈래에 옮기고 다른 갈래는 0단계로 둔다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
 
 분대 간 전송 중인 병력은 기존 증원 필드와 선택 필드 `IsSquadTransfer`로 저장한다. 이 필드가 없는 저장도 기존 목적 분대와 이동 상태를 복원한다. 전향 후보의 무료 출처 역시 선택 필드로 보존한다. 탐색 핵의 생성 시점은 저장된 월드 틱으로 계산한다. 이관은 저장 해시와 옛 JSON이 일치해야 하며, 변환기는 별도 출력 폴더에서 일반 로더로 결과를 검증한다. [구형 월드 저장 변환](../README.md#구형-월드-저장-변환)
 
@@ -76,7 +76,7 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |38|Recall C→S|kind:u8, sequence:u64, targetSquad:u8(1~3)|10B 채널0 신뢰|
 |39|AcknowledgeJourney C→S|kind:u8, sequence:u64|9B 채널0 신뢰, 소유자와 카운터 입력 없음|
 |40|QuickTransfer C→S|kind:u8, sequence:u64, fromSquad:u8(1~4), targetSquad:u8(1~4)|11B 채널0 신뢰|
-|41|UpgradeFacility C→S|kind:u8, sequence:u64, buildingId:i32, branch:u8(1~2), targetRank:u8(1~4)|15B 채널0 신뢰|
+|41|UpgradeFacility C→S|kind:u8, sequence:u64, buildingId:i32, branch:u8(1~3), targetRank:u8(1~4)|15B 채널0 신뢰|
 |44|Evacuate C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
 |45|Demolish C→S|kind:u8, sequence:u64, buildingId:i32(양수)|13B 채널0 신뢰|
 |46|CancelEvacuation C→S|kind:u8, sequence:u64|9B 채널0 신뢰|
@@ -179,7 +179,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 | 부분 | 필드/기술 상한 |
 | --- | --- |
-|자기 상태387B + 귀환 슬롯|기존100B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8(없으면0), waitingTrainingCount:u16|
+|자기 상태388B + 귀환 슬롯|기존100B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8(없으면0), waitingTrainingCount:u16|
 |양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×waitingTrainingCount, 접수 순서. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
 |자기 여정120B|journeyId:i64, total:i64×7, sinceLast:i64×7. 순서: Converted/Rescued/Lost/CoresIn/CoresSpent/BuildingsDestroyed/SiegeWins|
 |자기 철수25B|warningEndTick:i64, siegeEndTick:i64, endTick:i64, used:u8|

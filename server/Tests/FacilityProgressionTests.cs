@@ -511,6 +511,87 @@ public sealed class FacilityProgressionTests
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
     }
 
+    [Fact]
+    public void MoveSpeedRankIsSharedAcrossForgesAndNotRefundedOnDemolition()
+    {
+        var rules = GameRulesTests.Rules();
+        Assert.Equal(1.05f, rules.MoveSpeedMultiplier(1), 5);
+        Assert.Equal(1.20f, rules.MoveSpeedMultiplier(4), 5);
+        Assert.Equal(1f, rules.MoveSpeedMultiplier(0));
+        var world = Create(rules, level: 3);
+        WorldState state = State(world);
+        PlayerState player = state.PlayerById[1];
+        BuildingState nature = state.Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        BuildingState energy = state.Buildings.Single(building => building.Kind == BuildingKind.EnergyForge);
+        BuildingState home = state.Buildings.Single(building => building.Kind == BuildingKind.Base);
+        long paidBefore = nature.PaidCores + energy.PaidCores;
+
+        Apply(world, SimCommand.UpgradeFacility(1, home.Id, FacilityUpgradeBranch.C, 1), CommandFailure.InvalidPlacement);
+        Apply(world, SimCommand.UpgradeFacility(2, nature.Id, FacilityUpgradeBranch.C, 1));
+        Assert.Equal(1, player.MoveSpeedRank);
+        Assert.Equal(1980, player.Cores);
+        // 다른 양성소에서도 같은 공용 단계를 이어서 산다.
+        Apply(world, SimCommand.UpgradeFacility(3, energy.Id, FacilityUpgradeBranch.C, 1), CommandFailure.Busy);
+        Apply(world, SimCommand.UpgradeFacility(4, energy.Id, FacilityUpgradeBranch.C, 2));
+        Assert.Equal(2, player.MoveSpeedRank);
+        Assert.Equal(1950, player.Cores);
+        Apply(world, SimCommand.UpgradeFacility(5, nature.Id, FacilityUpgradeBranch.C, 3), CommandFailure.NotUnlocked);
+        Assert.Equal(default, nature.UpgradeRanks);
+        Assert.Equal(default, energy.UpgradeRanks);
+        Assert.Equal(paidBefore, nature.PaidCores + energy.PaidCores);
+        Assert.Equal(2, world.GetView(1).MoveSpeedRank);
+    }
+
+    [Fact]
+    public void MoveSpeedRankScalesOwnSquadsOnly()
+    {
+        var rules = GameRulesTests.Rules();
+        float Travel(bool upgraded)
+        {
+            var world = Create(rules, level: 3);
+            PlayerState player = State(world).PlayerById[1];
+            if (upgraded) player.MoveSpeedRank = 2;
+            Vector2 start = player.LegionPosition;
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Move(1, new Vector2(0, 1))));
+            for (int tick = 0; tick < 10; tick++) world.Step();
+            foreach (UnitState unit in State(world).Units.Where(unit => unit.OwnerId == 1 && unit.MoveStep > 0))
+                Assert.Equal(rules.LegionSpeed * (float)rules.DeltaTime * (upgraded ? 1.10f : 1f), unit.MoveStep, 4);
+            return Vector2.Distance(start, player.LegionPosition);
+        }
+        float baseline = Travel(false);
+        Assert.True(baseline > 0);
+        Assert.Equal(1.10f, Travel(true) / baseline, 3);
+    }
+
+    [Fact]
+    public void MoveSpeedRankSurvivesWhileAnyForgeRemainsAndResetsWithTheLast()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 3);
+        BuildingState nature = State(world).Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        BuildingState energy = State(world).Buildings.Single(building => building.Kind == BuildingKind.EnergyForge);
+        Apply(world, SimCommand.UpgradeFacility(1, nature.Id, FacilityUpgradeBranch.C, 1));
+        Apply(world, SimCommand.Demolish(2, nature.Id));
+        Assert.Equal(1, State(world).PlayerById[1].MoveSpeedRank);
+
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        Assert.Equal(1, (int)saved["Players"]![0]!["MoveSpeedRank"]!);
+        world = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
+        Assert.True(world.TryResumeGhost(1));
+        Assert.Equal(1, State(world).PlayerById[1].MoveSpeedRank);
+
+        State(world).BuildingById[energy.Id].Health = 0;
+        world.Step();
+        Assert.Equal(0, State(world).PlayerById[1].MoveSpeedRank);
+        // 양성소가 없는데 단계가 남은 저장과 레벨 잠금을 넘는 저장은 거절한다.
+        saved = JObject.FromObject(world.CaptureCheckpoint());
+        saved["Players"]![0]!["MoveSpeedRank"] = 1;
+        Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
+        JObject locked = JObject.FromObject(Create(rules, level: 3).CaptureCheckpoint());
+        locked["Players"]![0]!["MoveSpeedRank"] = 3;
+        Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, locked.ToObject<WorldCheckpoint>()!));
+    }
+
     private static SimulationWorld Create(GameRules rules, int level = 1, bool secondPlayer = false)
     {
         var setup = new WorldSetup();

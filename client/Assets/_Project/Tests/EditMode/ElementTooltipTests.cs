@@ -246,6 +246,32 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void ForgeCardBuysTheSharedMoveSpeedRankAndOtherFacilitiesHideIt()
+        {
+            var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
+            var requested = (BuildingId: 0, Branch: FacilityUpgradeBranch.None, Rank: (byte)0);
+            tooltip.ConfigureCard(ui, () => { }, upgradeFacility: (id, branch, rank) => requested = (id, branch, rank));
+            tooltip.Layout(348, 465, new Vector2(-16, -70));
+            var forge = new BuildingView(8, 1, BuildingKind.EnergyForge, WorldPoint.Zero, 2, 91, 91, -1, 0, 0);
+            GameplayFrame frame = CreateFrame(forge);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, 3);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.MoveSpeedRank)).SetValue(frame, (byte)1);
+            var card = (RectTransform)parent.transform.Find("Building tooltip");
+            var speedAction = card.Find("시설 업그레이드 3").GetComponent<UnityEngine.UI.Button>();
+            tooltip.ShowWorld(forge, 100, Vector2.zero, frame, true);
+            Assert.That(CardText(card), Does.Contain("공용 이동속도 1/4단계").And.Contain("분대 이동속도 +5%"));
+            Assert.That(speedAction.gameObject.activeSelf && speedAction.interactable, Is.True);
+            speedAction.onClick.Invoke();
+            Assert.That(requested, Is.EqualTo((8, FacilityUpgradeBranch.C, (byte)2)));
+
+            var collector = new BuildingView(9, 1, BuildingKind.Collector, WorldPoint.Zero, 2, 91, 91, -1, 0, 0);
+            tooltip.ShowWorld(collector, 100, Vector2.zero, frame, true);
+            Assert.That(speedAction.gameObject.activeSelf, Is.False);
+            Assert.That(CardText(card), Does.Not.Contain("공용 이동속도"));
+        }
+
+        [Test]
         public void TowerCardShowsItsUpgradedRangeOnlyToItsOwner()
         {
             var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);

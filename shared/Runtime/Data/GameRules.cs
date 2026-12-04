@@ -12,7 +12,10 @@ namespace ElementalLegion.Shared.Data
     public enum EffectKind { None, Chill, Burn, SmokeAura, Wet, Chain, Lifesteal, ShieldAura, HasteAura, Splash, Pierce, Radiation, Heal }
     public enum ReactionKind { Electrocute, Freeze, Steam, BurnSpread, Sandstorm, PlasmaBurst }
     public enum StatusKind { Wet, Chill, Burn, Radiation, Freeze, EarthMark, Smoke, Count }
-    public enum FacilityUpgradeBranch : byte { None, A, B }
+    /// <summary>
+    /// 업그레이드 갈래다. A·B는 시설마다 따로 오르는 단계이고, C는 응집로·점화로에서 사는 플레이어 공용 분대 이동속도 단계다.
+    /// </summary>
+    public enum FacilityUpgradeBranch : byte { None, A, B, C }
 
     /// <summary>
     /// 시설의 갈래별 업그레이드 단계다. 서로 다른 갈래는 독립적으로 오르고, 같은 갈래는 1단계씩 순서대로 오른다.
@@ -125,7 +128,10 @@ namespace ElementalLegion.Shared.Data
         private readonly float[] buildingRadii = new float[FacilityKeys.Length];
         private readonly float[] buildingHealth = new float[FacilityKeys.Length];
         private readonly long[] buildingConstructionTicks = new long[FacilityKeys.Length];
-        private readonly FacilityUpgrade[,][] facilityUpgrades = new FacilityUpgrade[FacilityKeys.Length, 2][];
+        private const int UpgradeBranchCount = 3;
+        private readonly FacilityUpgrade[,][] facilityUpgrades = new FacilityUpgrade[FacilityKeys.Length, UpgradeBranchCount][];
+        // 이동속도 단계별 배율이다. 0단계는 1이며 틱마다 다시 계산하지 않도록 로딩 때 만든다.
+        private readonly float[] moveSpeedMultipliers = new float[MaxFacilityUpgradeRank + 1];
         private readonly long[] collectorProductionTicks = new long[MaxFacilityUpgradeRank];
         private readonly int scoreBuilding, scoreBaseLevel, scoreUnit, scoreBattleWin;
         private readonly long[] aiDecisionTicks = new long[3];
@@ -587,7 +593,7 @@ namespace ElementalLegion.Shared.Data
         {
             upgrade = default;
             if ((int)kind >= FacilityKeys.Length || rank < 1 || rank > MaxFacilityUpgradeRank ||
-                (branch != FacilityUpgradeBranch.A && branch != FacilityUpgradeBranch.B)) return false;
+                branch < FacilityUpgradeBranch.A || branch > FacilityUpgradeBranch.C) return false;
             FacilityUpgrade[] ranks = facilityUpgrades[(int)kind, (int)branch - 1];
             if (ranks == null) return false;
             upgrade = ranks[rank - 1];
@@ -608,6 +614,12 @@ namespace ElementalLegion.Shared.Data
             }
             return true;
         }
+
+        /// <summary>
+        /// 플레이어 공용 이동속도 단계의 배율이다. 분대 중심과 소유 유닛 이동에만 곱하며 중립·생태 간격 계산에는 쓰지 않는다.
+        /// 범위 밖 단계는 1이다.
+        /// </summary>
+        public float MoveSpeedMultiplier(int rank) => rank >= 1 && rank <= MaxFacilityUpgradeRank ? moveSpeedMultipliers[rank] : 1f;
 
         /// <summary>포집기 생성 주기(틱)다. 주기 갈래(A) 단계만 반영한다.</summary>
         public long CollectorProductionTicks(FacilityUpgradeRanks ranks) =>
@@ -669,6 +681,12 @@ namespace ElementalLegion.Shared.Data
                 facilityUpgrades[(int)forge, 0] = ReadFacilityBranch(root, key + ".a", 0, (rank, path) => Integer(rank, path, 1, 99));
                 facilityUpgrades[(int)forge, 1] = ReadFacilityBranch(root, key + ".b", 0, (rank, path) => Integer(rank, path, 1, 100));
             }
+            // 이동속도는 두 양성소가 같은 표를 공유한다. 어디서 사도 플레이어 단계 하나가 오른다.
+            FacilityUpgrade[] moveSpeed = ReadFacilityBranch(root, "forgeMoveSpeed.c", 0, (rank, path) => Integer(rank, path, 1, 100));
+            facilityUpgrades[(int)BuildingKind.NatureForge, 2] = facilityUpgrades[(int)BuildingKind.EnergyForge, 2] = moveSpeed;
+            moveSpeedMultipliers[0] = 1f;
+            for (int rank = 1; rank <= MaxFacilityUpgradeRank; rank++)
+                moveSpeedMultipliers[rank] = (float)(1 + moveSpeed[rank - 1].Effect / 100);
         }
 
         private float ValidateTowerDamage(float multiplier, string path)
