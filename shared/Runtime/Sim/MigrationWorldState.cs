@@ -189,6 +189,8 @@ namespace ElementalLegion.Shared.Sim
                     CommandKind.UpgradeFacility => ConstructionSystem.ValidUpgradeIntent(command),
                     CommandKind.Demolish => noUpgradeOptions && saved.HasDefaultUnrelatedFields() &&
                         ConstructionSystem.ValidDemolitionIntent(command),
+                    // 양성 명령의 BuildingId는 자동·전체·양성소 ID 지정값이다.
+                    CommandKind.Train => TrainingForgeChoice.ValidTarget(saved.BuildingId) && noUpgradeOptions,
                     _ => saved.BuildingId == 0 && noUpgradeOptions
                 };
                 WorldCheckpoint.Check(validFacilityCommand, "승계 시설 명령");
@@ -264,7 +266,7 @@ namespace ElementalLegion.Shared.Sim
                     case CommandKind.Evacuate: return SimCommand.Evacuate(Sequence);
                     case CommandKind.CancelEvacuation: return SimCommand.CancelEvacuation(Sequence);
                     case CommandKind.AcknowledgeJourney: return SimCommand.AcknowledgeJourney(Sequence);
-                    case CommandKind.Train: return SimCommand.Train(Sequence, Element, Count, TargetSquad);
+                    case CommandKind.Train: return SimCommand.Train(Sequence, Element, Count, TargetSquad, BuildingId);
                     case CommandKind.Rally: return SimCommand.Rally(Sequence, TargetSquad, Count);
                     case CommandKind.Build: return SimCommand.Build(Sequence, BuildingKind, CellX, CellZ, TowerElement);
                     case CommandKind.UpgradeBase: return SimCommand.UpgradeBase(Sequence);

@@ -37,6 +37,8 @@ namespace ElementalLegion.Shared.Net
         internal readonly List<PlayerStanding> StandingBuffer;
         internal readonly List<OwnerColorView> OwnerColorBuffer;
         internal readonly List<TrainingOrderView> TrainingQueueBuffer = new List<TrainingOrderView>();
+        // 대기 주문 번호의 중복 검사에 쓰는 재사용 버퍼다.
+        internal readonly ulong[] OrderIdScratch;
         internal readonly SquadView[] SquadBuffer = new SquadView[4];
         internal readonly System.Numerics.Vector2[] WaypointBuffer = new System.Numerics.Vector2[4 * (SquadView.MaxRoutePoints - 1)];
         internal readonly System.Numerics.Vector2[] RecallSlotBuffer;
@@ -58,10 +60,17 @@ namespace ElementalLegion.Shared.Net
         public int WaitingGarrisonCount => GarrisonCount - RallyingCount;
         public bool IsRallying => RallyingCount > 0;
         public long GarrisonArrivals { get; internal set; }
-        internal readonly TrainingLaneView[] TrainingLaneBuffer = { TrainingLaneView.Idle, TrainingLaneView.Idle };
-        /// <summary>응집로(0)·점화로(1)의 현재 양성이다. 색인은 ElementGroup이다.</summary>
-        public ReadOnlySpan<TrainingLaneView> TrainingLanes => TrainingLaneBuffer;
-        public bool IsTraining => TrainingLaneBuffer[0].Active || TrainingLaneBuffer[1].Active;
+        internal readonly List<TrainingLaneView> TrainingLaneBuffer = new List<TrainingLaneView>();
+        /// <summary>완공된 양성소마다의 현재 양성이다. 건물 ID 오름차순이다.</summary>
+        public IReadOnlyList<TrainingLaneView> TrainingLanes { get; }
+        public bool IsTraining
+        {
+            get
+            {
+                foreach (TrainingLaneView lane in TrainingLaneBuffer) if (lane.Active) return true;
+                return false;
+            }
+        }
         public long TrainedCount { get; internal set; }
         public long ConvertedCount { get; internal set; }
         public int OwnBuildingCount { get; internal set; }
@@ -89,17 +98,19 @@ namespace ElementalLegion.Shared.Net
         internal GameplayFrame(GameRules rules)
         {
             Composition = new int[rules.Elements.Count];
+            OrderIdScratch = new ulong[rules.MaxPopulation];
             RecallSlotBuffer = new System.Numerics.Vector2[rules.RecallReservedSlotCount];
             OwnerColorBuffer = new List<OwnerColorView>(rules.MaxPlayers);
             OwnerColors = OwnerColorBuffer.AsReadOnly();
             StandingBuffer = new List<PlayerStanding>(rules.MaxPlayers);
             Standings = StandingBuffer.AsReadOnly();
             TrainingQueue = TrainingQueueBuffer.AsReadOnly();
+            TrainingLanes = TrainingLaneBuffer.AsReadOnly();
         }
         internal void Clear()
         {
             Tick=-1;PlayerId=-1;Revision=0;SpatialReady=false;BasePosition=default;MainElement=BaseLevel=0;CoreBalance=0;Population=ReservedPopulation=PopulationCap=GarrisonCount=0;
-            RallyingCount=0;GarrisonArrivals=0;TrainingLaneBuffer[0]=TrainingLaneBuffer[1]=TrainingLaneView.Idle;TrainedCount=ConvertedCount=0;BuildingCount=CoreCount=AreaCount=CandidateCount=EventCount=0;
+            RallyingCount=0;GarrisonArrivals=0;TrainingLaneBuffer.Clear();TrainedCount=ConvertedCount=0;BuildingCount=CoreCount=AreaCount=CandidateCount=EventCount=0;
             OwnBuildingCount=0;BattleWins=0;FocusAnchor=1;MoveSpeedRank=0;StandingBuffer.Clear();OwnerColorBuffer.Clear();TrainingQueueBuffer.Clear();
             Journey=default;
             Array.Clear(SquadBuffer,0,SquadBuffer.Length);

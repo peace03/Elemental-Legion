@@ -77,7 +77,7 @@ namespace ElementalLegion.Shared.Sim
                     BasePosition = spawn.BasePosition, LegionPosition = spawn.LegionPosition, Cores = spawn.Cores,
                     SettlementRegionId = SettlementAt(spawn.BasePosition).RegionId,
                     JourneyTotal = new JourneyTotals(0, 0, 0, spawn.Cores, 0, 0, 0),
-                    PopulationCap = rules.PopulationCap(spawn.BaseLevel), NatureForge = spawn.NatureForge, EnergyForge = spawn.EnergyForge
+                    PopulationCap = rules.PopulationCap(spawn.BaseLevel)
                 };
                 if (player.ColorId < 0) throw new ArgumentException("소유 색이 중복되거나 부족합니다.", nameof(setup));
                 state.Players.Add(player); state.PlayerById.Add(player.Id, player);
@@ -123,7 +123,7 @@ namespace ElementalLegion.Shared.Sim
                 command.Kind == CommandKind.UpgradeFacility && !ConstructionSystem.ValidUpgradeIntent(command) ||
                 (command.Kind is CommandKind.Evacuate or CommandKind.CancelEvacuation) && !EvacuationSystem.ValidIntent(state, command) ||
                 command.Kind == CommandKind.Demolish && !ConstructionSystem.ValidDemolitionIntent(command) ||
-                command.Kind == CommandKind.Train && !state.Rules.TryElementIndex(command.Element, out _) ||
+                command.Kind == CommandKind.Train && (!state.Rules.TryElementIndex(command.Element, out _) || !TrainingForgeChoice.ValidTarget(command.BuildingId)) ||
                 command.Kind == CommandKind.CancelTraining && command.TrainingOrderId == 0)
                 return CommandAdmission.InvalidInput;
             if (command.Sequence <= player.LastSequence) return CommandAdmission.StaleSequence;
@@ -260,7 +260,7 @@ namespace ElementalLegion.Shared.Sim
                 BasePosition = spawn.BasePosition, LegionPosition = spawn.LegionPosition, Cores = spawn.Cores,
                 SettlementRegionId = settlementRegion,
                 JourneyTotal = new JourneyTotals(0, 0, 0, spawn.Cores, 0, 0, 0),
-                PopulationCap = cap, NatureForge = spawn.NatureForge, EnergyForge = spawn.EnergyForge,
+                PopulationCap = cap,
                 RecallArrivalSlots = Array.AsReadOnly(slots),
                 ProtectionEndTick = state.ProtectionEnabled ? state.Tick + (long)Math.Ceiling(state.Rules.SpawnProtectionSeconds * state.Rules.TickRate) : 0
             };
@@ -428,7 +428,7 @@ namespace ElementalLegion.Shared.Sim
                         CommandKind.Recall => RecallSystem.Start(state, player, command),
                         CommandKind.Evacuate => EvacuationSystem.Start(state, player, command),
                         CommandKind.CancelEvacuation => EvacuationSystem.CancelRequestedCast(player),
-                        _ => TrainingSystem.Start(state, player, state.Rules.ElementIndex(command.Element), command.Count, command.TargetSquad)
+                        _ => TrainingSystem.Start(state, player, state.Rules.ElementIndex(command.Element), command.Count, command.TargetSquad, command.BuildingId)
                     };
                     if (failure != CommandFailure.None) Reject(player, command, failure);
                     else if (command.Kind != CommandKind.Train)

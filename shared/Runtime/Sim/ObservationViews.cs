@@ -91,26 +91,35 @@ namespace ElementalLegion.Shared.Sim
         }
     }
 
-    /// <summary>본인이 대기 중인 예약을 취소할 때 사용하는 예약 번호와 원소다.</summary>
+    /// <summary>본인이 대기 중인 예약을 취소할 때 사용하는 예약 번호와 원소, 주문을 받은 양성소 ID다.</summary>
     public readonly struct TrainingOrderView
     {
         public ulong Id { get; }
         public int Element { get; }
         public byte TargetSquad { get; }
-        public TrainingOrderView(ulong id, int element, byte targetSquad = 4) { Id = id; Element = element; TargetSquad = targetSquad; }
+        public int BuildingId { get; }
+        public TrainingOrderView(ulong id, int element, byte targetSquad = 4, int buildingId = 0)
+        { Id = id; Element = element; TargetSquad = targetSquad; BuildingId = buildingId; }
     }
 
-    /// <summary>양성소 하나(색인은 ElementGroup)에서 지금 양성 중인 원소와 진행 시각이다. 비어 있으면 Element가 -1이다.</summary>
+    /// <summary>완공된 양성소 한 채에서 지금 양성 중인 원소와 진행 시각이다. 비어 있으면 Element가 -1이다.</summary>
     public readonly struct TrainingLaneView
     {
-        public static readonly TrainingLaneView Idle = new TrainingLaneView(-1, 0, 0, 0);
+        public int BuildingId { get; }
+        public ElementGroup Group { get; }
         public int Element { get; }
         public byte TargetSquad { get; }
         public long StartTick { get; }
         public long EndTick { get; }
+        /// <summary>양성 중인 주문 뒤에 기다리는 주문 수다.</summary>
+        public int WaitingCount { get; }
         public bool Active => Element >= 0;
-        public TrainingLaneView(int element, byte targetSquad, long startTick, long endTick)
-        { Element = element; TargetSquad = targetSquad; StartTick = startTick; EndTick = endTick; }
+        public TrainingLaneView(int buildingId, ElementGroup group, int element, byte targetSquad, long startTick, long endTick, int waitingCount = 0)
+        {
+            BuildingId = buildingId; Group = group; Element = element; TargetSquad = targetSquad;
+            StartTick = startTick; EndTick = endTick; WaitingCount = waitingCount;
+        }
+        public static TrainingLaneView Idle(int buildingId, ElementGroup group) => new TrainingLaneView(buildingId, group, -1, 0, 0, 0);
     }
 
     /// <summary>모든 접속자에게 공개하는 닉네임, 플레이어 ID, 종합 점수와 소유 색이다.</summary>

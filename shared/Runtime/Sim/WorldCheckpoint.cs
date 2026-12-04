@@ -11,7 +11,7 @@ namespace ElementalLegion.Shared.Sim
     [JsonObject(MemberSerialization.OptIn)]
     public sealed class WorldCheckpoint
     {
-        public const int CurrentSchema = 6;
+        public const int CurrentSchema = 7;
         [JsonProperty(Required = Required.Always)] public int SchemaVersion { get; private set; }
         [JsonProperty(Required = Required.Always)] public string DataHash { get; private set; }
         [JsonProperty(Required = Required.Always)] public long Tick { get; private set; }
@@ -57,7 +57,7 @@ namespace ElementalLegion.Shared.Sim
             for (int index = 0; index < snapshot.Players.Length; index++)
             {
                 PlayerState player = world.Players[index];
-                var lanes = new TrainingLaneData[player.TrainingLanes.Length];
+                var lanes = new TrainingLaneData[player.TrainingLanes.Count];
                 for (int laneIndex = 0; laneIndex < lanes.Length; laneIndex++)
                 {
                     TrainingLane lane = player.TrainingLanes[laneIndex];
@@ -67,7 +67,7 @@ namespace ElementalLegion.Shared.Sim
                         var item = lane.Queue[order];
                         orders[order] = new TrainingData { Id = item.Id, Element = item.Element, Cost = item.Cost, TargetSquad = item.TargetSquad, AttackBonus = item.AttackBonus };
                     }
-                    lanes[laneIndex] = new TrainingLaneData { Orders = orders, StartTick = lane.StartTick, EndTick = lane.EndTick, PausedAtTick = lane.PausedAtTick };
+                    lanes[laneIndex] = new TrainingLaneData { BuildingId = lane.Forge.Id, Orders = orders, StartTick = lane.StartTick, EndTick = lane.EndTick, PausedAtTick = lane.PausedAtTick };
                 }
                 snapshot.Players[index] = new PlayerData
                 {
@@ -187,6 +187,7 @@ namespace ElementalLegion.Shared.Sim
             };
             RestorePlayers(world);
             RestoreBuildings(world);
+            RestoreTraining(world);
             RestoreRecall(world);
             RestoreUnits(world);
             // 빈 수비 중심은 숨은 건물과 겹칠 수 있으나 자기 건물과 정식 수비대의 충돌은 거부한다.
@@ -288,31 +289,8 @@ namespace ElementalLegion.Shared.Sim
                     GameRules.FacilityUpgradeRequiredLevel(saved.MoveSpeedRank) <= saved.BaseLevel, "공용 이동속도 단계");
                 RestoreSquads(world, player, saved);
                 Check(player.Vision.TryRestoreExplored(saved.Explored), "탐색 비트맵");
-                Check(saved.TrainingLanes != null && saved.TrainingLanes.Length == player.TrainingLanes.Length &&
-                    saved.NextTrainingOrderId > 0, "양성 대기열");
-                for (int laneIndex = 0; laneIndex < player.TrainingLanes.Length; laneIndex++)
-                {
-                    TrainingLaneData savedLane = saved.TrainingLanes[laneIndex];
-                    TrainingLane lane = player.TrainingLanes[laneIndex];
-                    Check(savedLane?.Orders != null && player.TrainingCount + savedLane.Orders.Length <= player.PopulationCap, "양성 대기열");
-                    ulong order = 0;
-                    foreach (TrainingData item in savedLane.Orders)
-                    {
-                        // 각 시설 대기열에는 그 시설 계열의 원소만 들어간다.
-                        // 주문 번호는 플레이어 공용이라 앞 시설 대기열의 번호와도 겹치지 않는다.
-                        Check(item.Id > order && item.Id < saved.NextTrainingOrderId && Element(rules, item.Element) &&
-                            (laneIndex == 0 || !player.TrainingLanes[0].Queue.Exists(prior => prior.Id == item.Id)) &&
-                            (int)rules.Elements[item.Element].Group == laneIndex &&
-                            ValidTrainingOrder(rules, player, item) && item.TargetSquad >= 1 && item.TargetSquad <= 4, "양성 예약");
-                        lane.Queue.Add((item.Id, item.Element, item.Cost, item.TargetSquad, item.AttackBonus));
-                        order = item.Id;
-                    }
-                    lane.StartTick = savedLane.StartTick;
-                    lane.EndTick = savedLane.EndTick;
-                    lane.PausedAtTick = savedLane.PausedAtTick;
-                }
+                Check(saved.TrainingLanes != null && saved.NextTrainingOrderId > 0, "양성 대기열");
                 player.NextTrainingOrderId = saved.NextTrainingOrderId;
-                ValidateTrainingTimer(world, player);
                 world.Players.Add(player);
                 world.PlayerById.Add(saved.Id, player);
                 if (saved.GhostEndTick != 0) world.GhostCount++;
@@ -378,6 +356,41 @@ namespace ElementalLegion.Shared.Sim
             Vector2 position = player.BasePosition;
             Check(position.X >= radius && position.Y >= radius && position.X <= world.Rules.MapSize - radius &&
                 position.Y <= world.Rules.MapSize - radius, "철수한 본진 위치");
+        }
+
+        /// <summary>완공 양성소의 줄이 생긴 뒤 저장된 줄을 건물 ID로 맞춰 채운다. 저장의 줄은 완공 양성소마다 하나씩 ID 오름차순이다.</summary>
+        private void RestoreTraining(WorldState world)
+        {
+            GameRules rules = world.Rules;
+            for (int playerIndex = 0; playerIndex < Players.Length; playerIndex++)
+            {
+                PlayerData saved = Players[playerIndex];
+                PlayerState player = world.Players[playerIndex];
+                Check(saved.TrainingLanes.Length == player.TrainingLanes.Count, "양성소별 대기열 수");
+                var orderIds = new HashSet<ulong>();
+                for (int laneIndex = 0; laneIndex < player.TrainingLanes.Count; laneIndex++)
+                {
+                    TrainingLaneData savedLane = saved.TrainingLanes[laneIndex];
+                    TrainingLane lane = player.TrainingLanes[laneIndex];
+                    Check(savedLane?.Orders != null && savedLane.BuildingId == lane.Forge.Id &&
+                        player.TrainingCount + savedLane.Orders.Length <= player.PopulationCap, "양성 대기열");
+                    ulong order = 0;
+                    foreach (TrainingData item in savedLane.Orders)
+                    {
+                        // 각 양성소 대기열에는 그 양성소 계열의 원소만 들어간다.
+                        // 주문 번호는 플레이어 공용이라 다른 양성소 대기열의 번호와도 겹치지 않는다.
+                        Check(item.Id > order && item.Id < saved.NextTrainingOrderId && Element(rules, item.Element) &&
+                            orderIds.Add(item.Id) && rules.Elements[item.Element].Group == lane.Group &&
+                            ValidTrainingOrder(rules, player, item) && item.TargetSquad >= 1 && item.TargetSquad <= 4, "양성 예약");
+                        lane.Queue.Add((item.Id, item.Element, item.Cost, item.TargetSquad, item.AttackBonus));
+                        order = item.Id;
+                    }
+                    lane.StartTick = savedLane.StartTick;
+                    lane.EndTick = savedLane.EndTick;
+                    lane.PausedAtTick = savedLane.PausedAtTick;
+                }
+                ValidateTrainingTimer(world, player);
+            }
         }
 
         private void RestoreBuildings(WorldState world)
@@ -635,7 +648,7 @@ namespace ElementalLegion.Shared.Sim
                     ? lane.StartTick == 0 && lane.EndTick == 0 && !paused
                     : lane.StartTick >= 0 && lane.StartTick <= at && lane.EndTick > at &&
                         lane.EndTick - lane.StartTick ==
-                            (long)Math.Ceiling(world.Rules.TrainingSeconds(lane.Element, player.MainElement) * world.Rules.TickRate),
+                            TrainingForgeChoice.TrainingTicks(world.Rules, lane.Element, player.MainElement),
                     "양성 타이머");
             }
         }
@@ -741,7 +754,7 @@ namespace ElementalLegion.Shared.Sim
             public long NextDefenseAlarmTick;
             public ulong NextTrainingOrderId;
             public byte[] Explored;
-            // 스키마 6부터 응집로(0)·점화로(1)의 대기열과 타이머를 따로 저장한다.
+            // 스키마 7부터 완공 양성소마다(건물 ID 오름차순) 대기열과 타이머를 따로 저장한다.
             public TrainingLaneData[] TrainingLanes;
             public byte FocusAnchor;
             public SquadData[] Squads;
@@ -750,6 +763,7 @@ namespace ElementalLegion.Shared.Sim
         [JsonObject(ItemRequired = Required.Always)]
         private sealed class TrainingLaneData
         {
+            public int BuildingId;
             public TrainingData[] Orders;
             public long StartTick, EndTick, PausedAtTick;
         }

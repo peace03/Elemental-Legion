@@ -105,15 +105,16 @@ namespace ElementalLegion.Shared.Sim
                 view.ReservedPopulation = player.ReservedPopulation; view.BaseLevel = player.BaseLevel;
                 view.NatureForge = player.NatureForge; view.EnergyForge = player.EnergyForge;
                 view.TrainingQueueBuffer.Clear();
-                for (int laneIndex = 0; laneIndex < player.TrainingLanes.Length; laneIndex++)
+                view.TrainingLaneBuffer.Clear();
+                foreach (TrainingLane lane in player.TrainingLanes)
                 {
-                    TrainingLane lane = player.TrainingLanes[laneIndex];
-                    view.TrainingLaneBuffer[laneIndex] = lane.Queue.Count == 0 ? TrainingLaneView.Idle :
-                        new TrainingLaneView(lane.Element, lane.Queue[0].TargetSquad, lane.StartTick, lane.EndTick);
+                    int forgeId = lane.Forge.Id;
+                    view.TrainingLaneBuffer.Add(lane.Queue.Count == 0 ? TrainingLaneView.Idle(forgeId, lane.Group) :
+                        new TrainingLaneView(forgeId, lane.Group, lane.Element, lane.Queue[0].TargetSquad, lane.StartTick, lane.EndTick, lane.Queue.Count - 1));
                     for (int index = 1; index < lane.Queue.Count; index++)
                     {
                         var order = lane.Queue[index];
-                        view.TrainingQueueBuffer.Add(new TrainingOrderView(order.Id, order.Element, order.TargetSquad));
+                        view.TrainingQueueBuffer.Add(new TrainingOrderView(order.Id, order.Element, order.TargetSquad, forgeId));
                     }
                 }
                 view.TrainedCount=player.TrainedCount;view.ConvertedCount=player.ConvertedCount;view.GarrisonCount=0;

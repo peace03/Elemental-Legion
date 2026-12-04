@@ -7,37 +7,83 @@ namespace ElementalLegion.Shared.Sim
     /// <summary>양성 접수 때 자원과 인구 슬롯을 예약하고 완료·합류를 틱 경계에서 확정한다.</summary>
     internal static class TrainingSystem
     {
-        internal static CommandFailure Start(WorldState world, PlayerState player, int element, int count, byte targetSquad)
+        /// <summary>
+        /// 원소 count기를 주문한다. forgeTarget은 <see cref="TrainingForgeChoice"/>의 자동·전체 값이거나 내 양성소 ID다.
+        /// 전체(Shift)는 같은 계열 완공 양성소마다 count기씩이며, 합계로 핵·인구·수비대 자리를 검사해 하나라도 모자라면 전부 거절한다.
+        /// </summary>
+        internal static CommandFailure Start(WorldState world, PlayerState player, int element, int count, byte targetSquad,
+            int forgeTarget = TrainingForgeChoice.Auto)
         {
-            if (player.NextTrainingOrderId > ulong.MaxValue - (ulong)count) return CommandFailure.Busy;
-            if (count > player.PopulationCap - player.Population - player.ReservedPopulation) return CommandFailure.PopulationCap;
-            if (targetSquad == 4 && count > world.Rules.GarrisonCap(player.BaseLevel) - GarrisonSlotsUsed(world, player))
-                return CommandFailure.PopulationCap;
-            bool nature = world.Rules.Elements[element].Group == ElementGroup.Nature;
-            if (!(nature ? player.NatureForge : player.EnergyForge) || !world.Rules.IsUnlocked(player.BaseLevel, nature ? "forge_nature" : "forge_energy")) return CommandFailure.NotUnlocked;
-            BuildingKind kind = nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
-            BuildingState forge = null;
-            foreach (BuildingState building in world.Buildings)
-                if (building.OwnerId == player.Id && building.Kind == kind && !building.IsUnderConstruction && !building.Abandoned && building.Health > 0)
+            ElementGroup group = world.Rules.Elements[element].Group;
+            bool nature = group == ElementGroup.Nature;
+            bool each = forgeTarget == TrainingForgeChoice.EachForge;
+            TrainingLane chosen = null;
+            if (forgeTarget == TrainingForgeChoice.Auto) chosen = Choose(world, player, group);
+            else if (!each)
+            {
+                chosen = player.LaneOf(forgeTarget);
+                if (chosen != null && chosen.Group != group) return CommandFailure.InvalidPlacement;
+            }
+            int forges = 0;
+            long totalCost = 0;
+            foreach (TrainingLane lane in player.TrainingLanes)
+                if (each ? lane.Group == group : lane == chosen)
                 {
-                    forge = building;
-                    break;
+                    forges++;
+                    totalCost += (long)world.Rules.TrainingCost(element, player.MainElement, lane.Forge.UpgradeRanks) * count;
                 }
-            if (forge == null) return CommandFailure.NotUnlocked;
-            // 할인(A)과 공격력(B) 갈래를 함께 올렸으면 둘 다 이 주문에 적용한다.
-            int cost = world.Rules.TrainingCost(element, player.MainElement, forge.UpgradeRanks);
-            float attackBonus = world.Rules.TrainingAttackBonus(kind, forge.UpgradeRanks);
-            long totalCost = (long)cost * count;
+            int units = forges * count;
+            if (player.NextTrainingOrderId > ulong.MaxValue - (ulong)units) return CommandFailure.Busy;
+            if (units > player.PopulationCap - player.Population - player.ReservedPopulation) return CommandFailure.PopulationCap;
+            if (targetSquad == 4 && units > world.Rules.GarrisonCap(player.BaseLevel) - GarrisonSlotsUsed(world, player))
+                return CommandFailure.PopulationCap;
+            if (forges == 0 || !world.Rules.IsUnlocked(player.BaseLevel, nature ? "forge_nature" : "forge_energy")) return CommandFailure.NotUnlocked;
             if (player.Cores < totalCost) return CommandFailure.InsufficientCores;
-            if (!world.TryReserveUnitSlots(count)) return CommandFailure.PopulationCap;
+            if (!world.TryReserveUnitSlots(units)) return CommandFailure.PopulationCap;
             player.SpendCores(totalCost);
-            // 시설마다 대기열이 따로 있어 응집로와 점화로의 주문은 서로 기다리지 않는다.
-            TrainingLane lane = player.TrainingLanes[nature ? 0 : 1];
-            bool idle = lane.Queue.Count == 0;
-            for (int index = 0; index < count; index++)
-                lane.Queue.Add((player.NextTrainingOrderId++, element, cost, targetSquad, attackBonus));
-            if (idle) BeginNext(world, player, lane);
+            foreach (TrainingLane lane in player.TrainingLanes)
+            {
+                if (!(each ? lane.Group == group : lane == chosen)) continue;
+                // 할인(A)과 공격력(B) 갈래는 주문을 받은 양성소의 단계로 접수 시점에 고정한다.
+                int cost = world.Rules.TrainingCost(element, player.MainElement, lane.Forge.UpgradeRanks);
+                float attackBonus = world.Rules.TrainingAttackBonus(lane.Forge.Kind, lane.Forge.UpgradeRanks);
+                // 양성소마다 대기열이 따로 있어 다른 양성소의 주문을 기다리지 않는다.
+                bool idle = lane.Queue.Count == 0;
+                for (int index = 0; index < count; index++)
+                    lane.Queue.Add((player.NextTrainingOrderId++, element, cost, targetSquad, attackBonus));
+                if (idle) BeginNext(world, player, lane);
+            }
             return CommandFailure.None;
+        }
+
+        /// <summary>자동 배정 대상이다. 규칙은 <see cref="TrainingForgeChoice.Prefers"/> 한 곳에 있다.</summary>
+        private static TrainingLane Choose(WorldState world, PlayerState player, ElementGroup group)
+        {
+            TrainingLane best = null;
+            long bestRemaining = 0;
+            foreach (TrainingLane lane in player.TrainingLanes)
+            {
+                if (lane.Group != group) continue;
+                long remaining = RemainingTicks(world, player, lane);
+                if (best == null || TrainingForgeChoice.Prefers(remaining, lane.Forge.UpgradeRanks, lane.Forge.Id,
+                        bestRemaining, best.Forge.UpgradeRanks, best.Forge.Id))
+                {
+                    best = lane;
+                    bestRemaining = remaining;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>양성 중인 주문의 남은 틱과 대기 주문의 양성 틱 합이다. 정지 중이면 정지 시각 기준이다.</summary>
+        private static long RemainingTicks(WorldState world, PlayerState player, TrainingLane lane)
+        {
+            if (lane.Queue.Count == 0) return 0;
+            long now = lane.PausedAtTick >= 0 ? lane.PausedAtTick : world.Tick;
+            long remaining = Math.Max(0, lane.EndTick - now);
+            for (int index = 1; index < lane.Queue.Count; index++)
+                remaining += TrainingForgeChoice.TrainingTicks(world.Rules, lane.Queue[index].Element, player.MainElement);
+            return remaining;
         }
 
         internal static CommandFailure CancelWaiting(WorldState world, PlayerState player, ulong orderId)
@@ -127,11 +173,13 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
-        /// <summary>파괴·철거된 양성소의 대기열만 비운다. 다른 양성소의 진행은 그대로 둔다.</summary>
-        internal static void LoseUnavailableForges(WorldState world, PlayerState player)
+        /// <summary>파괴·철거된 양성소 한 채의 대기열만 비우고 줄을 없앤다. 같은 계열의 다른 양성소 진행은 그대로 둔다.</summary>
+        internal static void LoseForge(WorldState world, PlayerState player, BuildingState forge)
         {
-            if (!player.NatureForge) Clear(world, player, player.TrainingLanes[0], refundActive: false);
-            if (!player.EnergyForge) Clear(world, player, player.TrainingLanes[1], refundActive: false);
+            TrainingLane lane = player.LaneOf(forge.Id);
+            if (lane == null) return;
+            Clear(world, player, lane, refundActive: false);
+            player.TrainingLanes.Remove(lane);
         }
 
         private static void Clear(WorldState world, PlayerState player, TrainingLane lane, bool refundActive)
@@ -154,8 +202,7 @@ namespace ElementalLegion.Shared.Sim
                 return;
             }
             lane.StartTick = world.Tick;
-            lane.EndTick = world.Tick +
-                (long)Math.Ceiling(world.Rules.TrainingSeconds(lane.Element, player.MainElement) * world.Rules.TickRate);
+            lane.EndTick = world.Tick + TrainingForgeChoice.TrainingTicks(world.Rules, lane.Element, player.MainElement);
         }
 
         private static void Refund(PlayerState player, int cost) => player.GainCores(cost);
