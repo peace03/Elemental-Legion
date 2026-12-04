@@ -156,6 +156,7 @@ namespace ElementalLegion.Client.Bootstrap
         internal void ApplyPreferences(ClientPreferences preferences, ControlBindings controls)
         {
             input.Apply(controls);
+            legionCamera.EdgeScrollScale = preferences.EdgeScroll;
             preferences.ApplyAudio(audioPool);
             ApplyBattleMusicPreferences(preferences);
             hud.ApplyPreferences(controls, preferences.Display.UiPercent);

@@ -442,6 +442,28 @@ namespace ElementalLegion.Client.Tests
             Assert.That(holder.GetComponentsInChildren<TMP_Text>(true).Any(label => label.text == "조작 안내"), Is.False);
             var keys = (TMP_Text[])typeof(ClientSettingsScreen).GetField("keyLabels", Hidden).GetValue(screen);
             Assert.That(keys.Length, Is.EqualTo(ControlBindings.Count));
+
+            const string saved = "ElementalLegion.EdgeScroll";
+            bool existed = PlayerPrefs.HasKey(saved);
+            float original = PlayerPrefs.GetFloat(saved);
+            try
+            {
+                var slider = holder.GetComponentsInChildren<UnityEngine.UI.Slider>(true).Single(item => item.name == "Edge scroll speed");
+                Assert.That(slider.minValue, Is.EqualTo(0));
+                Assert.That(slider.maxValue, Is.EqualTo(2));
+                slider.value = 1.54f;
+                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(1.5f).Within(.001f));
+                PlayerPrefs.SetFloat(saved, 9);
+                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(2));
+                PlayerPrefs.DeleteKey(saved);
+                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(1));
+            }
+            finally
+            {
+                if (existed) PlayerPrefs.SetFloat(saved, original);
+                else PlayerPrefs.DeleteKey(saved);
+                PlayerPrefs.Save();
+            }
         }
 
         [Test]
