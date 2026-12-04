@@ -281,6 +281,8 @@ namespace ElementalLegion.Client.Legion
         public void Render(SnapshotTimeline timeline,int owner,System.Numerics.Vector2 predicted,double tick,byte selectedSquad=1)
         {
             if(pool==null)return;
+            // 원소핵을 그리지 않는 프레임에 직전 주변 비춤이 남지 않게 비운다. RenderCores 가 다시 채운다.
+            ClearCoreSpill();
 #if UNITY_EDITOR
             RefreshSceneViewCameras();
 #endif
