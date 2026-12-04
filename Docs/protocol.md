@@ -8,7 +8,7 @@
 - 닉네임은 UTF-8로 1~48B, 최대 16자다. 한글을 포함한 기본 다국어 평면의 글자와 십진 숫자, ASCII 공백·`-`·`_`를 허용한다. 글자나 숫자가 하나 이상 있어야 하며 맨 앞과 뒤의 공백, 보이지 않는 한글 채움 문자는 허용하지 않는다. UTF-8 오류나 잘린 이름은 거절한다. 닉네임은 표시용이며 중복될 수 있다. 서로 다른 세션은 서버가 발급한 플레이어 ID로 구분한다.
 - 클라이언트는 접속 중 Welcome 또는 LobbyState를 기다린다. LobbyState를 받으면 대기실을 열고, Welcome을 받으면 전장을 표시한다. v30부터 서버가 새 참가자의 안전한 시작 위치를 자동으로 정한다.
 - 서버가 연결에 양수 playerId를 배정한다. 유령 복귀에는 기존 ID를 쓰고 새 입장에는 새 ID를 쓴다. 복귀 시 명령 순번과 복제 상태를 초기화한 뒤 현재 시야와 탐색을 다시 보낸다. Build는 격자 칸을 의도로 보내고 서버가 실제 위치를 계산한다. 전투 명령은 하나의 증가하는 sequence와 공용 큐를 쓴다. v27부터 방향·지점 이동과 그 외 명령에 `server.commandRateLimitPerSecond`를 각각 적용하며, 호스트 승계는 두 카운터를 모두 복원한다.
-- Move는 유한한 방향을 안전하게 정규화한다. 분대는 야전 1~3과 수비대 4이며 마스크의 bit0~3이 각각 대응한다. 전체 야전 선택은 7이다. MoveTo는 유한한 맵 내부 지점만 받는다. Transfer는 본진 범위 안의 합류 병력을 즉시 재편한다. 목적이 수비대 4이면 먼 야전 병력도 요청할 수 있으며 본진으로 걸어와 합류한다. 복귀 중에는 SquadId=0, DestinationSquadId=4, IsReinforcing=true이며 수비대 상한을 선점한다. Rally는 목적 야전 분대와 수량을 받는다(0은 기존 호출의 대기 병력 전원). Focus는 자기 분대 1~3 또는 본진 4 중 하나만 받는다. Train은 유효한14원소이며, 모든 명령의 sequence는0보다 커야 한다. 중복·역행 입력은 거절한다.
+- Move는 유한한 방향을 안전하게 정규화한다. 분대는 야전 1~3과 수비대 4이며 마스크의 bit0~3이 각각 대응한다. 전체 야전 선택은 7이다. MoveTo는 유한한 맵 내부 지점만 받는다. `route`는 Replace0(경로를 비우고 교체)/Append1(경유점 추가)/ReplaceLast2(마지막 경유점, 없으면 현재 목적지 갱신)다. 지점 이동 중이 아닌 분대에는 셋 모두 일반 지점 이동과 같다. 현재 목적지와 경유점은 합쳐 `SquadView.MaxRoutePoints`(8)개까지이며, 선택한 분대 하나라도 넘치면 명령 전체를 `WaypointLimit`로 거절한다. Move(방향)는 경로를 비운다. Transfer는 본진 범위 안의 합류 병력을 즉시 재편한다. 목적이 수비대 4이면 먼 야전 병력도 요청할 수 있으며 본진으로 걸어와 합류한다. 복귀 중에는 SquadId=0, DestinationSquadId=4, IsReinforcing=true이며 수비대 상한을 선점한다. Rally는 목적 야전 분대와 수량을 받는다(0은 기존 호출의 대기 병력 전원). Focus는 자기 분대 1~3 또는 본진 4 중 하나만 받는다. Train은 유효한14원소이며, 모든 명령의 sequence는0보다 커야 한다. 중복·역행 입력은 거절한다.
 - v23은 빠른 전송 명령 `QuickTransfer`를 추가한다. 서버와 클라이언트의 버전이나 데이터 해시가 다르면 입장을 거절한다. 빈 분대의 중심 이동은 추가 카메라 시야를 만들지 않는다.
 - `QuickTransfer`는 0보다 큰 순번과 서로 다른 분대 ID 1~4를 받는다. 길이·순번·ID 형식이 잘못되면 `InvalidInput`과 순번 0으로 거절한다. 형식이 맞아도 중복·역행 순번은 `StaleSequence`로 거절한다.
 - 서버는 인증된 소유자의 출발 분대로 향하는 생존 원소부터 ID 오름차순으로 고르고, 부족하면 이미 합류한 원소로 채운다. 수량은 해당 인원과 `legion.squads.quickTransferCount`(현재 3기) 중 작은 값이다. 보낼 병력이 없으면 `Busy`로 거절한다. 수비대가 목적이면 이미 합류한 인원, 복귀 중인 증원, 양성·전향 후보 예약을 모두 세어 빈자리를 계산한다. 빈자리가 부족하면 `PopulationCap`으로 요청 전체를 거절한다.
@@ -70,7 +70,7 @@ WSS 입장권 인증 메시지는 원본 32B다. 인증 뒤 게임 프레임은 
 |28|LobbyAiCount C→S|kind:u8, aiCount:u8|채널0 신뢰|
 |33|LobbyAiDifficulty C→S|kind:u8, aiIndex:u8, difficulty:u8|3B 채널0 신뢰|
 |34|LobbyColor C→S|kind:u8, colorId:u8|2B 채널0 신뢰|
-|35|MoveTo C→S|kind:u8, sequence:u64, squadMask:u8, destinationX/Z:f32×2|18B 채널0 신뢰|
+|35|MoveTo C→S|kind:u8, sequence:u64, squadMask:u8, route:u8, destinationX/Z:f32×2|19B 채널0 신뢰|
 |36|Transfer C→S|kind:u8, sequence:u64, fromSquad:u8, targetSquad:u8, count:i32|15B 채널0 신뢰|
 |37|Focus C→S|kind:u8, sequence:u64, anchor:u8|10B 채널0 신뢰|
 |38|Recall C→S|kind:u8, sequence:u64, targetSquad:u8(1~3)|10B 채널0 신뢰|
@@ -179,7 +179,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 | 부분 | 필드/기술 상한 |
 | --- | --- |
-|자기 상태409B + 귀환 슬롯|기존120B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, (trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64)×2[응집로, 점화로], trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8×2[응집로, 점화로](없으면0), waitingTrainingCount:u16|
+|자기 상태413B + 경유점 + 귀환 슬롯|기존120B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, (trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64)×2[응집로, 점화로], trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드67B×4, waypoint:f32×2×(분대별 waypointCount 합), recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8×2[응집로, 점화로](없으면0), waitingTrainingCount:u16|
 |양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×waitingTrainingCount, 응집로(자연) 대기 주문 다음에 점화로(에너지) 대기 주문, 시설 안에서는 접수 순서. 각 시설 줄의 원소 계열은 그 시설과 같아야 하고 양성 중인 시설에만 대기 주문이 있다. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
 |자기 여정120B|journeyId:i64, total:i64×7, sinceLast:i64×7. 순서: Converted/Rescued/Lost/CoresIn/CoresSpent/BuildingsDestroyed/SiegeWins|
 |자기 철수25B|warningEndTick:i64, siegeEndTick:i64, endTick:i64, used:u8|
@@ -192,7 +192,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 |전향 후보|count:i32, (id:i32,element:u8,position:f32×2,endTick:i64,role:u8,progressTicks:i32)×count; 레코드26B, 최대7,168|
 |사건|count:i32, event71B×count; 최대14,336. 전체 본문은 1MiB 이하|
 
-분대 레코드66B는 `id:u8, center:f32×2, direction:f32×2, heading:f32×2, destination:f32×2, order:u8, appliedSequence:u64, joined:i32, reinforcing:i32, reserved:i32, movementRevision:u32, lastCombatTick:i64`다. ID 1~4 순서로 자기 분대만 보낸다. joined와 reinforcing의 전체 합은 population, reserved의 합은 예약 인구와 같아야 한다. order는 Hold0/MoveDir1/MoveTo2다. 적의 목적지·명령·예약 수량은 전송하지 않는다.
+분대 레코드67B는 `id:u8, center:f32×2, direction:f32×2, heading:f32×2, destination:f32×2, order:u8, appliedSequence:u64, joined:i32, reinforcing:i32, reserved:i32, movementRevision:u32, lastCombatTick:i64, waypointCount:u8`다. ID 1~4 순서로 자기 분대만 보낸다. joined와 reinforcing의 전체 합은 population, reserved의 합은 예약 인구와 같아야 한다. order는 Hold0/MoveDir1/MoveTo2다. waypointCount는 destination 다음에 이어 갈 경유점 수로 0~7이며 MoveTo일 때만 0보다 클 수 있다. 네 레코드 뒤에 분대 ID 순서로 경유점 좌표를 이어 붙인다. 적의 목적지·경유점·명령·예약 수량은 전송하지 않는다.
 
 `lastCombatTick`은 자기 분대의 공격 또는 피격을 서버가 마지막으로 처리한 틱이다. 중립과의 교전 및 합류 중인 원소도 포함하며, 증원은 목적 분대에 기록한다. 교전 기록이 없으면 0이고, 관측 틱보다 클 수 없다. Unity는 이 값으로 전장 경고를 표시한다. 전송에는 상대 ID나 위치를 추가하지 않는다.
 
@@ -232,6 +232,6 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 
 ## 실패와 실행
 
-JoinFailure는 None0/Malformed1/VersionMismatch2/DataMismatch3/InvalidElement4/WorldFull5/InvalidNickname6/InvalidResumeKey7/AlreadyConnected8/RoomStarted9/StorageUnavailable10이다. LobbyError는 NotHost1/NotReady2/SpawnFailed3/InvalidState4/InvalidPacket5/RoomFull6/ColorTaken7이다. CommandAdmission은 Accepted0/UnknownPlayer1/InvalidInput2/StaleSequence3/RateLimited4/QueueFull5다. 형식 오류의 거절 sequence는 0일 수 있다. CommandFailure는 None0/InsufficientCores1/PopulationCap2/Busy3/NotUnlocked4/InvalidPlacement5/BuildingLimit6/MaxLevel7/TrainingNotWaiting8/RecallInterrupted9이다.
+JoinFailure는 None0/Malformed1/VersionMismatch2/DataMismatch3/InvalidElement4/WorldFull5/InvalidNickname6/InvalidResumeKey7/AlreadyConnected8/RoomStarted9/StorageUnavailable10이다. LobbyError는 NotHost1/NotReady2/SpawnFailed3/InvalidState4/InvalidPacket5/RoomFull6/ColorTaken7이다. CommandAdmission은 Accepted0/UnknownPlayer1/InvalidInput2/StaleSequence3/RateLimited4/QueueFull5다. 형식 오류의 거절 sequence는 0일 수 있다. CommandFailure는 None0/InsufficientCores1/PopulationCap2/Busy3/NotUnlocked4/InvalidPlacement5/BuildingLimit6/MaxLevel7/TrainingNotWaiting8/RecallInterrupted9/WaypointLimit10이다.
 
 서버와 클라이언트를 함께 갱신하는 절차는 [README](../README.md)를 따른다. 이전 M3 측정값은 [M3 검증](Reports/2026-11-03-m3-validation.md)에 있다.
