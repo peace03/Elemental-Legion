@@ -218,6 +218,26 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
+        // 관측이 끊겨 원소핵을 그리지 않는 프레임에는 직전의 주변 비춤도 남지 않아야 한다.
+        [Test]
+        public void SpillDoesNotOutliveTheCoresThatCastIt()
+        {
+            var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/LegionClient.prefab"));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                Shader.SetGlobalFloat("_LegionCoreLightCount", 3);
+                visuals.Render(new SnapshotTimeline(4), 1, default, 0);
+                Assert.That(Shader.GetGlobalFloat("_LegionCoreLightCount"), Is.Zero, "관측 없는 프레임");
+
+                Shader.SetGlobalFloat("_LegionCoreLightCount", 3);
+                root.SetActive(false);
+                Assert.That(Shader.GetGlobalFloat("_LegionCoreLightCount"), Is.Zero, "비활성화");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         [Test]
         public void ClientPrefabShipsCoreAssets()
         {
