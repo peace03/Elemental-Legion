@@ -50,7 +50,7 @@ public sealed class GameRulesTests
         GameRules rules = Rules();
         Assert.Equal(9, rules.MaxBaseLevel);
         Assert.Equal(300, rules.MaxPopulation);
-        Assert.Equal(new[] { 30, 50, 75, 100, 140, 180, 220, 260, 300 },
+        Assert.Equal(new[] { 40, 70, 100, 130, 160, 190, 230, 265, 300 },
             Enumerable.Range(1, rules.MaxBaseLevel).Select(rules.PopulationCap));
         for (int rank = 1; rank <= GameRules.MaxFacilityUpgradeRank; rank++)
             Assert.Equal(rank + 1, GameRules.FacilityUpgradeRequiredLevel(rank));
@@ -63,7 +63,7 @@ public sealed class GameRulesTests
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Dome, FacilityUpgradeBranch.A, 1, out _));
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.None, 1, out _));
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.A, 5, out _));
-        Assert.Equal(120, rules.CollectorIntervalTicks);
+        Assert.Equal(90, rules.CollectorIntervalTicks);
         Assert.Equal(1, rules.CollectorCoresPerCycle);
         Assert.Equal(70d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
         Assert.Equal(21d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);

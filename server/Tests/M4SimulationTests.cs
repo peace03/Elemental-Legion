@@ -45,7 +45,7 @@ public sealed class M4SimulationTests
         world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 215, 200));
         world.Step();
         var view = world.GetView(1);
-        Assert.Equal(80, view.CoreBalance);
+        Assert.Equal(85, view.CoreBalance);
         Assert.True(world.BeginGhost(1));
         Assert.Equal(100, view.CoreBalance);
         Assert.Single(view.Buildings);
@@ -78,8 +78,8 @@ public sealed class M4SimulationTests
     }
 
     [Theory]
-    [InlineData(19, false)]
-    [InlineData(20, true)]
+    [InlineData(14, false)]
+    [InlineData(15, true)]
     public void BuildingCostIsChargedOnlyOnSuccessfulConstruction(int cores, bool succeeds)
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), WorldCoreTests.Setup(cores: cores, level: 1), 1);

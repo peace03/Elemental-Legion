@@ -62,7 +62,7 @@ public sealed class M5PersistenceTests
         Assert.Equal(1, current.ReservedPopulation);
         Assert.DoesNotContain(current.Buildings, building => building.IsUnderConstruction);
         Assert.Equal(previous.Journey.Total.CoresSpent, current.Journey.Total.CoresSpent);
-        Assert.Equal(320, current.Journey.Total.CoresIn);
+        Assert.Equal(315, current.Journey.Total.CoresIn);
         Assert.Equal(CommandAdmission.UnknownPlayer, restored.TryEnqueue(1, SimCommand.Rally(1)));
 
         restored.Step();
