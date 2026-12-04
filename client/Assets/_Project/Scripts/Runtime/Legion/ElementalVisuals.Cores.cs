@@ -6,26 +6,26 @@ using UnityEngine.Rendering;
 
 namespace ElementalLegion.Client.Legion
 {
-    /// <summary>바닥 원소핵: 공통 중심선을 도는 고리 6개, 푸른 중심광, 바닥 후광. 표현만 담당한다.</summary>
+    /// <summary>바닥 원소핵: 공통 중심선을 도는 크기가 다른 동심 고리 6개, 푸른 중심광, 바닥 후광. 표현만 담당한다.</summary>
     public sealed partial class ElementalVisuals
     {
         internal const int CoreRingCount = 6;
 
         [Header("바닥 원소핵")]
-        [SerializeField, Tooltip("지름 1m 기준의 얇은 고리 메시입니다. 축은 +Z입니다.")] private Mesh coreRingMesh;
+        [SerializeField, Tooltip("지름 1 기준의 얇은 고리 메시입니다. 축은 +Z입니다.")] private Mesh coreRingMesh;
         [SerializeField, Tooltip("중심광과 바닥 후광에 쓰는 사각 메시입니다.")] private Mesh coreQuad;
         [SerializeField, Tooltip("은백색 고리 재질입니다. 금속 색과 최소 선 두께를 여기서 조절합니다.")] private Material coreRingMaterial;
         [SerializeField, Tooltip("중심광 재질입니다. 밝기와 최소 화면 크기를 여기서 조절합니다.")] private Material coreLightMaterial;
         [SerializeField, Tooltip("바닥 후광 재질입니다. 밝기와 최소 화면 크기를 여기서 조절합니다.")] private Material coreHaloMaterial;
-        [SerializeField, Range(.4f, 3f), Tooltip("고리 지름(m)입니다. 6개 모두 같습니다.")] private float coreSize = 1.25f;
+        [SerializeField, Range(.4f, 3f), Tooltip("가장 바깥 고리의 지름(m)입니다.")] private float coreSize = 1.45f;
         [SerializeField, Range(.2f, 3f), Tooltip("지면에서 원소핵 중심까지의 높이(m)입니다.")] private float coreHeight = .85f;
-        [SerializeField, Range(0f, .4f), Tooltip("중심선 위에서 이웃 고리 중심 사이의 간격(m)입니다.")] private float coreRingSpacing = .09f;
+        [SerializeField, Range(.2f, 2f), Tooltip("가장 안쪽 고리의 지름(m)입니다. 사이 고리는 같은 간격으로 작아집니다. 중심광보다 커야 합니다.")] private float coreInnerSize = .5f;
         [SerializeField, Range(5f, 80f), Tooltip("중심선에 수직인 면에서 고리를 기울인 각도(도)입니다. 0에 가까우면 회전이 보이지 않습니다.")] private float coreRingTilt = 32;
-        [SerializeField, Range(0f, 80f), Tooltip("중심선이 지면에서 들린 각도(도)입니다.")] private float coreAxisElevation = 35;
+        [SerializeField, Range(0f, 80f), Tooltip("중심선이 지면에서 들린 각도(도)입니다.")] private float coreAxisElevation = 45;
         [SerializeField, Min(1), Tooltip("6개 고리가 다시 모두 평행해지는 주기(초)입니다.")] private float coreAlignSeconds = 8;
         [SerializeField, Range(1, 6), Tooltip("한 주기에 첫 고리가 도는 바퀴 수입니다. 다음 고리마다 한 바퀴씩 더 돕니다.")] private int coreRingTurns = 1;
         [SerializeField, Tooltip("원소핵 전체가 세로축을 도는 속도(도/초)입니다.")] private float coreSpinDegrees = 24;
-        [SerializeField, Range(.1f, 2f), Tooltip("중심광의 지름(m)입니다.")] private float coreLightSize = .55f;
+        [SerializeField, Range(.1f, 2f), Tooltip("중심광의 지름(m)입니다.")] private float coreLightSize = .34f;
         [SerializeField, Range(0f, 5f), Tooltip("바닥 후광의 지름(m)입니다.")] private float coreHaloSize = 2.1f;
         [SerializeField, ColorUsage(false, true), Tooltip("평상시 중심광·후광 색입니다.")] private Color coreLightColor = new Color(.16f, .55f, 1.5f);
         [SerializeField, ColorUsage(false, true), Tooltip("만료 직전 중심광·후광 색입니다.")] private Color coreWarningColor = new Color(1.7f, .27f, .04f);
@@ -63,6 +63,17 @@ namespace ElementalLegion.Client.Legion
             Mathf.Repeat(seconds / period, 1) * (firstTurns + ring) * 360;
 
         /// <summary>
+        /// 중심선(+Z) 기준 고리의 자세. 기울인 고리를 중심선 둘레로 돌린다.
+        /// 음의 방향으로 기울여, 정렬 순간의 면이 위(카메라 쪽)를 보게 한다.
+        /// </summary>
+        internal static Quaternion CoreRingRotation(float seconds, float period, int firstTurns, int ring, float tilt) =>
+            Quaternion.AngleAxis(CoreRingAngle(seconds, period, firstTurns, ring), Vector3.forward) * Quaternion.AngleAxis(-tilt, Vector3.right);
+
+        /// <summary>0번이 가장 바깥이며 안쪽으로 같은 간격만큼 작아진다.</summary>
+        internal static float CoreRingDiameter(float outer, float inner, int ring) =>
+            Mathf.Lerp(outer, inner, ring / (float)(CoreRingCount - 1));
+
+        /// <summary>
         /// 핵별 고리 주기 안의 시각(초)과 전체 회전각(도). 접속 시간이나 개체 번호가 커져도
         /// 움직임이 끊기지 않도록 double로 계산해 한 주기 안으로 줄인 뒤 float로 바꾼다.
         /// </summary>
@@ -86,8 +97,6 @@ namespace ElementalLegion.Client.Legion
             double time = Time.timeAsDouble;
             int rings = 0;
             Array.Clear(coreStateCounts, 0, CoreStates);
-            Quaternion tilt = Quaternion.AngleAxis(coreRingTilt, Vector3.right);
-            Vector3 ringScale = Vector3.one * coreSize;
             Quaternion flat = Quaternion.Euler(90, 0, 0);
             foreach (CoreView core in frame.Cores)
             {
@@ -95,10 +104,10 @@ namespace ElementalLegion.Client.Legion
                 var center = new Vector3(core.Position.X, ground + coreHeight, core.Position.Y);
                 CorePhase(time, core.Id, coreAlignSeconds, coreSpinDegrees, out float local, out float yaw);
                 Quaternion axis = Quaternion.Euler(-coreAxisElevation, yaw, 0);
-                Vector3 step = axis * Vector3.forward * coreRingSpacing;
                 for (int ring = 0; ring < CoreRingCount; ring++)
-                    coreRings[rings++] = Matrix4x4.TRS(center + step * (ring - (CoreRingCount - 1) * .5f),
-                        axis * Quaternion.AngleAxis(CoreRingAngle(local, coreAlignSeconds, coreRingTurns, ring), Vector3.forward) * tilt, ringScale);
+                    coreRings[rings++] = Matrix4x4.TRS(center,
+                        axis * CoreRingRotation(local, coreAlignSeconds, coreRingTurns, ring, coreRingTilt),
+                        Vector3.one * CoreRingDiameter(coreSize, coreInnerSize, ring));
                 float remaining = Mathf.Max(0, (float)((core.EndTick - tick) * coreTickSeconds));
                 int state = remaining >= coreWarningSeconds ? 0 : CoreBlinkOn(remaining, coreWarningSeconds, coreBlinkHz) ? 1 : 2;
                 int index = coreStateCounts[state]++;
