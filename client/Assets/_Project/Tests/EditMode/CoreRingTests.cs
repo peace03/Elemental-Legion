@@ -177,6 +177,7 @@ namespace ElementalLegion.Client.Tests
         }
 
         // 묶음 하나(1023개)를 넘는 수와 프로토콜 상한(4096개)에서 예외 없이 모두 제출해야 한다.
+        [TestCase(0)]
         [TestCase(171)]
         [TestCase(1023)]
         [TestCase(1024)]
