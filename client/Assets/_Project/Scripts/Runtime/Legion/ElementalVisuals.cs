@@ -38,7 +38,6 @@ namespace ElementalLegion.Client.Legion
         [SerializeField,Range(0,1),Tooltip("건설 중인 시설의 불투명도입니다.")] private float unfinishedOpacity=0.48f;
         [SerializeField,Min(0.1f),Tooltip("타워 받침과 원소 장식을 합친 높이(m)입니다.")] private float towerHeight=4f;
         [SerializeField, Range(.1f, 2), Tooltip("현재 관측 중인 전향 후보 결정의 표시 크기(m)입니다.")] private float candidateSize = .7f;
-        [SerializeField, Range(.2f, 2f), Tooltip("전장 바닥에 떨어진 원소핵의 표시 크기(m)입니다.")] private float coreSize = .8f;
         private const int GhostUnits=20, GhostBuildings=34, GhostRings=35, Domes=36, Projectiles=37;
         private const int StatusIce=OwnershipStart+OwnershipKinds*(PlayerPalette.Count+1),StatusShield=StatusIce+1;
         private static readonly int Opacity=Shader.PropertyToID("_Opacity"), ElementStyle=Shader.PropertyToID("_Element");
@@ -138,6 +137,7 @@ namespace ElementalLegion.Client.Legion
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
             audioElements = rules.Elements;
+            InitializeCores((float)rules.DeltaTime);
             InitializeQuantumRecall(rules);
             InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
             waterIndex=rules.ElementIndex("water");fireIndex=rules.ElementIndex("fire");smokeIndex=rules.ElementIndex("smoke");windIndex=rules.ElementIndex("wind");earthIndex=rules.ElementIndex("earth");decayIndex=rules.ElementIndex("decay");magnetismIndex=rules.ElementIndex("magnetism");
@@ -281,6 +281,8 @@ namespace ElementalLegion.Client.Legion
         public void Render(SnapshotTimeline timeline,int owner,System.Numerics.Vector2 predicted,double tick,byte selectedSquad=1)
         {
             if(pool==null)return;
+            // 원소핵을 그리지 않는 프레임에 직전 주변 비춤이 남지 않게 비운다. RenderCores 가 다시 채운다.
+            ClearCoreSpill();
 #if UNITY_EDITOR
             RefreshSceneViewCameras();
 #endif
@@ -357,10 +359,7 @@ namespace ElementalLegion.Client.Legion
                 foreach (BuildingView building in observation.Buildings)
                     RenderBuilding(building, seconds);
                 RenderObservedFacilityAfterimages(seconds);
-                foreach (CoreView core in observation.Cores)
-                    matrices[17][counts[17]++] = Matrix4x4.TRS(
-                        new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
-                        Quaternion.Euler(0, Time.time * 40, 15), Vector3.one * coreSize);
+                RenderCores(observation, tick);
                 foreach (ConversionCandidateView candidate in observation.Candidates)
                 {
                     if (candidate.EndTick <= observation.Tick) continue;
@@ -384,7 +383,6 @@ namespace ElementalLegion.Client.Legion
             // 전체 얼음·자기장 본체를 재사용하면 한 유닛이 여러 원소처럼 보인다.
             DrawBatch(domeMesh,statusShell,StatusIce,frozenShellProperties);
             DrawBatch(domeMesh,statusShell,StatusShield);
-            DrawBatch(crystal,profiles[lightIndex].Body,17);
             DrawBatch(crystal, profiles[crystalIndex].Body, Candidates, unfinishedProperties);
             DrawOwnership();
             UpdateSquadBadgeAnchors(owner);
@@ -1039,6 +1037,7 @@ namespace ElementalLegion.Client.Legion
             if (facilityBodyLayers != null) foreach (var layer in facilityBodyLayers) if (layer != null) layer.Clear();
             ClearMoveDestination();
             ClearLocalLights();
+            ClearCoreSpill();
             ClearFacilityEffects();
             if(audioPool!=null)audioPool.Clear();ActiveEffects=auxiliaryParticles=bodyParticleCount=0;
         }
@@ -1057,6 +1056,7 @@ namespace ElementalLegion.Client.Legion
             ReleaseUnitActions();
             ReleaseGlow();
             ReleaseOwnership();
+            ReleaseCores();
             if (poolRoot != null)
             {
                 if (Application.isPlaying) Destroy(poolRoot);

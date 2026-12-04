@@ -71,6 +71,7 @@ Shader "ElementalLegion/ElementBody"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
             #include "LavaBounce.hlsl"
             #include "LegionBurstBacklight.hlsl"
+            #include "CoreSpill.hlsl"
             // 원소 LOD 디테일(0=전투 거리, 1=근접). ElementalVisuals가 매 프레임 설정한다.
             float _LegionElementDetail;
             // 원소 공용 키라이트(ElementalVisuals가 설정). 방향은 표면에서 광원 쪽 단위 벡터, 색은 세기를 곱한 선형 색이다.
@@ -833,6 +834,7 @@ Shader "ElementalLegion/ElementBody"
                 // 소유 링·시설 결정처럼 소유 색을 칠한 재질은 역광을 받지 않는다.
                 finalColor+=LegionBacklightTint(LegionBurstBacklight(input.world,shapeNormal,view),_BaseColor.rgb,_BacklightAlbedoMix)
                     *(1-saturate(_OwnershipTint))*(1-unlit);
+                finalColor+=LegionCoreSpill(input.world,shapeNormal)*(1-saturate(_OwnershipTint))*(1-unlit);
                 float3 foggedColor = MapTestDustPremultiplied(MixFog(finalColor, input.fog), 1.0,
                     MapTestDustAtSurface(input.world));
                 return half4(foggedColor, saturate(alpha * _Opacity * input.detail.w));
