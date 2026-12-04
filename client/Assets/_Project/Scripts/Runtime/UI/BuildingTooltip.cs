@@ -40,7 +40,7 @@ namespace ElementalLegion.Client.UI
         private readonly bool[] actionLacksCores = new bool[ActionSlots];
         private FacilityUpgradeRanks lastRanks;
         private byte lastMoveSpeedRank;
-        private int lastBaseLevel, lastProductionSeconds, requestEntity;
+        private int lastBaseLevel, lastProductionSeconds, requestEntity, lastOwnedOfKind;
         private long lastCoreBalance;
         private bool lastOwned, lastPinned, waiting;
         private ObservatoryUi cardUi;
@@ -276,13 +276,14 @@ namespace ElementalLegion.Client.UI
             byte moveSpeedRank = own ? observation.MoveSpeedRank : (byte)0;
             int productionSeconds = own && !ghost && building.NextProductionTick > 0
                 ? (int)Math.Min(int.MaxValue, Math.Ceiling(Math.Max(0, building.NextProductionTick - observation.Tick) * rules.DeltaTime)) : -1;
+            int ownedOfKind = own ? OwnedOfKind(observation, building.Kind) : -1;
             if (building.Id != lastEntity || building.Kind != lastKind || building.TowerElement != lastElement ||
                 building.Health != lastHealth || building.MaxHealth != lastMaxHealth || remaining != lastRemaining ||
                 ghost != lastGhost || remembered != lastRemembered || building.IsUnderConstruction != lastUnderConstruction ||
                 building.Abandoned != lastAbandoned ||
                 own != lastOwned || pinned != lastPinned || level != lastBaseLevel || cores != lastCoreBalance ||
                 building.UpgradeRanks != lastRanks || moveSpeedRank != lastMoveSpeedRank || productionSeconds != lastProductionSeconds ||
-                !root.gameObject.activeSelf)
+                ownedOfKind != lastOwnedOfKind || !root.gameObject.activeSelf)
             {
                 if (!root.gameObject.activeSelf || building.Id != lastEntity || !own || !pinned) feedback.text = string.Empty;
                 bool changedTarget = !root.gameObject.activeSelf || building.Id != lastEntity;
@@ -307,6 +308,7 @@ namespace ElementalLegion.Client.UI
                 lastRanks = building.UpgradeRanks;
                 lastMoveSpeedRank = moveSpeedRank;
                 lastProductionSeconds = productionSeconds;
+                lastOwnedOfKind = ownedOfKind;
                 title.text = IsTower(building.Kind) && building.TowerElement >= 0 && building.TowerElement < elements.Length
                     ? $"{Name(building.Kind)}\n<size=14>{elements[building.TowerElement]}</size>" : Name(building.Kind);
                 detail.text = own && building.Kind == BuildingKind.Collector
@@ -317,7 +319,7 @@ namespace ElementalLegion.Client.UI
                 text.Clear();
                 if (remembered) text.Append("마지막 관측\n");
                 text.Append("체력 ").AppendFormat("{0:0.##} / {1:0.##}", building.Health, building.MaxHealth);
-                if (building.Kind != BuildingKind.Base) text.Append('\n').Append(BuildTerms(rules, building.Kind));
+                if (building.Kind != BuildingKind.Base) text.Append('\n').Append(CardBuildTerms(rules, building.Kind, ownedOfKind));
                 if (building.Abandoned) text.Append("\n철수 후 가동 정지");
                 else if (remaining >= 0) text.Append("\n건설 중 · ").Append(remaining).Append("초");
                 else if (remembered && building.IsUnderConstruction) text.Append("\n건설 중");
@@ -535,6 +537,26 @@ namespace ElementalLegion.Client.UI
         }
 
         internal static bool IsTower(BuildingKind kind) => kind == BuildingKind.NatureTower || kind == BuildingKind.EnergyTower;
+
+        /// <summary>
+        /// 시설 카드의 건설 조건이다. 내 양성소는 보유·건설 중인 수(ownedOfKind)로 다음 한 채의 실제 건설비를 보여 주고,
+        /// 한도가 찼으면 한도를 보여 준다. 남의 시설(ownedOfKind &lt; 0)과 다른 시설은 기본 건설비다.
+        /// </summary>
+        internal static string CardBuildTerms(GameRules rules, BuildingKind kind, int ownedOfKind)
+        {
+            int limit = rules.ForgeLimit(kind);
+            if (ownedOfKind < 0 || limit <= 1) return BuildTerms(rules, kind);
+            return ownedOfKind >= limit ? $"{limit}채 모두 건설함" : "다음 채 " + BuildTerms(rules, kind, rules.BuildingCost(kind, ownedOfKind));
+        }
+
+        // 철수로 가동 정지된 시설을 뺀 내 같은 종류 시설 수다. 서버 ConstructionSystem.CountOwned와 같은 기준이다.
+        private static int OwnedOfKind(GameplayFrame observation, BuildingKind kind)
+        {
+            int count = 0;
+            foreach (BuildingView other in observation.Buildings)
+                if (other.OwnerId == observation.PlayerId && !other.Abandoned && other.Kind == kind) count++;
+            return count;
+        }
 
         internal static string BuildTerms(GameRules rules, BuildingKind kind, int? cost = null)
             => $"건설 {cost ?? rules.BuildingCost(kind)}핵 · {rules.BuildingConstructionSeconds(kind):0.##}초";
