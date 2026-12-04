@@ -72,6 +72,7 @@ namespace ElementalLegion.Shared.Sim
                 if (arrivals.Count != members.Count) { Cancel(world, player, CommandFailure.InvalidPlacement); continue; }
                 members.Sort((left, right) => left.Id.CompareTo(right.Id));
                 SquadState squad = player.Squads[player.RecallSquad - 1];
+                AddMotionEvents(world, player, squad.Position, arrivals[0], QuantumMotionKind.Recall);
                 squad.Position = arrivals[0]; squad.Destination = squad.Position; squad.Heading = Vector2.UnitY;
                 squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FormationDirty = false; squad.Waypoints.Clear();
                 squad.MovementRevision++;
@@ -81,6 +82,13 @@ namespace ElementalLegion.Shared.Sim
                 ClearCast(player);
                 gridReady = false;
             }
+        }
+
+        /// <summary>상대 화면의 출발·도착 연출용 사건이다. 위치마다 따로 시야로 거르며 목적지 좌표는 도착지가 보이는 관측자만 받는다.</summary>
+        internal static void AddMotionEvents(WorldState world, PlayerState player, Vector2 departure, Vector2 arrival, QuantumMotionKind kind)
+        {
+            world.Events.Add(new SimEvent(SimEventKind.QuantumDeparted, player.Id, 0, 0, departure, detail: (int)kind));
+            world.Events.Add(new SimEvent(SimEventKind.QuantumArrived, player.Id, 0, 0, arrival, detail: (int)kind));
         }
 
         internal static void RelocateUnit(UnitState unit, Vector2 destination, Vector2 squadCenter)

@@ -17,6 +17,8 @@ namespace ElementalLegion.Shared.Net
         private const int SquadCombatBytes = 4 * sizeof(long);
         // 분대별 경유점 수(1바이트)는 고정부, 좌표 목록은 분대 기록 뒤 가변부다. RecallHeaderBytes는 그 뒤 양자 이동 머리 길이다.
         private const int SquadWaypointCountBytes = 4, RecallHeaderBytes = 1 + 8 + 8 + 2;
+        // 시설 레코드의 상태 바이트다. bit0=옛자리 정지, bit1=양자 철수 시전 중인 원시핵.
+        private const byte AbandonedBuildingFlag = 1, EvacuatingBuildingFlag = 2;
         private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=376+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
@@ -86,7 +88,7 @@ namespace ElementalLegion.Shared.Net
                 FacilityUpgradeRanks ranks = own ? building.UpgradeRanks : default;
                 writer.Put(ranks.A);
                 writer.Put(ranks.B);
-                writer.Put((byte)(building.Abandoned ? 1 : 0));
+                writer.Put((byte)((building.Abandoned ? AbandonedBuildingFlag : 0) | (building.Evacuating ? EvacuatingBuildingFlag : 0)));
                 writer.Put(own ? building.NextProductionTick : 0);
             }
             writer.Put(view.Cores.Count);foreach(CoreView core in view.Cores)
@@ -297,11 +299,13 @@ namespace ElementalLegion.Shared.Net
                 float health=reader.GetFloat(),maxHealth=reader.GetFloat();int element=reader.GetByte();long ghostEnd=reader.GetLong();
                 long constructionEnd = reader.GetLong();
                 var ranks = new FacilityUpgradeRanks(reader.GetByte(), reader.GetByte());
-                byte abandoned = reader.GetByte();
+                byte flags = reader.GetByte();
                 long nextProduction = reader.GetLong();
+                bool abandoned = (flags & AbandonedBuildingFlag) != 0, evacuating = (flags & EvacuatingBuildingFlag) != 0;
                 if(id<=previous||player<=0||kind>BuildingKind.Dome||!ValidPoint(position,rules)||!Protocol.Finite(radius)||radius<=0||radius>rules.MapSize||
                     !Protocol.Finite(health)||!Protocol.Finite(maxHealth)||health<=0||health>maxHealth||maxHealth!=rules.BuildingHealth(kind)||
-                    ghostEnd!=0&&ghostEnd<=tick || abandoned>1 || abandoned!=0 && (kind==BuildingKind.Base || constructionEnd!=0))return false;
+                    ghostEnd!=0&&ghostEnd<=tick || flags>(AbandonedBuildingFlag|EvacuatingBuildingFlag) || abandoned && (kind==BuildingKind.Base || constructionEnd!=0) ||
+                    evacuating && (kind!=BuildingKind.Base || ghostEnd!=0))return false;
                 if (constructionEnd != 0 && (constructionEnd <= tick || ghostEnd != 0 ||
                     constructionEnd - tick > rules.BuildingConstructionTicks(kind))) return false;
                 if (element == Protocol.NoTowerElement) element = -1;
@@ -309,10 +313,10 @@ namespace ElementalLegion.Shared.Net
                 // 갈래별 단계는 자기 완공 시설에만 있고, 각 갈래가 시설에 있는 단계이며 원시핵 레벨 잠금을 지켜야 한다.
                 if (ranks.Total != 0 && (player != owner || constructionEnd != 0) ||
                     !rules.ValidFacilityUpgradeRanks(kind, ranks, frame.BaseLevel)) return false;
-                bool producing = player == owner && kind == BuildingKind.Collector && ghostEnd == 0 && constructionEnd == 0 && abandoned == 0;
+                bool producing = player == owner && kind == BuildingKind.Collector && ghostEnd == 0 && constructionEnd == 0 && !abandoned;
                 if (producing ? nextProduction <= tick || nextProduction - tick > rules.CollectorProductionTicks(ranks) : nextProduction != 0) return false;
                 previous=id;frame.BuildingBuffer[index]=new BuildingView(id,player,kind,position,radius,health,maxHealth,element,ghostEnd,constructionEnd,
-                    ranks,nextProduction,abandoned != 0);
+                    ranks,nextProduction,abandoned,evacuating);
             }
             if(!Count(reader,MaxObjects,24,out frame.CoreCount))return false;previous=0;
             for(int index=0;index<frame.CoreCount;index++)
@@ -345,11 +349,14 @@ namespace ElementalLegion.Shared.Net
                 float amount=reader.GetFloat();int detail=reader.GetInt();ulong sequence=reader.GetULong();int element=reader.GetShort();byte hasOrigin=reader.GetByte();
                 Vector2 origin=Point(reader);ObservedEntityKind entityKind=(ObservedEntityKind)reader.GetByte();int entity=reader.GetInt();long at=reader.GetLong();ulong serial=reader.GetULong();
                 ObservedEntityKind sourceKind=(ObservedEntityKind)reader.GetByte(),targetKind=(ObservedEntityKind)reader.GetByte();
-                if(kind>SimEventKind.CoresProduced||player< -1||player==0||source<0||target<0||!ValidPoint(position,rules)||!Protocol.Finite(amount)||amount<0||element< -1||element>=rules.Elements.Count||hasOrigin>1||entityKind>ObservedEntityKind.Candidate||entity<0||at<previousTick||at<0||at>tick||serial<=previousSerial)return false;
+                if(kind>SimEventKind.QuantumArrived||player< -1||player==0||source<0||target<0||!ValidPoint(position,rules)||!Protocol.Finite(amount)||amount<0||element< -1||element>=rules.Elements.Count||hasOrigin>1||entityKind>ObservedEntityKind.Candidate||entity<0||at<previousTick||at<0||at>tick||serial<=previousSerial)return false;
                 if(sourceKind!=ObservedEntityKind.Unit&&sourceKind!=ObservedEntityKind.Building||
                     targetKind!=ObservedEntityKind.Unit&&targetKind!=ObservedEntityKind.Building||
                     source==0&&sourceKind!=ObservedEntityKind.Unit||target==0&&targetKind!=ObservedEntityKind.Unit)return false;
                 if(hasOrigin==0 ? origin!=Vector2.Zero : source==0||element<0||!ValidPoint(origin,rules))return false;
+                // 양자 출발·도착은 위치와 종류만 담는다. 소유자·시전 시각·목적지 등은 함께 보내지 않는다.
+                if((kind==SimEventKind.QuantumDeparted||kind==SimEventKind.QuantumArrived)&&(player!=-1||source!=0||target!=0||entity!=0||
+                    detail<(int)QuantumMotionKind.Recall||detail>(int)QuantumMotionKind.Evacuation||sequence!=0||element!=-1||hasOrigin!=0||amount!=0))return false;
                 if(kind==SimEventKind.BaseUnderAttack&&(player!=owner||source!=0||target!=0||entity!=0||detail!=0||sequence!=0||element!=-1||hasOrigin!=0||amount<0))return false;
                 // int.MaxValue를 f32로 보내면 2^31로 반올림되므로 전송된 값의 상한도 f32로 비교한다.
                 if (kind == SimEventKind.CorePickedUp && (entityKind != ObservedEntityKind.Core || amount <= 0 ||

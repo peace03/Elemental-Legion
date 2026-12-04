@@ -26,7 +26,9 @@ namespace ElementalLegion.Shared.Sim
         public float AttackSpeedMultiplier { get; }
         public float RangeMultiplier { get; }
         public ushort StatusMask { get; }
-        internal UnitView(UnitState unit, float maxHealth, ushort statusMask, bool own = false)
+        /// <summary>양자 이동을 시전 중인 분대의 원소다. 시야 안 관측자 모두에게 공개하며 종료 틱·목적지는 담지 않는다.</summary>
+        public bool QuantumCasting { get; }
+        internal UnitView(UnitState unit, float maxHealth, ushort statusMask, bool own = false, bool quantumCasting = false)
         {
             Id = unit.Id; OwnerId = unit.OwnerId; Element = unit.Element; Position = unit.Position;
             Health = unit.Health; MaxHealth = maxHealth; Shield = unit.Shield; Converted = unit.Converted;
@@ -35,6 +37,7 @@ namespace ElementalLegion.Shared.Sim
             SquadId = unit.SquadId; DestinationSquadId = own ? unit.DestinationSquadId : (byte)0; IsReinforcing = unit.IsReinforcing; MovementRevision = unit.MovementRevision;
             IsSquadTransfer = own && unit.IsSquadTransfer;
             StatusMask = statusMask;
+            QuantumCasting = quantumCasting;
         }
 
         internal static ushort ReadStatusMask(UnitState unit, double time)

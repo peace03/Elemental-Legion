@@ -298,6 +298,7 @@ namespace ElementalLegion.Client.Legion
             long latestUnitTick = timeline.LatestTick;
             renderedUnitCount = displayCount;
             QuantumPull pull = PrepareQuantumMotion(owner, latestUnitTick, seconds);
+            PublishObservedQuantum(owner, seconds);
             evacuationFacilityWarp = pull.Facilities;
             bool groundBodies = PreviewGroundActive && !previewHasSurroundingPlane;
             if (groundBodies && bodySupports == null) PrepareBodySupports();
@@ -735,7 +736,7 @@ namespace ElementalLegion.Client.Legion
             SimEvent data = entry.Data;
             // 시야 밖 핵의 획득량만 전달된 경우 전장에 효과나 소리를 재생하지 않는다.
             if (data.Kind == SimEventKind.CommandRejected || data.Kind == SimEventKind.CommandApplied ||
-                data.Kind == SimEventKind.CorePickedUp && data.EntityId == 0) return;
+                data.Kind == SimEventKind.CorePickedUp && data.EntityId == 0 || TryStartObservedQuantum(data, Now)) return;
             if (data.Kind == SimEventKind.CoresProduced)
             {
                 if (TryStartCollectorBurst(data, Now, out Vector3 center))

@@ -176,7 +176,8 @@ namespace ElementalLegion.Shared.Net
 
         // 전투 표시만 줄이고 확정 결과·경제·명령·경보는 기존 신뢰 전송으로 유지한다.
         private static bool IsCosmetic(SimEventKind kind) => kind == SimEventKind.Attack || kind == SimEventKind.Impact ||
-            kind == SimEventKind.Healed || kind == SimEventKind.ShieldPulse;
+            kind == SimEventKind.Healed || kind == SimEventKind.ShieldPulse ||
+            kind == SimEventKind.QuantumDeparted || kind == SimEventKind.QuantumArrived;
 
         public void WriteChunk(NetDataWriter writer,int part)
         {if(!prepared)throw new InvalidOperationException("Prepare가 필요합니다.");GameplayCodec.WriteChunk(writer,body,tick,owner,revision,batch,part);}

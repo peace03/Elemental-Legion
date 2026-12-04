@@ -7,7 +7,7 @@ using WorldCamera = UnityEngine.Camera;
 
 namespace ElementalLegion.Client.Legion
 {
-    /// <summary>시전 중인 분대나 귀환 직후의 위치 주변에 월드 색 굴절을 합성한다.</summary>
+    /// <summary>시전 중인 분대·원시핵이나 도착 위치 주변에 월드 색 굴절을 합성한다. 자기 연출과 시야 안 상대 연출을 한 패스에서 함께 그린다.</summary>
     public sealed class QuantumRecallDistortionRendererFeature : ScriptableRendererFeature
     {
         [SerializeField, Tooltip("투명 월드까지 그린 카메라 색을 국소 굴절하는 셰이더입니다.")]
@@ -28,17 +28,20 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
-        private readonly struct CameraLens
-        {
-            internal readonly ElementalVisuals Owner;
-            internal readonly Lens Lens;
-            internal readonly int Frame;
+        /// <summary>한 화면에 합성하는 굴절의 기술 상한이다. 셰이더 배열 크기(MAX_LENSES)와 같아야 한다.
+        /// 자기 연출 1개와 관측한 상대 연출 최대 7개를 함께 그리며, 초과한 상대 연출은 그 프레임에 생략한다.</summary>
+        internal const int MaxLenses = 8;
 
-            internal CameraLens(ElementalVisuals owner, Lens lens)
-            { Owner = owner; Lens = lens; Frame = Time.frameCount; }
+        // 자기 연출은 프레임마다 한 개를 교체하고, 상대 연출은 프레임마다 다시 모은다.
+        private sealed class CameraLenses
+        {
+            internal ElementalVisuals Owner;
+            internal Lens Primary;
+            internal int PrimaryFrame = -1, ObservedFrame = -1, ObservedCount;
+            internal readonly Lens[] Observed = new Lens[MaxLenses - 1];
         }
 
-        private static readonly Dictionary<WorldCamera, CameraLens> Cameras = new Dictionary<WorldCamera, CameraLens>();
+        private static readonly Dictionary<WorldCamera, CameraLenses> Cameras = new Dictionary<WorldCamera, CameraLenses>();
         private DistortionPass pass;
         private Material material;
 
@@ -47,14 +50,42 @@ namespace ElementalLegion.Client.Legion
 
         internal static void Publish(WorldCamera camera, ElementalVisuals owner, Lens lens)
         {
-            if (lens.Strength > 0) Cameras[camera] = new CameraLens(owner, lens);
-            else Clear(camera, owner);
+            if (lens.Strength <= 0) { Clear(camera, owner); return; }
+            CameraLenses entry = Entry(camera, owner);
+            entry.Primary = lens;
+            entry.PrimaryFrame = Time.frameCount;
+        }
+
+        /// <summary>시야 안 상대의 양자 연출을 이번 프레임에 추가한다. 상한을 넘으면 false다.</summary>
+        internal static bool PublishObserved(WorldCamera camera, ElementalVisuals owner, Lens lens)
+        {
+            if (ReferenceEquals(camera, null) || lens.Strength <= 0) return true;
+            CameraLenses entry = Entry(camera, owner);
+            if (entry.ObservedFrame != Time.frameCount)
+            {
+                entry.ObservedFrame = Time.frameCount;
+                entry.ObservedCount = 0;
+            }
+            if (entry.ObservedCount == entry.Observed.Length) return false;
+            entry.Observed[entry.ObservedCount++] = lens;
+            return true;
         }
 
         internal static void Clear(WorldCamera camera, ElementalVisuals owner)
         {
-            if (!ReferenceEquals(camera, null) && Cameras.TryGetValue(camera, out CameraLens entry) && entry.Owner == owner)
-                Cameras.Remove(camera);
+            if (!ReferenceEquals(camera, null) && Cameras.TryGetValue(camera, out CameraLenses entry) && entry.Owner == owner)
+                entry.PrimaryFrame = -1;
+        }
+
+        private static CameraLenses Entry(WorldCamera camera, ElementalVisuals owner)
+        {
+            if (!Cameras.TryGetValue(camera, out CameraLenses entry)) Cameras[camera] = entry = new CameraLenses();
+            if (entry.Owner != owner)
+            {
+                entry.Owner = owner;
+                entry.PrimaryFrame = entry.ObservedFrame = -1;
+            }
+            return entry;
         }
 
         public override void Create()
@@ -79,16 +110,25 @@ namespace ElementalLegion.Client.Legion
             if (pass == null || camera == null || cameraData.cameraType != CameraType.Game ||
                 cameraData.renderType != CameraRenderType.Base || !cameraData.resolveFinalTarget ||
                 !cameraData.isDefaultViewport || camera.stereoEnabled ||
-                !Cameras.TryGetValue(camera, out CameraLens entry) || entry.Frame != Time.frameCount ||
+                !Cameras.TryGetValue(camera, out CameraLenses entry) ||
                 entry.Owner == null || !entry.Owner.isActiveAndEnabled)
                 return;
 
-            Lens lens = entry.Lens;
-            if (!TryProject(camera, lens, out Vector4 area)) return;
-
-            pass.Area = area;
-            pass.Motion = new Vector4(lens.Strength, lens.Wave, lens.Contraction, 0);
+            int frame = Time.frameCount, count = 0;
+            if (entry.ObservedFrame == frame)
+                for (int index = 0; index < entry.ObservedCount; index++) Add(camera, entry.Observed[index], ref count);
+            // 자기 연출을 마지막에 합성해 상대 연출과 겹쳐도 자기 분대의 형상이 우선한다.
+            if (entry.PrimaryFrame == frame) Add(camera, entry.Primary, ref count);
+            if (count == 0) return;
+            pass.Count = count;
             renderer.EnqueuePass(pass);
+        }
+
+        private void Add(WorldCamera camera, Lens lens, ref int count)
+        {
+            if (count == MaxLenses || !TryProject(camera, lens, out Vector4 area)) return;
+            pass.Areas[count] = area;
+            pass.Motions[count++] = new Vector4(lens.Strength, lens.Wave, lens.Contraction, 0);
         }
 
         private static bool TryProject(WorldCamera camera, Lens lens, out Vector4 area)
@@ -119,12 +159,14 @@ namespace ElementalLegion.Client.Legion
             private static readonly int SourceId = Shader.PropertyToID("_BlitTexture");
             private static readonly int ScaleBiasId = Shader.PropertyToID("_BlitScaleBias");
             private static readonly int SourceScaleId = Shader.PropertyToID("_RecallSourceScale");
-            private static readonly int LensId = Shader.PropertyToID("_RecallLens");
-            private static readonly int MotionId = Shader.PropertyToID("_RecallMotion");
+            private static readonly int LensesId = Shader.PropertyToID("_RecallLenses");
+            private static readonly int MotionsId = Shader.PropertyToID("_RecallMotions");
+            private static readonly int CountId = Shader.PropertyToID("_RecallLensCount");
 
             private readonly Material material;
             private readonly MaterialPropertyBlock properties = new MaterialPropertyBlock();
-            internal Vector4 Area, Motion;
+            internal readonly Vector4[] Areas = new Vector4[MaxLenses], Motions = new Vector4[MaxLenses];
+            internal int Count;
 
             internal DistortionPass(Material material)
             {
@@ -138,7 +180,8 @@ namespace ElementalLegion.Client.Legion
                 internal TextureHandle Source, Destination;
                 internal Material Material;
                 internal MaterialPropertyBlock Properties;
-                internal Vector4 Area, Motion;
+                internal readonly Vector4[] Areas = new Vector4[MaxLenses], Motions = new Vector4[MaxLenses];
+                internal int Count;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -161,8 +204,9 @@ namespace ElementalLegion.Client.Legion
                     data.Destination = destination;
                     data.Material = material;
                     data.Properties = properties;
-                    data.Area = Area;
-                    data.Motion = Motion;
+                    System.Array.Copy(Areas, data.Areas, Count);
+                    System.Array.Copy(Motions, data.Motions, Count);
+                    data.Count = Count;
                     builder.UseTexture(source, AccessFlags.Read);
                     builder.SetRenderAttachment(destination, 0, AccessFlags.WriteAll);
                     builder.SetRenderFunc(static (PassData payload, RasterGraphContext context) => Draw(payload, context));
@@ -178,15 +222,17 @@ namespace ElementalLegion.Client.Legion
                 Vector4 scale = source.useScaling ? source.rtHandleProperties.rtHandleScale : Vector4.one;
                 TextureUVOrigin origin = context.GetTextureUVOrigin(data.Source);
                 bool flip = origin != context.GetTextureUVOrigin(data.Destination);
-                Vector4 area = data.Area;
-                if (origin == TextureUVOrigin.TopLeft) area.y = 1 - area.y;
+                Vector4[] areas = data.Areas;
+                if (origin == TextureUVOrigin.TopLeft)
+                    for (int index = 0; index < data.Count; index++) areas[index].y = 1 - areas[index].y;
 
                 MaterialPropertyBlock block = data.Properties;
                 block.SetTexture(SourceId, (Texture)data.Source);
                 block.SetVector(ScaleBiasId, flip ? new Vector4(scale.x, -scale.y, 0, scale.y) : new Vector4(scale.x, scale.y, 0, 0));
                 block.SetVector(SourceScaleId, scale);
-                block.SetVector(LensId, area);
-                block.SetVector(MotionId, data.Motion);
+                block.SetVectorArray(LensesId, areas);
+                block.SetVectorArray(MotionsId, data.Motions);
+                block.SetFloat(CountId, data.Count);
                 context.cmd.DrawProcedural(Matrix4x4.identity, data.Material, 0, MeshTopology.Triangles, 3, 1, block);
             }
         }

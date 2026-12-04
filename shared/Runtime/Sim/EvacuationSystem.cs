@@ -205,6 +205,7 @@ namespace ElementalLegion.Shared.Sim
         {
             Vector2 arrival = recallSlots[0];
             Vector2 origin = player.BasePosition;
+            RecallSystem.AddMotionEvents(world, player, origin, destination, QuantumMotionKind.Evacuation);
             foreach (BuildingState building in moving)
                 building.Position = Translate(building.Position, origin, destination);
             player.BasePosition = destination;

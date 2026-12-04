@@ -138,6 +138,7 @@ namespace ElementalLegion.Client.Legion
             recallSquad = recallArrivingSquad = 0;
             recallEnd = recallReady = 0;
             ResetQuantumEvacuation();
+            ResetObservedQuantum();
             QuantumRecallDistortionRendererFeature.Clear(targetCamera, this);
         }
 
