@@ -649,6 +649,7 @@ namespace ElementalLegion.Client.Tests
                     foreach (float edge in new[] { 0, size })
                     {
                         rig.Inspect(new System.Numerics.Vector2(center, edge));
+                        rig.UpdateCamera(10f);
                         var frame = preview.CaptureFrame(view);
                         var offset = frame.BurstImageOffset;
                         Vector3 image = preview.OpeningOrigin + new Vector3(offset.x, 0, offset.y);
@@ -780,6 +781,7 @@ namespace ElementalLegion.Client.Tests
                 foreach (float z in new[] { 0f, rules.MapSize })
                 {
                     rig.Inspect(new System.Numerics.Vector2(origin.x, z));
+                    rig.UpdateCamera(10f);
                     var frame = preview.CaptureFrame(rig.View);
                     Assert.That(new Vector3(frame.Burst.x, frame.Burst.z, frame.Burst.y), Is.EqualTo(origin));
                     Vector3 screen = rig.View.WorldToViewportPoint(origin);
