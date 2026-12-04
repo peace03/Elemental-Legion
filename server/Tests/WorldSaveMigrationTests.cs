@@ -800,6 +800,71 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(1, view.TrainedCount);
     }
 
+    [Fact]
+    public void RealSchemaSixSaveKeepsCollectorsAboveTheNewLimitAndOnlyBlocksNewOnes()
+    {
+        using var directory = new TestDirectory();
+        GameRules rules = GameRulesTests.Rules();
+        string source = directory.Child("before"), output = directory.PathFor("after");
+        string primary = Path.Combine(source, "world-v38c.json");
+        // aeea1bf 코드가 저장한 월드다. 옛 상한(24대)까지 지었고 1대는 주기 1단계, 1대는 공사 중이다.
+        File.Copy(Path.Combine(Root, "server/Tests/Fixtures/v38-schema6-collectors-world.json"), primary);
+        byte[] sourceBytes = File.ReadAllBytes(primary);
+        JObject before = (JObject)JObject.Parse(File.ReadAllText(primary))["Save"]!["World"]!;
+        JToken[] Collectors(JObject world) => world["Buildings"]!.Where(building => (int)building["Kind"]! == (int)BuildingKind.Collector).ToArray();
+        Assert.Equal(24, Collectors(before).Length);
+        Assert.True(Collectors(before).Length > rules.CollectorSlots);
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, V38Data, TargetData));
+        Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
+
+        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-v38c.json")))["Save"]!["World"]!;
+        Assert.Equal(before["Players"]![0]!["Cores"], migrated["Players"]![0]!["Cores"]);
+        long tick = (long)before["Tick"]!;
+        JToken[] oldBuildings = before["Buildings"]!.ToArray(), newBuildings = migrated["Buildings"]!.ToArray();
+        Assert.Equal(oldBuildings.Length, newBuildings.Length);
+        int shortened = 0;
+        for (int index = 0; index < oldBuildings.Length; index++)
+        {
+            var expected = (JObject)oldBuildings[index].DeepClone();
+            long next = (long)expected["NextProductionTick"]!;
+            long limit = tick + rules.CollectorProductionTicks(new FacilityUpgradeRanks((byte)(int)expected["UpgradeRankA"]!, 0));
+            // 새 주기보다 긴 생산 대기만 새 주기로 줄고 나머지 필드는 그대로다.
+            if (next > limit) { expected["NextProductionTick"] = limit; shortened++; }
+            Assert.True(JToken.DeepEquals(expected, newBuildings[index]), expected.ToString());
+        }
+        Assert.True(shortened >= 2);
+
+        WorldSave saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("v38c"));
+        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
+        Assert.True(restored.TryResumeGhost(1));
+        WorldView view = restored.GetView(1);
+        // 완공 포집기 23대는 상한(20)을 넘어도 남는다. 공사 중이던 1대는 상한과 무관한 기존 로그아웃 규칙으로 실지불액을 돌려받는다.
+        JToken pending = Assert.Single(Collectors(before), building => (long)building["ConstructionEndTick"]! != 0);
+        Assert.Equal(23, view.Buildings.Count(building => building.Kind == BuildingKind.Collector));
+        long balance = view.CoreBalance;
+        Assert.Equal((long)before["Players"]![0]!["Cores"]! + (long)pending["PaidCores"]!, balance);
+        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Build(100, BuildingKind.Collector, 216, 200)));
+        restored.Step();
+        SimEvent rejection = Assert.Single(restored.GetView(1).Events, item => item.Sequence == 100);
+        Assert.Equal(SimEventKind.CommandRejected, rejection.Kind);
+        Assert.Equal((int)CommandFailure.BuildingLimit, rejection.Detail);
+        view = restored.GetView(1);
+        Assert.Equal(23, view.Buildings.Count(building => building.Kind == BuildingKind.Collector));
+        Assert.True(view.CoreBalance >= balance);
+        // 초과분을 가진 채 다시 저장해도 그대로 열린다.
+        var reopened = SimulationWorld.RestoreCheckpoint(rules, restored.CaptureCheckpoint());
+        Assert.Equal(23, reopened.GetView(1).Buildings.Count(building => building.Kind == BuildingKind.Collector));
+
+        // 원본 주기로도 불가능한 생산 시각은 줄이지 않고 거절한다.
+        JObject invalid = JObject.Parse(File.ReadAllText(primary));
+        Collectors((JObject)invalid["Save"]!["World"]!)[1]["NextProductionTick"] = tick + 10_000;
+        string corrupt = directory.Child("corrupt"), rejected = directory.PathFor("rejected");
+        File.WriteAllText(Path.Combine(corrupt, "world-v38c.json"), invalid.ToString(Formatting.None));
+        Assert.ThrowsAny<Exception>(() => WorldSaveMigration.Run(corrupt, rejected, V38Data, TargetData));
+        Assert.False(Directory.Exists(rejected));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

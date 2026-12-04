@@ -108,6 +108,7 @@ public static class WorldSaveMigration
                         else
                             throw new InvalidDataException("저장 스키마와 게임 데이터가 지원하는 이관 범위에 맞지 않습니다.");
                         WorldCheckpointUpgrade.ClampNeutralRespawnWait((JObject)payload["World"]!, sourceData, targetRules);
+                        WorldCheckpointUpgrade.ClampCollectorProductionWait((JObject)payload["World"]!, sourceData, targetRules);
                         wrapper["DataHash"] = targetRules.DataHash;
                         WriteMigration(written, wrapper);
                         break;
@@ -201,7 +202,7 @@ public static class WorldSaveMigration
     }
 
     // 밸런스 1단계(R1)가 바꾼 포집기 가격·주기·1단계 강화와 레벨 1~8 인구 상한이다. 스키마 5·6 저장을 스키마 7로 올릴 때만
-    // 이 값의 차이를 허용한다. 인구 상한은 복원 때 레벨로 다시 계산하고, 포집기 다음 생산 시각은 한 주기만 옛 값을 쓴다.
+    // 이 값의 차이를 허용한다. 인구 상한은 복원 때 레벨로 다시 계산하고, 새 주기보다 긴 포집기 생산 대기는 새 주기로 줄인다.
     private static readonly string[] BalanceStepOnePaths =
     {
         "buildings.collector.cost", "buildings.collector.production.intervalSeconds", "facilityUpgrades.collector.a[0].effect",
