@@ -154,7 +154,7 @@ CancelTraining의 orderId는 소유자별로 발급하는 양성 주문 번호�
 
 Welcome의 `roomPlayers`는 상시 월드에서 0이며, 방에서는 서버가 게임 시작 시 확정한 플레이어와 AI의 합이다. `mapSize`에는 서버가 사용하는 실제 맵 한 변을 보낸다. `layout`은 없으면 0, 있으면 1이다. 구형 저장을 이관한 방은 배치 0과 원래 맵 크기를 쓴다. 클라이언트는 길이가 유한한 양수이며 JSON의 월드 크기 이내인지 검사하고, 같은 방을 승계하는 중에는 기존 인원·맵 크기·배치가 달라지면 연결을 종료한다. Welcome보다 먼저 도착한 복제 패킷은 제한된 버퍼에 보관했다가 크기와 배치를 적용한 뒤 처리한다.
 
-Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, flags:u8, health:f32, shield:f32, statusMask:u16, squadId:u8, movementRevision:u32`이다. 중립은 `owner=-1`, `squadId=0`이다. 증원도 합류 전까지 `squadId=0`이다. flags bit0=수비대/bit1=전향됨/bit2=유령/bit3=합류 중/bit4=분대 간 전송이며 나머지는 0이다. bit4는 자기 원소가 이동 중이고 `squadId=0`일 때만 설정한다. 미니맵은 이 비트로 전송 병력을 점으로 그린다. 합류 중 병력의 목적 분대별 인원은 자기 분대 레코드에 포함한다. 상태 bit0..6=Wet/Chill/Burn/Radiation/Freeze/EarthMark/Smoke, bit7=Haste, bit8=Steam, bit9=Sand이다.
+Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, flags:u8, health:f32, shield:f32, statusMask:u16, squadId:u8, movementRevision:u32`이다. 중립은 `owner=-1`, `squadId=0`이다. 증원도 합류 전까지 `squadId=0`이다. flags bit0=수비대/bit1=전향됨/bit2=유령/bit3=합류 중/bit4=분대 간 전송/bit5=양자 이동 시전 중이며 나머지는 0이다. bit5는 소유자가 있고 합류를 마친 분대 1~3의 원소에만 설정하며, 관측자의 시야 안 원소에만 실린다. bit4는 자기 원소가 이동 중이고 `squadId=0`일 때만 설정한다. 미니맵은 이 비트로 전송 병력을 점으로 그린다. 합류 중 병력의 목적 분대별 인원은 자기 분대 레코드에 포함한다. 상태 bit0..6=Wet/Chill/Burn/Radiation/Freeze/EarthMark/Smoke, bit7=Haste, bit8=Steam, bit9=Sand이다.
 
 - 상대 좌표는 `round((position-anchor)/mapSize*32767)`다. 축별 최대 오차는 `mapSize/65534`m이며 디코딩 반올림 경계만 보정한다.
 - 기술 상한 7,168기, 청크당 34기, 최대 211청크다. 빈 관측도 헤더 한 청크를 보낸다.
@@ -186,7 +186,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 |구성|공유 원소 순서별 count:i32×14; 합은 population|
 |접속 순위|count:i32, (playerId:i32,score:i64,colorId:u8,nickname)×count; 레코드 16~63B, 최대 server.maxPlayers|
 |소유 색|count:i32, (playerId:i32,colorId:u8)×count; 레코드 5B, 최대 server.maxPlayers|
-|건물|count:i32, (id:i32,owner:i32,kind:u8,position:f32×2,radius:f32,hp:f32,maxHp:f32,towerElement:u8,ghostEndTick:i64,constructionEndTick:i64,upgradeRankA:u8,upgradeRankB:u8,abandoned:u8,nextProductionTick:i64)×count; 레코드 57B, 최대1024|
+|건물|count:i32, (id:i32,owner:i32,kind:u8,position:f32×2,radius:f32,hp:f32,maxHp:f32,towerElement:u8,ghostEndTick:i64,constructionEndTick:i64,upgradeRankA:u8,upgradeRankB:u8,flags:u8,nextProductionTick:i64)×count; 레코드 57B, 최대1024|
 |핵|count:i32, (id:i32,amount:i32,position:f32×2,endTick:i64)×count; 최대4096|
 |영역|count:i32, (id:i32,reaction:u8,position:f32×2,radius:f32,endTick:i64)×count; 최대4096|
 |전향 후보|count:i32, (id:i32,element:u8,position:f32×2,endTick:i64,role:u8,progressTicks:i32)×count; 레코드26B, 최대7,168|
@@ -196,9 +196,9 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 `lastCombatTick`은 자기 분대의 공격 또는 피격을 서버가 마지막으로 처리한 틱이다. 중립과의 교전 및 합류 중인 원소도 포함하며, 증원은 목적 분대에 기록한다. 교전 기록이 없으면 0이고, 관측 틱보다 클 수 없다. Unity는 이 값으로 전장 경고를 표시한다. 전송에는 상대 ID나 위치를 추가하지 않는다.
 
-양자 이동의 시전 분대·완료 틱·공유 대기와 귀환 슬롯도 자기 상태다. 미리 확보한 귀환 슬롯 수는 `RecallReservedSlotCount`이며, 이보다 큰 분대에 필요한 추가 슬롯은 서버가 귀환 완료 때 배치한다. 슬롯 사이에는 최소 원소 간격을 유지한다. 건물과 슬롯의 여유는 건물 반경에 `MinimumSeparation/2`를 더해 검사한다. 상대의 시전·대기·귀환 구역은 전송하지 않는다. 시전이 이어지면 60틱 뒤 생존한 합류 원소 전체를 한 번에 옮기고, 성공 틱부터 1,200틱을 기다린다. 0 방향의 키 해제와 진형 정리·충돌 회피에 따른 위치 변화는 시전을 유지한다. 시전 분대의 새 방향 입력·지점 이동 명령과 유효한 적 피해는 시전을 취소한다. 결과는 실제 서버 틱과 JSON의 시전·대기 값을 따른다.
+양자 이동의 시전 분대·완료 틱·공유 대기와 귀환 슬롯도 자기 상태다. 미리 확보한 귀환 슬롯 수는 `RecallReservedSlotCount`이며, 이보다 큰 분대에 필요한 추가 슬롯은 서버가 귀환 완료 때 배치한다. 슬롯 사이에는 최소 원소 간격을 유지한다. 건물과 슬롯의 여유는 건물 반경에 `MinimumSeparation/2`를 더해 검사한다. 상대에게는 시야 안 시전 분대의 원소 bit5와 출발·도착 사건만 보내고, 완료 틱·진행률·목적지·공유 대기·귀환 구역은 전송하지 않는다. 시전이 이어지면 60틱 뒤 생존한 합류 원소 전체를 한 번에 옮기고, 성공 틱부터 1,200틱을 기다린다. 0 방향의 키 해제와 진형 정리·충돌 회피에 따른 위치 변화는 시전을 유지한다. 시전 분대의 새 방향 입력·지점 이동 명령과 유효한 적 피해는 시전을 취소한다. 결과는 실제 서버 틱과 JSON의 시전·대기 값을 따른다.
 
-양자 철수의 `endTick`이 양수면 시전 중이다. 접수와 시전은 소유자의 승인·실행 사건과 상태로 전달한다. 성공하면 `used`가 켜지고 원시핵과 시설의 새 좌표가 기존 상태 필드에 반영된다. 미선정 후보나 미관측 점거 주체는 보내지 않는다. `abandoned`는 이전 규칙으로 옛자리에 정지한 시설을 복원하기 위해 유지한다.
+양자 철수의 `endTick`이 양수면 시전 중이다. 접수와 시전은 소유자의 승인·실행 사건과 상태로 전달한다. 성공하면 `used`가 켜지고 원시핵과 시설의 새 좌표가 기존 상태 필드에 반영된다. 미선정 후보나 미관측 점거 주체는 보내지 않는다. 시설 레코드의 flags bit0(`abandoned`)는 이전 규칙으로 옛자리에 정지한 시설을 복원하기 위해 유지한다. bit1은 양자 철수를 시전 중인 원시핵이며 원시핵에만 설정한다. 시설 레코드는 시야 안에서만 상대에게 가므로 bit1도 시야 안 원시핵에만 실린다. 상대에게 철수 `endTick`·진행률·목적지는 보내지 않는다.
 
 양성 요청 하나는 1~4기를 한꺼번에 접수하거나 거절한다. 응집로(자연 원소)와 점화로(에너지 원소)는 대기열과 진행 타이머를 따로 갖고 병렬로 양성한다. 양성소가 비어 있으면 그 시설의 진행 원소는 -1이고 시각·목적 분대는 0이다. 시설별 진행 항목과 각 대기 주문의 목적 분대를 따로 보낸다. 분대별 양성 예약은 그 분대의 전체 예약 이하여야 하며 나머지는 후보 예약이다. 수비대 목적은 대기 병력과 수비대 예약 하위 상한을 사용한다. 야전 목적은 본진에서 태어난 뒤 `squadId=0, IsReinforcing=true`로 이동하며 도착 때 해당 분대로 합류한다. 이동 중에도 실제 생존 인구에 한 번만 포함하고 각 대기 주문은 고유 ID로 취소한다. 주문 ID는 입력 sequence와 독립적이다.
 
@@ -210,8 +210,9 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 
 여정 ID는 현재 월드에서 재사용하지 않는 자기 playerId와 같아야 한다. 모든 카운터는0 이상, sinceLast는 항목별 total 이하다. 공개 순위에는 종합점수와 기존 공개 식별자만 유지하며 세부 여정은 없다. 확인 명령은 서버 실행 시점의 total을 기준으로 삼고 기존 인증·순번·제한·승계 큐를 통과한다. 결과 화면은 서버의 최종값만 사용한다. 사망 손실은 제거 시점에 기록하고 구출은 별도 획득으로 기록한다. 기존 trained/converted 통계는 합계가 i64 상한에 닿으면 증가를 멈추며 실제 생성·전향·여정 결과는 계속 처리한다.
 
-- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13, Demolish14, CancelEvacuation15다. Demolish와 CancelEvacuation의 `amount`는 0이다.
+- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14, QuantumDeparted15, QuantumArrived16다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13, Demolish14, CancelEvacuation15다. Demolish와 CancelEvacuation의 `amount`는 0이다.
 - QuickTransfer 성공은 `CommandApplied`에 원래 `commandSequence`와 실제 출발 수량 `amount`를 담는다. `amount`는 f32 필드에 담은 1 이상 `QuickTransferCount` 이하의 정수다. 실패는 원래 순번의 `CommandRejected`에 `detail`로 사유를 담는다. 이 결과는 요청 소유자에게만 전송하며, 클라이언트는 자기 ID·양의 순번·허용 수량을 검증한다. 결과에는 출발·목적 분대 ID나 원소 ID를 담지 않는다.
+- QuantumDeparted·QuantumArrived는 상대 화면의 양자 이동·철수 연출용이다. 서버는 출발 틱에 두 사건을 만들고 위치마다 따로 시야로 거른다. QuantumDeparted의 position은 출발 분대 중심 또는 옛 원시핵 좌표, QuantumArrived의 position은 귀환 분대 중심 또는 새 원시핵 좌표다. 시전자 본인에게는 보내지 않는다(자기 상태로 연출). owner는 -1, detail은 Recall0/Evacuation1, sourceId·targetId·entityId·amount·sequence는 0, element는 -1, hasSourcePosition은 0이다. 도착지가 시야 밖이면 QuantumArrived를 보내지 않으므로 목적지가 새지 않는다. 표시 사건이라 본문 한도를 넘으면 전투 표시와 함께 먼저 줄인다.
 - BaseUnderAttack은 피격 시설의 소유자에게만 전달한다. position은 자기 피격 시설, amount는 실제 피해다. 첫 원시핵 타격이 공성 예고로 피해를 보류하면 amount는 0이다. sourceId·targetId·entityId·detail·sequence는0, element는-1, hasSourcePosition은0, sourcePosition은(0,0)이다. 같은 본진 구역의 경보는 JSON의 100틱 동안 모으며 소유자별 경보 시점을 저장·승계한다. 소리와 화면 안내는 이 사건만 사용하며 공격자의 좌표·방향을 추정해 표시하지 않는다.
 - 건물 kind는 Base0/NatureForge1/EnergyForge2/Collector3/NatureTower4/EnergyTower5/Dome6이다. 타워 이외의 원소 필드는 255다. ghostEndTick은 유령이 아닌 경우 0이다. reaction은 JSON의 6반응 순서다.
 - 시설의 `upgradeRankA`와 `upgradeRankB`는 소유자에게만 보내며 미강화 갈래는 0이다. 수신자는 각 갈래 단계가 그 시설에 있는 단계이고 자기 원시핵 레벨 잠금을 지키는지, 건설 중이 아닌지 확인한다. `nextProductionTick`은 생산 중인 자기 포집기의 다음 지급 틱이다. 건설 중·유령 상태·다른 종류의 시설에서는 0이다. 적 시설의 세 필드는 시야 안에서도 모두 0이다.
