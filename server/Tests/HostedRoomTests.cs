@@ -20,6 +20,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>중계와 방장 런타임을 실제 루프백 TLS로 연결한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostedRoomTests
 {
     [Fact]

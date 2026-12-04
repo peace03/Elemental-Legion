@@ -10,6 +10,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>정상 입장·명령 경로에서 재입장 보상과 방 전장 호환성을 검사한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class MainWorldReentryTests
 {
     [Fact]

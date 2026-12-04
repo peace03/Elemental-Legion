@@ -1,3 +1,4 @@
+using ElementalLegion.Server;
 using ElementalLegion.Shared.Net;
 using LiteNetLib.Utils;
 using Xunit;
@@ -108,5 +109,29 @@ public sealed class HostMigrationProtocolTests
         Assert.Equal(2UL, (ulong)json["generation"]!);
         Assert.Equal(offer.RoomId, (string?)json["roomId"]);
         await Assert.ThrowsAsync<ArgumentException>(() => HostedServerProcess.StartAsync("untrusted-relative.exe", input, true, CancellationToken.None));
+    }
+
+    [Fact]
+    public void HostLauncherWaitsLongerThanTheRoomServerStartupLimit()
+    {
+        // 자식이 시작 실패를 스스로 끝내기 전에 부모가 먼저 끊으면 원인이 시간 초과로만 보인다.
+        Assert.True(PlayerHostedServer.HostStartupTimeout.TotalSeconds + 5 <= HostedServerProcess.DefaultStartupSeconds);
+    }
+
+    [Fact]
+    public async Task BackupAcknowledgmentReportsAClosedSocketAsConnectionLoss()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new System.Net.Sockets.TcpClient();
+        await client.ConnectAsync(System.Net.IPAddress.Loopback, ((System.Net.IPEndPoint)listener.LocalEndpoint).Port);
+        using var accepted = await listener.AcceptTcpClientAsync();
+        using var host = System.Net.WebSockets.WebSocket.CreateFromStream(client.GetStream(), false, null, TimeSpan.Zero);
+        using var relay = System.Net.WebSockets.WebSocket.CreateFromStream(accepted.GetStream(), true, null, TimeSpan.Zero);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task closing = relay.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+        // 승계 백업 루프와 실행 종료 처리는 소켓 종료만 정상 정리하므로 형식 오류로 보고하면 방 서버가 비정상 종료된다.
+        await Assert.ThrowsAsync<System.Net.WebSockets.WebSocketException>(() => MigrationSnapshotTransfer.ReadAcknowledgment(host, timeout.Token));
+        await closing;
     }
 }

@@ -12,6 +12,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>소유 색의 서버 배정, 패킷 검증과 저장 호환성을 확인한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class PlayerColorTests
 {
     [Fact]

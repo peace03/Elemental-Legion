@@ -70,6 +70,8 @@ internal static class MigrationSnapshotTransfer
         for (int fragments = 0; fragments < buffer.Length; fragments++)
         {
             ValueWebSocketReceiveResult part = await socket.ReceiveAsync(buffer.AsMemory(length), stop);
+            // 상대가 닫은 소켓은 형식 오류가 아니라 연결 종료로 알려 호출자의 정상 종료 처리에 맡긴다.
+            if (part.MessageType == WebSocketMessageType.Close) throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
             if (part.MessageType != expected) throw new InvalidDataException("승계 백업 메시지 종류가 잘못됐습니다.");
             length += part.Count;
             if (length >= buffer.Length) throw new InvalidDataException("승계 백업 메시지가 너무 큽니다.");

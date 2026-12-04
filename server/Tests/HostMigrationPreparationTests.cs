@@ -17,6 +17,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>실제 복원과 참가자 검증을 마친 후보만 승계 준비를 알릴 수 있다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostMigrationPreparationTests
 {
     [Fact]

@@ -17,6 +17,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>마지막 참가자가 나갈 때 시작 중인 예비 서버도 정상 정리한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class HostMigrationStartupTests
 {
     [Theory]

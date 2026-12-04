@@ -13,6 +13,7 @@ using Xunit;
 namespace ElementalLegion.Tests;
 
 /// <summary>M4 명령과 관측의 바이너리 경계를 검증한다.</summary>
+[Collection(RealTimeNetworkCollection.Name)]
 public sealed class M4ProtocolTests
 {
     [Fact]
