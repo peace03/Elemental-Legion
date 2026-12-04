@@ -241,7 +241,7 @@ public sealed class SquadRouteTests
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreMigrationState(rules, json.ToObject<MigrationWorldState>()!));
 
         JToken saved = checkpoint["Players"]![0]!["Squads"]![0]!;
-        Assert.Equal(1, ((JArray)saved["Waypoints"]!).Count);
+        Assert.Single((JArray)saved["Waypoints"]!);
         Assert.Null(checkpoint["Players"]![0]!["Squads"]![1]!["Waypoints"]);
         SimulationWorld.RestoreCheckpoint(rules, checkpoint.ToObject<WorldCheckpoint>()!);
         saved["Waypoints"] = JArray.FromObject(Enumerable.Repeat(new { X = 120f, Y = 120f }, SquadView.MaxRoutePoints));
