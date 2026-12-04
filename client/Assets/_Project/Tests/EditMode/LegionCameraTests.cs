@@ -279,7 +279,7 @@ namespace ElementalLegion.Client.Tests
                         Ray ray = camera.View.ViewportPointToRay(new Vector3(x, y));
                         Assert.That(plane.Raycast(ray, out float t), Is.True);
                         Vector3 ground = ray.GetPoint(t);
-                        // 허용 오차 .03m: 최대 확대 한계를 10 → 6.7로 넓힌 뒤(오너 결정, 계획서 8.7절) 34° 근처의 깊은 확대에서
+                        // 허용 오차 .03m: 최대 확대 한계를 10 → 6.7로 넓힌 뒤(오너 결정, 계획서 8.7절. 이후 5까지 확대) 34° 근처의 깊은 확대에서
                         // 위쪽 모서리 지면 교점의 수치 초과가 약 .02m → .023m로 늘었다(시야 반폭 약 34m의 0.07%).
                         Assert.That(Mathf.Abs(ground.x - pivot.X), Is.LessThanOrEqualTo(rules.CameraVisionHalfSize.X - rules.CameraVisionPadding + .03f));
                         Assert.That(Mathf.Abs(ground.z - pivot.Y), Is.LessThanOrEqualTo(rules.CameraVisionHalfSize.Y - rules.CameraVisionPadding + .03f));
@@ -296,9 +296,9 @@ namespace ElementalLegion.Client.Tests
                 CheckGround(origin);
                 if (aspect == 4f)
                 {
-                    // 이 화면비에서는 시야 한도 때문에 허용되는 확대가 매우 작다. 최대 확대 한계 6.7(예전 10)에서는
-                    // 그 작은 확대 폭만큼만 조금 기울고(약 3.3°), 34° 근접 시점까지 눕지는 않는다.
-                    Assert.That(Quaternion.Angle(rotation, camera.View.transform.rotation), Is.LessThan(5f));
+                    // 이 화면비에서는 시야 한도 때문에 허용되는 확대가 매우 작다. 최대 확대 한계 5(예전 10 → 6.7)에서는
+                    // 그 작은 확대 폭만큼만 조금 기울고(약 5.8°), 34° 근접 시점까지 눕지는 않는다.
+                    Assert.That(Quaternion.Angle(rotation, camera.View.transform.rotation), Is.LessThan(7f));
                     Assert.That(camera.View.fieldOfView, Is.EqualTo(fov).Within(1f));
                 }
                 else
