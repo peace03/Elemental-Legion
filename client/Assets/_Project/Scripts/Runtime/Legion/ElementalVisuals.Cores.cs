@@ -1,6 +1,8 @@
 using System;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -41,9 +43,9 @@ namespace ElementalLegion.Client.Legion
 
         // 평상시, 경고 켜짐, 경고 꺼짐
         private const int CoreStates = 3;
-        private Matrix4x4[] coreRings;
-        private Matrix4x4[] coreElectrons;
-        private readonly Matrix4x4[][] coreLights = new Matrix4x4[CoreStates][];
+        // 네이티브 버퍼는 InitializeCores에서 한 번 잡고 OnDisable의 ReleaseCores에서 푼다.
+        private NativeArray<CorePoseJob.Core> coreInputs;
+        private NativeArray<Matrix4x4> coreRings, coreElectrons, coreLights;
         // CoreSpill.hlsl의 LEGION_CORE_LIGHTS와 같아야 한다.
         internal const int CoreLightBudget = 16;
         private readonly Vector4[] coreSpillSpheres = new Vector4[CoreLightBudget];
@@ -64,53 +66,25 @@ namespace ElementalLegion.Client.Legion
             ClearCoreSpill();
             coreProperties = new MaterialPropertyBlock();
             coreTrailProperties = new MaterialPropertyBlock();
-            coreRings = new Matrix4x4[GameplayCodec.MaxObjects * CoreRingCount];
-            coreElectrons = new Matrix4x4[GameplayCodec.MaxObjects * CoreRingCount];
-            for (int state = 0; state < CoreStates; state++)
-                coreLights[state] = new Matrix4x4[GameplayCodec.MaxObjects];
+            ReleaseCores();
+            coreInputs = new NativeArray<CorePoseJob.Core>(GameplayCodec.MaxObjects, Allocator.Persistent);
+            coreRings = new NativeArray<Matrix4x4>(GameplayCodec.MaxObjects * CoreRingCount, Allocator.Persistent);
+            coreElectrons = new NativeArray<Matrix4x4>(GameplayCodec.MaxObjects * CoreRingCount, Allocator.Persistent);
+            // 점멸 상태별로 MaxObjects 칸씩 쓴다.
+            coreLights = new NativeArray<Matrix4x4>(GameplayCodec.MaxObjects * CoreStates, Allocator.Persistent);
         }
 
-        /// <summary>
-        /// 고리의 중심선 둘레 회전각(도). 고리마다 주기당 한 바퀴씩 차이 나므로 주기 시작에서만 모두 같아진다.
-        /// </summary>
-        internal static float CoreRingAngle(float seconds, float period, int firstTurns, int ring) =>
-            Mathf.Repeat(seconds / period, 1) * (firstTurns + ring) * 360;
-
-        /// <summary>
-        /// 중심선(+Z) 기준 고리의 자세. 기울인 고리를 중심선 둘레로 돌린다.
-        /// 음의 방향으로 기울여, 정렬 순간의 면이 위(카메라 쪽)를 보게 한다.
-        /// </summary>
-        internal static Quaternion CoreRingRotation(float seconds, float period, int firstTurns, int ring, float tilt) =>
-            Quaternion.AngleAxis(CoreRingAngle(seconds, period, firstTurns, ring), Vector3.forward) * Quaternion.AngleAxis(-tilt, Vector3.right);
-
-        /// <summary>0번이 가장 바깥이며 안쪽으로 같은 간격만큼 작아진다.</summary>
-        internal static float CoreRingDiameter(float outer, float inner, int ring) =>
-            Mathf.Lerp(outer, inner, ring / (float)(CoreRingCount - 1));
-
-        // 속도 비율과 시작 위치를 불규칙하게 둔다. 일정한 차이를 두면 빛이 주기적으로 한 줄에 모인다.
-        private static readonly double[] CoreElectronRates = { 1, 1.37, .81, 1.19, .67, 1.53 };
-        private static readonly double[] CoreElectronStarts = { 0, .47, .81, .23, .62, .09 };
-
-        /// <summary>
-        /// 빛이 고리를 돈 위치(0~1바퀴). 고리마다 속도와 시작 위치가 달라 한데 뭉치지 않는다.
-        /// </summary>
-        internal static float CoreElectronTurn(double time, int id, int ring, float speed) =>
-            (float)((time * speed * CoreElectronRates[ring] + CoreElectronStarts[ring] + id * .382) % 1);
+        private void ReleaseCores()
+        {
+            if (coreInputs.IsCreated) coreInputs.Dispose();
+            if (coreRings.IsCreated) coreRings.Dispose();
+            if (coreElectrons.IsCreated) coreElectrons.Dispose();
+            if (coreLights.IsCreated) coreLights.Dispose();
+        }
 
         /// <summary>꼬리 길이(바퀴). 빛이 정해진 시간 동안 지나간 거리이며 한 바퀴를 넘지 않는다.</summary>
         internal static float CoreTrailTurns(float seconds, float speed, int ring) =>
-            Mathf.Min(1, (float)(seconds * speed * CoreElectronRates[ring]));
-
-        /// <summary>
-        /// 핵별 고리 주기 안의 시각(초)과 전체 회전각(도). 접속 시간이나 개체 번호가 커져도
-        /// 움직임이 끊기지 않도록 double로 계산해 한 주기 안으로 줄인 뒤 float로 바꾼다.
-        /// </summary>
-        internal static void CorePhase(double time, int id, float period, float spinDegrees, out float seconds, out float yaw)
-        {
-            // 핵마다 위상을 어긋나게 해 한 무더기가 똑같이 움직이지 않게 한다.
-            seconds = (float)((time + id * 1.37) % period);
-            yaw = (float)((time * spinDegrees + id * 47.0) % 360);
-        }
+            Mathf.Min(1, (float)(seconds * speed * CorePoseJob.ElectronRates[ring]));
 
         /// <summary>
         /// 화면 반높이에 따른 중심광 지름. 시작 값 이하에서는 평소 크기이고 끝 값까지 끊김 없이 커진다.
@@ -139,30 +113,23 @@ namespace ElementalLegion.Client.Legion
             foreach (CoreView core in frame.Cores)
             {
                 var center = new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + coreHeight, core.Position.Y);
-                CorePhase(time, core.Id, coreAlignSeconds, coreSpinDegrees, out float local, out float yaw);
-                Quaternion axis = Quaternion.Euler(-coreAxisElevation, yaw, 0);
-                for (int ring = 0; ring < CoreRingCount; ring++)
-                {
-                    // 고리의 +X가 빛을 향하게 돌려, 셰이더가 추가 값 없이 빛 뒤의 꼬리만 그리게 한다.
-                    Quaternion rotation = axis * CoreRingRotation(local, coreAlignSeconds, coreRingTurns, ring, coreRingTilt)
-                        * Quaternion.AngleAxis(CoreElectronTurn(time, core.Id, ring, coreElectronSpeed) * 360, Vector3.forward);
-                    float diameter = CoreRingDiameter(coreSize, coreInnerSize, ring);
-                    // 고리 번호별로 모아 둔다. 꼬리 길이가 고리마다 다르다.
-                    int slot = ring * GameplayCodec.MaxObjects + count;
-                    coreRings[slot] = Matrix4x4.TRS(center, rotation, Vector3.one * diameter);
-                    coreElectrons[slot] = Matrix4x4.TRS(center + rotation * new Vector3(diameter * .5f, 0, 0),
-                        Quaternion.identity, Vector3.one * coreElectronSize);
-                }
-                count++;
+                coreInputs[count++] = new CorePoseJob.Core { Center = center, Id = core.Id };
                 float remaining = Mathf.Max(0, (float)((core.EndTick - tick) * coreTickSeconds));
                 int state = remaining >= coreWarningSeconds ? 0 : CoreBlinkOn(remaining, coreWarningSeconds, coreBlinkHz) ? 1 : 2;
                 int index = coreStateCounts[state]++;
-                coreLights[state][index] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * lightSize);
+                coreLights[state * GameplayCodec.MaxObjects + index] = Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * lightSize);
                 if (coreSpillIntensity <= 0) continue;
                 float dx = center.x - focus.x, dz = center.z - focus.z;
                 OfferCoreSpill(ref spills, dx * dx + dz * dz, new Vector4(center.x, center.y, center.z, coreSpillRadius),
                     StateColor(state) * coreSpillIntensity);
             }
+            new CorePoseJob
+            {
+                Cores = coreInputs, Rings = coreRings, Electrons = coreElectrons, Time = time, Stride = GameplayCodec.MaxObjects,
+                OuterSize = coreSize, InnerSize = coreInnerSize, ElectronSize = coreElectronSize, ElectronSpeed = coreElectronSpeed,
+                Tilt = coreRingTilt, AxisElevation = coreAxisElevation, AlignSeconds = coreAlignSeconds, RingTurns = coreRingTurns,
+                SpinDegrees = coreSpinDegrees
+            }.Schedule(count, 16).Complete();
             for (int ring = 0; ring < CoreRingCount; ring++)
             {
                 coreTrailProperties.SetFloat(CoreTrail, CoreTrailTurns(coreTrailSeconds, coreElectronSpeed, ring));
@@ -175,7 +142,7 @@ namespace ElementalLegion.Client.Legion
                 if (coreStateCounts[state] == 0) continue;
                 // HDR 값을 인스펙터에 보이는 그대로 선형 값으로 넘긴다.
                 coreProperties.SetVector(BaseCoreColor, StateColor(state));
-                DrawCoreInstances(coreQuad, coreLightMaterial, coreLights[state], 0, coreStateCounts[state], coreProperties);
+                DrawCoreInstances(coreQuad, coreLightMaterial, coreLights, state * GameplayCodec.MaxObjects, coreStateCounts[state], coreProperties);
             }
             Shader.SetGlobalVectorArray(CoreSpillSpheresId, coreSpillSpheres);
             Shader.SetGlobalVectorArray(CoreSpillColorsId, coreSpillColors);
@@ -207,12 +174,12 @@ namespace ElementalLegion.Client.Legion
         private static readonly int BaseCoreColor = Shader.PropertyToID("_Color");
         private static readonly int CoreTrail = Shader.PropertyToID("_Trail");
 
-        private void DrawCoreInstances(Mesh mesh, Material material, Matrix4x4[] source, int start, int total, MaterialPropertyBlock properties)
+        private void DrawCoreInstances(Mesh mesh, Material material, NativeArray<Matrix4x4> source, int start, int total, MaterialPropertyBlock properties)
         {
             for (int offset = 0; offset < total; offset += draw.Length)
             {
                 int count = Math.Min(draw.Length, total - offset);
-                Array.Copy(source, start + offset, draw, 0, count);
+                NativeArray<Matrix4x4>.Copy(source, start + offset, draw, 0, count);
                 Graphics.DrawMeshInstanced(mesh, 0, material, draw, count, properties, ShadowCastingMode.Off, false, gameObject.layer, targetCamera);
 #if UNITY_EDITOR
                 foreach (var camera in sceneViewCameras)

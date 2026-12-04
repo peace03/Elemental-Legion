@@ -6,8 +6,12 @@ using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using ElementalLegion.Shared.Sim;
 using NUnit.Framework;
+using UnityEngine.TestTools.Constraints;
+using Unity.Collections;
+using Unity.Jobs;
 using UnityEditor;
 using UnityEngine;
+using Is = UnityEngine.TestTools.Constraints.Is;
 using Object = UnityEngine.Object;
 
 namespace ElementalLegion.Client.Tests
@@ -26,8 +30,8 @@ namespace ElementalLegion.Client.Tests
                 for (int a = 0; a < ElementalVisuals.CoreRingCount; a++)
                     for (int b = a + 1; b < ElementalVisuals.CoreRingCount; b++)
                     {
-                        float angle = Vector3.Angle(ElementalVisuals.CoreRingRotation(seconds, period, 1, a, tilt) * Vector3.forward,
-                            ElementalVisuals.CoreRingRotation(seconds, period, 1, b, tilt) * Vector3.forward);
+                        float angle = Vector3.Angle((Quaternion)CorePoseJob.RingRotation(seconds, period, 1, a, tilt) * Vector3.forward,
+                            (Quaternion)CorePoseJob.RingRotation(seconds, period, 1, b, tilt) * Vector3.forward);
                         spread = Mathf.Max(spread, Mathf.Min(angle, 180 - angle));
                     }
                 if (step == 0) Assert.That(spread, Is.LessThan(.1f));
@@ -44,10 +48,57 @@ namespace ElementalLegion.Client.Tests
             float line = ((Material)data.FindProperty("coreRingMaterial").objectReferenceValue).GetFloat("_LineRadius");
             for (int ring = 1; ring < ElementalVisuals.CoreRingCount; ring++)
             {
-                float gap = (ElementalVisuals.CoreRingDiameter(outer, inner, ring - 1) - ElementalVisuals.CoreRingDiameter(outer, inner, ring)) / 2;
+                float gap = (CorePoseJob.RingDiameter(outer, inner, ring - 1) - CorePoseJob.RingDiameter(outer, inner, ring)) / 2;
                 Assert.That(gap, Is.GreaterThan(line * 4), "이웃 고리 사이");
             }
             Assert.That(inner, Is.GreaterThan(data.FindProperty("coreLightSize").floatValue), "중심광이 안쪽 고리 안에 들어야 합니다.");
+        }
+
+        // 기준값은 Burst로 옮기기 전의 UnityEngine 계산 그대로다.
+        [TestCase(0.0)]
+        [TestCase(123.4567)]
+        [TestCase(7 * 24 * 3600.0)]
+        public void BurstJobMatchesTheManagedPose(double time)
+        {
+            const int count = 64, stride = 100, turns = 1;
+            const float outer = 1.45f, inner = .5f, electron = .18f, speed = .55f, tilt = 32, elevation = 45, period = 8, spin = 24;
+            double[] rates = { 1, 1.37, .81, 1.19, .67, 1.53 }, starts = { 0, .47, .81, .23, .62, .09 };
+            var cores = new NativeArray<CorePoseJob.Core>(count, Allocator.TempJob);
+            var rings = new NativeArray<Matrix4x4>(stride * ElementalVisuals.CoreRingCount, Allocator.TempJob);
+            var electrons = new NativeArray<Matrix4x4>(rings.Length, Allocator.TempJob);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                    cores[i] = new CorePoseJob.Core { Center = new Vector3(i * 3.1f, .85f, 900 - i * 7.7f), Id = i * 156_007 + 1 };
+                new CorePoseJob
+                {
+                    Cores = cores, Rings = rings, Electrons = electrons, Time = time, Stride = stride, RingTurns = turns,
+                    OuterSize = outer, InnerSize = inner, ElectronSize = electron, ElectronSpeed = speed, Tilt = tilt,
+                    AxisElevation = elevation, AlignSeconds = period, SpinDegrees = spin
+                }.Schedule(count, 16).Complete();
+                for (int i = 0; i < count; i++)
+                {
+                    int id = cores[i].Id;
+                    Vector3 center = cores[i].Center;
+                    float seconds = (float)((time + id * 1.37) % period), yaw = (float)((time * spin + id * 47.0) % 360);
+                    for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
+                    {
+                        float turn = (float)((time * speed * rates[ring] + starts[ring] + id * .382) % 1);
+                        Quaternion rotation = Quaternion.Euler(-elevation, yaw, 0)
+                            * (Quaternion.AngleAxis(Mathf.Repeat(seconds / period, 1) * (turns + ring) * 360, Vector3.forward) * Quaternion.AngleAxis(-tilt, Vector3.right))
+                            * Quaternion.AngleAxis(turn * 360, Vector3.forward);
+                        float diameter = Mathf.Lerp(outer, inner, ring / 5f);
+                        Matrix4x4 expectedRing = Matrix4x4.TRS(center, rotation, Vector3.one * diameter);
+                        Matrix4x4 expectedElectron = Matrix4x4.TRS(center + rotation * new Vector3(diameter * .5f, 0, 0), Quaternion.identity, Vector3.one * electron);
+                        for (int element = 0; element < 16; element++)
+                        {
+                            Assert.That(rings[ring * stride + i][element], Is.EqualTo(expectedRing[element]).Within(.0005f), $"고리 핵{i} {ring} [{element}]");
+                            Assert.That(electrons[ring * stride + i][element], Is.EqualTo(expectedElectron[element]).Within(.0005f), $"빛 핵{i} {ring} [{element}]");
+                        }
+                    }
+                }
+            }
+            finally { cores.Dispose(); rings.Dispose(); electrons.Dispose(); }
         }
 
         [Test]
@@ -77,8 +128,8 @@ namespace ElementalLegion.Client.Tests
             var turns = new float[ElementalVisuals.CoreRingCount];
             for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
             {
-                turns[ring] = ElementalVisuals.CoreElectronTurn(week, 10_000_000, ring, .55f);
-                float next = ElementalVisuals.CoreElectronTurn(week + frame, 10_000_000, ring, .55f);
+                turns[ring] = CorePoseJob.ElectronTurn(week, 10_000_000, ring, .55f);
+                float next = CorePoseJob.ElectronTurn(week + frame, 10_000_000, ring, .55f);
                 // 1초에 최대 한 바퀴 미만으로 같은 방향으로 움직인다.
                 Assert.That(Mathf.Repeat(next - turns[ring], 1), Is.GreaterThan(0).And.LessThan((float)frame));
             }
@@ -90,7 +141,7 @@ namespace ElementalLegion.Client.Tests
         {
             for (int ring = 0; ring < ElementalVisuals.CoreRingCount; ring++)
             {
-                float moved = Mathf.Repeat(ElementalVisuals.CoreElectronTurn(100.5, 7, ring, .55f) - ElementalVisuals.CoreElectronTurn(100, 7, ring, .55f), 1);
+                float moved = Mathf.Repeat(CorePoseJob.ElectronTurn(100.5, 7, ring, .55f) - CorePoseJob.ElectronTurn(100, 7, ring, .55f), 1);
                 Assert.That(ElementalVisuals.CoreTrailTurns(.5f, .55f, ring), Is.EqualTo(moved).Within(.0001f));
                 Assert.That(moved, Is.LessThan(.5f), "고리 대부분은 보이지 않아야 합니다.");
             }
@@ -100,8 +151,8 @@ namespace ElementalLegion.Client.Tests
         public void PhaseStaysSmoothAfterLongUptimeAndLargeIds()
         {
             const double week = 7 * 24 * 3600, frame = 1.0 / 60;
-            ElementalVisuals.CorePhase(week, 10_000_000, 8, 24, out float seconds, out float yaw);
-            ElementalVisuals.CorePhase(week + frame, 10_000_000, 8, 24, out float nextSeconds, out float nextYaw);
+            CorePoseJob.Phase(week, 10_000_000, 8, 24, out float seconds, out float yaw);
+            CorePoseJob.Phase(week + frame, 10_000_000, 8, 24, out float nextSeconds, out float nextYaw);
             Assert.That(Mathf.Repeat(nextSeconds - seconds, 8), Is.EqualTo((float)frame).Within(.0001f));
             Assert.That(Mathf.DeltaAngle(yaw, nextYaw), Is.EqualTo(24 * (float)frame).Within(.001f));
         }
@@ -135,6 +186,7 @@ namespace ElementalLegion.Client.Tests
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
             var rules = new GameRules(new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>("Packages/com.elementallegion.shared/Data/gamedata.json").text));
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/LegionClient.prefab"));
+            ElementalVisuals destroyed = root.GetComponent<ElementalVisuals>();
             try
             {
                 var visuals = root.GetComponent<ElementalVisuals>();
@@ -146,7 +198,11 @@ namespace ElementalLegion.Client.Tests
                     cores[index] = new CoreView(index + 1, 1, new System.Numerics.Vector2(index % 64, index / 64), index % 2 == 0 ? 100000 : 30);
                 typeof(GameplayFrame).GetField("CoreCount", hidden).SetValue(frame, count);
 
-                Assert.DoesNotThrow(() => typeof(ElementalVisuals).GetMethod("RenderCores", hidden).Invoke(visuals, new object[] { frame, 0d }));
+                var render = (Action<GameplayFrame, double>)typeof(ElementalVisuals).GetMethod("RenderCores", hidden)
+                    .CreateDelegate(typeof(Action<GameplayFrame, double>), visuals);
+                Assert.DoesNotThrow(() => render(frame, 0d));
+                // 첫 호출 뒤에는 프레임마다 GC 할당이 없어야 한다.
+                Assert.That(() => render(frame, 0d), Is.Not.AllocatingGCMemory());
 
                 var states = (int[])typeof(ElementalVisuals).GetField("coreStateCounts", hidden).GetValue(visuals);
                 Assert.That(states.Sum(), Is.EqualTo(count));
@@ -154,6 +210,12 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(Shader.GetGlobalFloat("_LegionCoreLightCount"), Is.EqualTo(Mathf.Min(count, ElementalVisuals.CoreLightBudget)));
             }
             finally { Object.DestroyImmediate(root); }
+            // 네이티브 버퍼는 파괴(OnDisable)에서 모두 풀려야 한다.
+            foreach (string field in new[] { "coreInputs", "coreRings", "coreElectrons", "coreLights" })
+            {
+                object buffer = typeof(ElementalVisuals).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(destroyed);
+                Assert.That(buffer.GetType().GetProperty("IsCreated").GetValue(buffer), Is.False, field);
+            }
         }
 
         [Test]
