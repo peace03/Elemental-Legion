@@ -51,7 +51,7 @@ public sealed class ReinforcementTests
         Assert.Equal(4, command.TargetSquad);
         var rules = GameRulesTests.Rules();
         Assert.Equal(12, rules.StartUnitCount);
-        Assert.Equal(new[] { 30, 50, 75, 100 }, Enumerable.Range(1, 4).Select(rules.PopulationCap));
+        Assert.Equal(new[] { 40, 70, 100, 130 }, Enumerable.Range(1, 4).Select(rules.PopulationCap));
     }
 
     [Theory]

@@ -60,7 +60,7 @@ public sealed class MainWorldRulesTests
     {
         var rules = GameRulesTests.Rules();
         Assert.Equal(12, rules.StartUnitCount);
-        Assert.Equal(new[] { 30, 50, 75, 100 }, Enumerable.Range(1, 4).Select(rules.PopulationCap));
+        Assert.Equal(new[] { 40, 70, 100, 130 }, Enumerable.Range(1, 4).Select(rules.PopulationCap));
         Assert.Equal(8, (int?)GameRulesTests.Data().Root.SelectToken("start.fieldUnitCount"));
         Assert.Equal(4, (int?)GameRulesTests.Data().Root.SelectToken("start.garrisonUnitCount"));
     }
@@ -68,7 +68,7 @@ public sealed class MainWorldRulesTests
     [Theory]
     [InlineData("start.fieldUnitCount", -1)]
     [InlineData("start.garrisonUnitCount", 5)]
-    [InlineData("baseLevels[0].garrisonCap", 31)]
+    [InlineData("baseLevels[0].garrisonCap", 41)]
     [InlineData("legion.squads.fieldCount", 4)]
     [InlineData("training.maxBatchCount", 5)]
     [InlineData("legion.garrisonRadius", double.PositiveInfinity)]

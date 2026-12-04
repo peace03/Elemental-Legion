@@ -167,8 +167,10 @@ namespace ElementalLegion.Shared.Data
         public int MaxPlayers { get; }
         public int MaxPopulation { get; }
         public int MaxBaseLevel { get; }
-        // 저장된 본진 배치와 건설 공간을 지키기 위해 기존 귀환 전용 구역을 유지한다.
-        public int RecallReservedSlotCount => PopulationCap(Math.Min(MaxBaseLevel, 4));
+        // 저장된 본진 배치와 건설 공간을 지키기 위해 기존 귀환 전용 구역(100칸)을 유지한다.
+        // 밸런스 수치가 아닌 저장 배치 형식이므로 인구 상한이 올라가도 칸 수를 늘리지 않는다.
+        private const int SavedRecallLayoutSlots = 100;
+        public int RecallReservedSlotCount => Math.Min(SavedRecallLayoutSlots, PopulationCap(Math.Min(MaxBaseLevel, 4)));
         public int CommandRateLimit { get; }
         public int StartUnitCount { get; }
         public int StartFieldUnitCount { get; }

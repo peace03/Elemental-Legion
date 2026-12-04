@@ -202,14 +202,14 @@ public sealed class JourneyResultTests
         var world = new SimulationWorld(rules, setup, 1);
         world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 215, 200));
         world.TryEnqueue(1, SimCommand.UpgradeBase(2)); world.Step();
-        long spent = 20 + rules.UpgradeCost(2);
+        long spent = rules.BuildingCost(BuildingKind.Collector) + rules.UpgradeCost(2);
         Assert.Equal(spent, world.GetView(1).Journey.Total.CoresSpent);
         var restored = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
-        Assert.Equal(320, restored.GetView(1).Journey.Total.CoresIn);
+        Assert.Equal(315, restored.GetView(1).Journey.Total.CoresIn);
         Assert.Equal(spent, restored.GetView(1).Journey.Total.CoresSpent);
         Assert.True(restored.TryResumeGhost(1));
         restored = SimulationWorld.RestoreCheckpoint(rules, restored.CaptureCheckpoint());
-        Assert.Equal(320, restored.GetView(1).Journey.Total.CoresIn);
+        Assert.Equal(315, restored.GetView(1).Journey.Total.CoresIn);
     }
 
     [Fact]

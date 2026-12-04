@@ -16,6 +16,8 @@ public sealed class RecallTests
         json["population"]!["max"] = 100;
         var levels = (JArray)json["baseLevels"]!;
         while (levels.Count > 4) levels.RemoveAt(levels.Count - 1);
+        // 귀환 칸(100)과 최대 인구가 같은 시험 지형을 유지한다.
+        levels[3]["populationCap"] = 100;
         return new GameRules(new GameDataDocument(json.ToString()));
     }
 
@@ -125,6 +127,33 @@ public sealed class RecallTests
         Assert.Equal((byte)0, view.RecallSquad);
         Assert.Equal(view.Tick + rules.RecallCooldownTicks, view.RecallReadyTick);
         Assert.All(view.Units, unit => Assert.Contains(unit.Position, view.RecallArrivalSlots));
+    }
+
+    [Fact]
+    public void Level4PopulationAboveTheFixedRecallSlotsRecallsTheWholeSquadAndRestores()
+    {
+        // 인구 상한이 귀환 예약 칸(저장 배치 100칸)을 넘는 Lv4에서도 분대 전체가 귀환하고 저장 배치가 유지된다.
+        var rules = GameRulesTests.Rules();
+        int count = rules.PopulationCap(4);
+        var world = World(rules, count, level: 4);
+        var view = world.GetView(1);
+        var slots = view.RecallArrivalSlots.ToArray();
+        Assert.Equal(100, slots.Length);
+        Assert.True(count > slots.Length);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(1, 1)));
+        world.Step();
+        for (long elapsed = 0; elapsed < rules.RecallCastTicks; elapsed++) world.Step();
+
+        Assert.Equal((byte)0, view.RecallSquad);
+        Assert.Equal(count, view.Units.Count);
+        Assert.Equal(slots, view.RecallArrivalSlots);
+        Assert.All(view.Units, unit =>
+        {
+            Assert.Equal(1U, unit.MovementRevision);
+            Assert.InRange(Vector2.Distance(view.BasePosition, unit.Position), rules.BaseRadius, rules.BuildRadius);
+        });
+        var restored = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
+        Assert.Equal(slots, restored.GetView(1).RecallArrivalSlots);
     }
 
     [Theory]
