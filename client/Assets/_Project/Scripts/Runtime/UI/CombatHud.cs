@@ -359,6 +359,8 @@ namespace ElementalLegion.Client.UI
                         button.name = $"Cancel training order {orderId}";
                         StyleTacticalTrainingButton(button, false);
                         var frame = (LegionUiFrame)button.targetGraphic;
+                        // 40px 칸의 1px 테두리는 축소된 캔버스에서 위·아래 변이 사라져 잘려 보이므로 조금 두껍게 그린다.
+                        frame.Style(7, 1.6f, TrainingBronze);
                         var queueButton = (SolarFlarePreviewButton)button;
                         queueButton.Hovered = hovering => { if (hovering) frame.Pulse(skin.ReduceMotion, TrainingGold); };
                         queueButton.Focused = () => frame.Pulse(skin.ReduceMotion, TrainingGold);
