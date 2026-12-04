@@ -138,6 +138,7 @@ namespace ElementalLegion.Client.Legion
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
             audioElements = rules.Elements;
+            coreTickSeconds = (float)rules.DeltaTime;
             InitializeQuantumRecall(rules);
             InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
             waterIndex=rules.ElementIndex("water");fireIndex=rules.ElementIndex("fire");smokeIndex=rules.ElementIndex("smoke");windIndex=rules.ElementIndex("wind");earthIndex=rules.ElementIndex("earth");decayIndex=rules.ElementIndex("decay");magnetismIndex=rules.ElementIndex("magnetism");
@@ -354,10 +355,7 @@ namespace ElementalLegion.Client.Legion
             {
                 foreach (BuildingView building in observation.Buildings)
                     RenderBuilding(building, seconds);
-                foreach (CoreView core in observation.Cores)
-                    matrices[17][counts[17]++] = Matrix4x4.TRS(
-                        new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
-                        Quaternion.Euler(0, Time.time * 40, 15), Vector3.one * coreSize);
+                RenderCores(observation);
                 foreach (ConversionCandidateView candidate in observation.Candidates)
                 {
                     if (candidate.EndTick <= observation.Tick) continue;
