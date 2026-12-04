@@ -53,6 +53,8 @@ namespace ElementalLegion.Shared.Net
         private readonly LegionPose[] stagedPoses = new LegionPose[4];
         private int stagedPoseCount;
         private bool stagingMigration, stagedUnits, stagedGameplay, hostingCapable;
+        private long nextPingAt, pongAt;
+        private int roundTripMs = -1;
         private bool? advertisedHosting;
         private ulong advertisedGeneration;
         private double lastPoseAt, terminalLeaveUntil;
@@ -101,6 +103,11 @@ namespace ElementalLegion.Shared.Net
         internal LocalSingleplayerSession LocalSession => local;
         public bool CanReportChat => IsOnline && supportsChatReports;
         public bool DeferGameplay { get; set; }
+        /// <summary>서버 왕복 지연을 재는 간격(초)이다. 0 이하면 측정하지 않는다.</summary>
+        public double PingIntervalSeconds { get; set; }
+        /// <summary>마지막 서버 왕복 지연(ms)이다. 싱글플레이·미측정·응답이 끊긴 상태에서는 -1이다.</summary>
+        public int RoundTripMs => State == ConnectionState.Connected && !IsMigrating &&
+            clock.ElapsedMilliseconds - pongAt <= Math.Max(3000, PingIntervalSeconds * 3000) ? roundTripMs : -1;
         public long SentPayloadBytes { get; private set; }
         public long ReceivedPayloadBytes { get; private set; }
         public string Error { get; private set; } = string.Empty;
@@ -312,9 +319,24 @@ namespace ElementalLegion.Shared.Net
                 Error = "서버 입장 응답을 받지 못했습니다.";
                 return;
             }
+            SendPingIfDue();
             if (AwaitingHostLeave && clock.Elapsed.TotalSeconds >= terminalLeaveUntil) Disconnect();
             if (!AwaitingHostLeave && gameplay.HasExpired(clock.Elapsed.TotalSeconds))
             { string reason=gameplay.FailureReason; Disconnect(); Error = reason.Length>0?reason:"신뢰 동기화 대기가 2초 또는 1MiB를 초과했습니다."; }
+        }
+
+        private void SendPingIfDue()
+        {
+            if (local != null || PingIntervalSeconds <= 0 || State != ConnectionState.Connected || IsMigrating) return;
+            long now = clock.ElapsedMilliseconds;
+            if (now < nextPingAt) return;
+            nextPingAt = now + (long)(Math.Max(0.25, PingIntervalSeconds) * 1000);
+            Protocol.WritePing(writer, now); Send();
+        }
+
+        private void ResetPing()
+        {
+            nextPingAt = pongAt = 0; roundTripMs = -1;
         }
 
         public void SendTrain(ulong sequence, int element)
@@ -607,6 +629,7 @@ namespace ElementalLegion.Shared.Net
             HostGeneration = 0; IsHostServer = false; MigrationStatus = MigrationPhase.None;
             advertisedHosting = null; advertisedGeneration = 0;
             migrationBackupAgeMs = -1;
+            ResetPing();
             AwaitingHostLeave = false; terminalLeaveUntil = 0;
             stagingMigration = stagedUnits = stagedGameplay = false; stagedPose = null; stagedPoseCount = 0;
             migrationForgotten.Clear();
@@ -641,6 +664,7 @@ namespace ElementalLegion.Shared.Net
             if (commit && changed)
             {
                 HostGeneration = notice.Generation;
+                ResetPing();
                 if (State == ConnectionState.Connected && !AwaitingHostLeave && notice.Reason != "left") BeginMigrationBaseline();
                 else if (State == ConnectionState.Lobby)
                 {
@@ -902,6 +926,14 @@ namespace ElementalLegion.Shared.Net
             {
                 reader.GetByte(); ulong sequence = reader.GetULong(); byte code = reader.GetByte();
                 if (code <= (byte)CommandAdmission.QueueFull) { LastCommandFailure = (CommandAdmission)code; CommandResponse?.Invoke(sequence, LastCommandFailure); }
+            }
+            else if (kind == PacketKind.Pong && method == DeliveryMethod.ReliableOrdered && State == ConnectionState.Connected &&
+                Protocol.TryReadPong(reader, out long sentAt))
+            {
+                long now = clock.ElapsedMilliseconds;
+                if (sentAt < 0 || sentAt > now) return;
+                pongAt = now;
+                roundTripMs = (int)Math.Min(now - sentAt, int.MaxValue);
             }
             else if (kind == PacketKind.Accepted && method == DeliveryMethod.ReliableOrdered && reader.AvailableBytes == 9)
             { reader.GetByte(); ulong sequence = reader.GetULong(); LastCommandFailure = CommandAdmission.Accepted; CommandResponse?.Invoke(sequence, LastCommandFailure); }

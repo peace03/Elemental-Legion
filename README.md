@@ -34,7 +34,7 @@ Unity에서 `Assets/_Project/Scenes/Bootstrap.unity`를 열고 Play를 누른 �
 
 Cloudflare 중계 주소가 들어 있는 Windows 빌드에서는 친구가 게임에서 **방 만들기**를 누르고 다른 친구가 **방 찾기**에서 참가한다. 중계는 Cloudflare에서 실행되므로 빌드를 전달한 사람의 PC를 꺼도 친구들이 방을 열 수 있다. 방 서버는 방을 만든 사람의 게임이 자동으로 실행한다.
 
-개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 통신 버전을 이름에 붙여 `elemental-legion-online-v36`과 같은 Worker를 배포한다. 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Unity 편집기는 이 파일을 읽고, Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 통신 버전을 올리면 기존 배포판은 그 빌드에 포함된 주소로 계속 접속한다. 중계와 Windows 빌드는 같은 게임 데이터와 통신 버전으로 배포한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 통신 버전을 이름에 붙여 `elemental-legion-online-v37`과 같은 Worker를 배포한다. 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Unity 편집기는 이 파일을 읽고, Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 통신 버전을 올리면 기존 배포판은 그 빌드에 포함된 주소로 계속 접속한다. 중계와 Windows 빌드는 같은 게임 데이터와 통신 버전으로 배포한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 #### 5번 실행기로 직접 중계하는 테스트
 

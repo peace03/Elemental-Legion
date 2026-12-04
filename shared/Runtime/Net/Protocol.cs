@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 36;
+        public const ushort Version = 37;
         public const string OnlineUserAgent = "ElementalLegion-Online/1.0";
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
@@ -153,6 +153,21 @@ namespace ElementalLegion.Shared.Net
             catch (DecoderFallbackException) { return false; }
             reader.SkipBytes(bytes);
             return PlayerNickname.IsValid(nickname);
+        }
+
+        /// <summary>왕복 지연 측정용이다. 값은 보낸 쪽의 시각(ms)이며 서버는 해석하지 않고 그대로 돌려준다.</summary>
+        public static void WritePing(NetDataWriter writer, long milliseconds) => WriteEcho(writer, PacketKind.Ping, milliseconds);
+        public static void WritePong(NetDataWriter writer, long milliseconds) => WriteEcho(writer, PacketKind.Pong, milliseconds);
+        public static bool TryReadPing(NetDataReader reader, out long milliseconds) => TryReadEcho(reader, PacketKind.Ping, out milliseconds);
+        public static bool TryReadPong(NetDataReader reader, out long milliseconds) => TryReadEcho(reader, PacketKind.Pong, out milliseconds);
+        private static void WriteEcho(NetDataWriter writer, PacketKind kind, long milliseconds)
+        { writer.Reset(); writer.Put((byte)kind); writer.Put(milliseconds); }
+        private static bool TryReadEcho(NetDataReader reader, PacketKind kind, out long milliseconds)
+        {
+            milliseconds = 0;
+            if (reader.AvailableBytes != 9 || reader.GetByte() != (byte)kind) return false;
+            milliseconds = reader.GetLong();
+            return true;
         }
 
         public static void WriteMove(NetDataWriter writer, ulong sequence, Vector2 direction) => WriteMove(writer, sequence, 1, direction);

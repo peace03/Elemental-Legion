@@ -716,6 +716,11 @@ internal sealed class OnlineRooms : BackgroundService
             return;
         }
 
+        if (kind == PacketKind.Ping)
+        {
+            if (Protocol.TryReadPing(reader, out long stamp)) { Protocol.WritePong(writer, stamp); peer.Send(writer); }
+            return;
+        }
         if (kind == PacketKind.OpeningReady)
         {
             if (peer.OpeningParticipant && room.Opening.BlocksPlay &&

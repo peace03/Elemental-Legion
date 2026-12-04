@@ -113,6 +113,12 @@ public sealed partial class UdpGameServer : IDisposable
                 {
                     PacketKind kind = (PacketKind)reader.PeekByte();
                     if (kind is PacketKind.LobbyChatSend or PacketKind.LobbyOpening or PacketKind.OpeningReady) return;
+                    if (kind == PacketKind.Ping)
+                    {
+                        if (Protocol.TryReadPing(reader, out long stamp))
+                        { Protocol.WritePong(writer, stamp); Send(session, DeliveryMethod.ReliableOrdered); }
+                        return;
+                    }
                 }
                 if (channel == 0 && method == DeliveryMethod.ReliableOrdered && Protocol.TryReadCommand(reader, Simulation.Rules, out SimCommand command))
                 { sequence = command.Sequence; admission = Simulation.Command(session.Owner, command); }

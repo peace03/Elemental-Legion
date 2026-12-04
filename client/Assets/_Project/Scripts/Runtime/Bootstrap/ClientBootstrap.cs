@@ -295,6 +295,7 @@ namespace ElementalLegion.Client.Bootstrap
             audioMigrating = false;
             timeline = CreateTimeline();
             connection = transport;
+            connection.PingIntervalSeconds = hud.PingIntervalSeconds;
             ConfigureWorld(transport.WorldRules);
             connection.WorldConfigured += ConfigureWorld;
             connection.MigrationChanged += OnMigration;
@@ -332,6 +333,7 @@ namespace ElementalLegion.Client.Bootstrap
             // F1 치트는 싱글플레이 전장에서 입력이 열려 있을 때만 쓸 수 있다.
             cheats?.Tick(!inputBlocked && !defeated && !victorious && !connection.IsMigrating && !OpeningInProgress, chat?.Composing == true);
             FlushJourneyAcknowledgment();
+            hud.ShowPing(connection.RoundTripMs);
             hud.ShowMigrationNotice(connection.AwaitingHostLeave || !connection.Opening.IsHolding && connection.IsOnline &&
                 connection.LastPoseAgeSeconds >= settings.MigrationNoticeSeconds,
                 connection.AwaitingHostLeave);
