@@ -1031,6 +1031,7 @@ namespace ElementalLegion.Client.Legion
             if (facilityBodyLayers != null) foreach (var layer in facilityBodyLayers) if (layer != null) layer.Clear();
             ClearMoveDestination();
             ClearLocalLights();
+            ClearCoreSpill();
             ClearFacilityEffects();
             if(audioPool!=null)audioPool.Clear();ActiveEffects=auxiliaryParticles=bodyParticleCount=0;
         }
