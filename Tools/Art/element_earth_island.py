@@ -1,21 +1,21 @@
-"""대지 원소 본체: 우주에 뜬 층리 대지섬을 LOD0/LOD1 FBX로 만든다(Phase 2, 계획서 3.3절).
+"""대지 원소 본체: 우주에 뜬 풍화 암석·토양 섬을 LOD0/LOD1 FBX로 만든다(Phase 2 계획서 3.3절, Phase 3 rev3 9.9절).
 
 실행: "C:/Program Files/Blender Foundation/Blender 5.2/blender.exe" --background --factory-startup
       --python Tools/Art/element_earth_island.py -- <출력 폴더(기본 client/Assets/_Project/Art/Elements/Earth)>
 
-형태: 깨진 외곽 절벽의 윗면 + 그 위 계단식 바위 단구(메사 2단 + 작은 바위 턱 1개) + 계단식 층리 단면 3단
-+ 불규칙 역원뿔 뿌리 + 매달린 부유 자갈 3개 + 가장자리 둘레에 뜬 흙·자갈 덩어리 4개.
-Phase 2 폴리시: 62.5° 전장 시점에서 윗면이 매끈한 원판(쿠키)으로 보여 단구 절벽과 V자로 깨진 외곽을 더했다.
-단구 절벽은 아래로 조금 벌어져(애추) 위에서도 보이고, 층 사이 턱은 안쪽으로 크게 물러나 층리 단차가 위에서 읽힌다.
-윗면 가장자리·층 경계·단구 테두리는 정점을 나눠 각진 단을 남기고, 한 단 안은 부드럽게 둔다.
+rev3: 각진 원통 고리를 쌓고 윗면을 평면 부채꼴로 덮던 "케이크 단" 구조를 없앴다. 섬 전체를 하나의 연속 표면으로 만든다:
+윗면 중심 → 둥근 가장자리 → 풍화된 층리 턱 3단 → 뿌리 끝까지 이어지는 단면을 축 둘레로 돌린 격자 위에
+① 윤곽 굴곡(V자 깨짐) ② 윗면 메사 2단 + 바위 턱(부드러운 고원 높이장) ③ 다옥타브 3D 암석 변위(Perlin fBm + ridged)를
+얹고, 위치가 같은 정점끼리 면적 가중 평균 법선(smooth normals)을 넣는다. 그래서 이음매·층 경계에 각진 음영이 없다.
+매달린 부유 자갈 3개 + 가장자리 둘레에 뜬 흙·자갈 덩어리 4개는 그대로 두고 법선만 부드럽게 넣는다.
 
 정점 자료(element_mesh_kit 규약, Unity 좌표)
-- Col R: 0.20 윗면·단구 윗면 / 0.50 층리면·뿌리·단구 절벽 / 0.85 부유 자갈·덩어리. G: 조각 위상.
-  B: 층리 색 램프 열쇠(뿌리 끝 0 → 윗면 1). 바깥 층리면은 높이 그대로, 단구 절벽은 적갈 이암(.63) → 현무암(.48)으로 둔다. A 1.
-- UV0: 윗면은 xz 평면 투영, 측면은 원통 투영(1.8/m). 자갈은 xy 투영.
+- Col R: 0.20 윗면·메사 윗면 / 0.50 층리면·뿌리·메사 절벽 / 0.85 부유 자갈·덩어리. G: 조각 위상.
+  B: 층리 색 램프 열쇠(뿌리 끝 0 → 윗면 1). 메사 절벽은 적갈 이암(.63) → 현무암(.48)으로 둔다. A 1.
+- UV0: 윗면은 xz 평면 투영, 측면은 원통 투영(1.8/m). 자갈은 xy 투영(셰이더는 물체 공간 트라이플래너를 쓴다).
 - UV2 = 자갈 피벗 (x, y)×0.5+0.5, UV3 = (피벗 z×0.5+0.5, 부유 진폭 0.6~1.0). 섬 본체는 (0.5, 0.5)/(0.5, 0).
   ElementBody.shader의 대지 자갈 회전(uv3.y > 0.01)과 같은 계약이다.
-- 최대 반경 ≤ 0.62m. LOD1 ≤ 650 tris, LOD0 ≤ 2,500 tris.
+- 최대 반경 ≤ 0.62m. LOD1 ≤ 650 tris, LOD0 ≤ 2,500 tris(본체 + 자갈로 2,200~2,480 사용).
 """
 import math
 import random
@@ -30,20 +30,24 @@ SEED = 5150
 TOP, BEDDING, PEBBLE = 0.20, 0.50, 0.85
 OUT = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else Path("client/Assets/_Project/Art/Elements/Earth")
 
-# (둘레 분할, 윗면 고리 수, 층 하나의 세로 고리 수, 뿌리 고리 수, 자갈 icosphere 세분, 단구 둘레 비율, 단구 절벽 띠 수)
-LODS = {"EarthBattle": (16, 2, 2, 3, 1, 0.75, 1), "EarthDetail": (30, 3, 4, 6, 2, 0.8, 2)}
+# (둘레 분할, 단면 행 수, 자갈 icosphere 세분)
+LODS = {"EarthBattle": (18, 14, 1), "EarthDetail": (36, 27, 2)}
 
-TOP_Y, DOME = 0.15, 0.015
 TIP_Y = -0.56
-# 섬 윤곽(outline)의 최댓값이 이 반경이 되도록 RIM을 맞춘다(층 잡음 6% 포함 수평 0.62m 안).
-RIM_MAX = 0.555
-# 층: (윗선 y, 아랫선 y, 반경 비율) 위에서 아래로. 아래 층일수록 안쪽으로 크게 물러나 위에서 턱이 보인다.
-STRATA = [(0.13, 0.035, 1.0), (0.02, -0.095, 0.90), (-0.11, -0.23, 0.79)]
-# 단구: (중심 xz, 반경, 윗면 y, 밑동 y, 둘레 분할 배율, 윤곽 위상)
-TERRACES = [((-0.05, 0.04), 0.30, 0.245, 0.135, 1.0, 0.7),
-            ((-0.12, 0.09), 0.15, 0.345, 0.225, 0.85, 2.9),
-            ((0.25, -0.13), 0.095, 0.235, 0.135, 0.7, 4.4)]
-ROOT_TOP_Y = -0.245
+TOP_Y = 0.165
+# 섬 윤곽(outline)의 최댓값이 이 반경이 되도록 RIM을 맞춘다(암석 변위 포함 수평 0.62m 안).
+RIM_MAX = 0.545
+# 단면(정규 반경, 높이, 밀도 가중치): 윗면 중심 → 둥근 가장자리 → 풍화된 층리 턱 3단 → 뿌리 끝. 반경은 RIM·윤곽을 곱한다.
+# 밀도 가중치가 클수록 그 구간에 단면 행이 촘촘하다(메사가 놓인 윗면과 가장자리 턱).
+PROFILE = [(0.00, 0.165, 1.5), (0.13, 0.163, 1.5), (0.26, 0.158, 1.5), (0.38, 0.150, 1.5), (0.47, 0.140, 1.5),
+           (0.53, 0.122, 1.6), (0.565, 0.095, 1.6), (0.575, 0.060, 1.4), (0.562, 0.036, 1.4), (0.528, 0.024, 1.3),
+           (0.51, 0.000, 1.0), (0.507, -0.060, 1.0), (0.494, -0.090, 1.2), (0.462, -0.106, 1.2), (0.447, -0.128, 1.0),
+           (0.443, -0.200, 1.0), (0.425, -0.234, 1.2), (0.385, -0.258, 1.0), (0.305, -0.318, .8), (0.205, -0.400, .8),
+           (0.110, -0.480, .8), (0.0, -0.56, .8)]
+RIM_PROFILE = 0.47       # 이 정규 반경 안쪽(그리고 위)이 윗면이다
+# 메사·바위 턱 높이장: (중심 xz, 반경, 높이, 윤곽 위상). 1단 윗면 .245, 2단 .345, 바위 턱 .235(셰이더 단구 명도 계단과 같다).
+MESAS = [((-0.05, 0.04), 0.30, 0.090, 0.7), ((-0.12, 0.09), 0.15, 0.100, 2.9), ((0.25, -0.13), 0.095, 0.080, 4.4)]
+MESA_EDGE = 0.20         # 고원 가장자리 경사 폭(반경 비율). 아래로 벌어진 애추 절벽이 된다
 rng = random.Random(SEED)
 PHASES = [rng.uniform(0, 2 * math.pi) for _ in range(6)]
 TIP_SHIFT = Vector((0.06, 0.0, -0.04))
@@ -65,122 +69,155 @@ def outline(theta, phase=0.0):
             + 0.05 * (abs(math.sin(7 * theta + PHASES[4] + 1.7 * phase)) - 0.64))
 
 
-RIM = RIM_MAX / max(outline(2 * math.pi * i / 3600) for i in range(3600))
+RIM = RIM_MAX / max(outline(2 * math.pi * i / 3600) for i in range(3600)) / max(r for r, _, _ in PROFILE)
+
+
+def side_radius(y):
+    """옆면(가장자리 아래) 단면의 정규 반경 × RIM. 덩어리 배치용."""
+    side = [(r, py) for r, py, _ in PROFILE if py <= 0.06]
+    for (r0, y0), (r1, y1) in zip(side, side[1:]):
+        if y1 <= y <= y0:
+            return RIM * (r0 + (r1 - r0) * (y - y0) / (y1 - y0))
+    return RIM * side[0][0]
 
 
 def rim_chunks():
-    """덩어리 중심: 그 높이 층의 절벽 반경 바깥으로 덩어리 1.6개만큼 띄우되 수평 0.53m 안."""
+    """덩어리 중심: 그 높이 절벽 반경 바깥으로 덩어리 1.6개만큼 띄우되 수평 0.53m 안."""
     out = []
     for deg, y, size, amplitude, phase in RIM_CHUNKS:
         theta = math.radians(deg)
-        scale = next((sc for y0, y1, sc in STRATA if y1 <= y <= y0 + 0.02), STRATA[-1][2])
-        r = min(RIM * scale * outline(theta) + size * 1.6, 0.53)
+        r = min(side_radius(y) * outline(theta) + size * 1.6, 0.53)
         out.append((Vector((math.cos(theta) * r, y, math.sin(theta) * r)), size, amplitude, phase))
     return out
 
 
 def height01(y):
-    return max(0.0, min(1.0, (y - TIP_Y) / (TOP_Y + DOME - TIP_Y)))
+    return max(0.0, min(1.0, (y - TIP_Y) / (TOP_Y - TIP_Y)))
 
 
-def ring(piece, segments, y, radius, part, jitter=0.0, phase=0.0):
-    """y 높이의 둘레 고리. 측면 원통 UV와 층리 높이 B를 넣는다."""
-    ids = []
-    for k in range(segments + 1):
-        theta = 2 * math.pi * k / segments
-        rough = 1.0 + jitter * noise.noise(Vector((math.cos(theta) * 2.3, y * 9.0, math.sin(theta) * 2.3)))
-        r = radius * outline(theta) * rough
-        p = Vector((math.cos(theta) * r, y, math.sin(theta) * r))
-        g = 0.5 + 0.5 * math.sin(theta * 3 + phase)
-        ids.append(piece.add(p, (part, g, height01(y), 1.0), (theta / (2 * math.pi) * RIM * 2 * math.pi * 1.8, y * 1.8)))
-    return ids
+def fbm(p, octaves=4):
+    """Perlin fBm(-1~1 근처). 옥타브마다 주파수 ×2.03, 진폭 ×.5."""
+    total, amp, freq = 0.0, 0.5, 1.0
+    for _ in range(octaves):
+        total += amp * noise.noise(p * freq)
+        amp *= 0.5
+        freq *= 2.03
+    return total
 
 
-def band(piece, upper, lower):
-    """위 고리 → 아래 고리 사이 측면(바깥 감김)."""
-    for k in range(len(upper) - 1):
-        piece.quad(upper[k], upper[k + 1], lower[k + 1], lower[k])
+def ridged(p, octaves=3):
+    """Ridged multifractal 근사: 1 - |Perlin|의 제곱을 겹쳐 날카로운 능선·갈라진 홈을 만든다(평균 ≈ 0 근처로 옮김)."""
+    total, amp, freq = 0.0, 0.5, 1.0
+    for _ in range(octaves):
+        total += amp * (1.0 - abs(noise.noise(p * freq + Vector((5.2, 1.3, 7.7))))) ** 2
+        amp *= 0.5
+        freq *= 2.1
+    return total - 0.42
 
 
-def terrace(piece, segments, center, radius, top_y, base_y, phase, wall_bands):
-    """윗면이 평평한 바위 단구 하나. 둘레 절벽은 아래로 12% 벌어져(애추) 62.5° 위에서도 단면이 보인다."""
-    cx, cz = center
-    peak = piece.add(Vector((cx, top_y + 0.006, cz)), (TOP, 0.5, 1.0, 1.0), (cx * 1.8, cz * 1.8))
-    rim = []
-    walls = [[] for _ in range(wall_bands + 1)]
-    for k in range(segments + 1):
-        theta = 2 * math.pi * k / segments
-        r = radius * outline(theta, phase)
-        c, s_ = math.cos(theta), math.sin(theta)
-        y = top_y + 0.008 * noise.noise(Vector((c * 3.0 + phase, 2.1, s_ * 3.0)))
-        p = Vector((cx + c * r, y, cz + s_ * r))
-        rim.append(piece.add(p, (TOP, 0.5 + 0.4 * noise.noise(p * 7.0), 1.0, 1.0), (p.x * 1.8, p.z * 1.8)))
-        for j in range(wall_bands + 1):
-            f = j / wall_bands
-            wy = top_y - 0.004 + (base_y - top_y + 0.004) * f
-            wr = r * (1.0 + 0.12 * f)
-            q = Vector((cx + c * wr, wy, cz + s_ * wr))
-            # 단구 절벽: 위 적갈 이암 → 밑동 현무암 그늘(층리 램프 열쇠)
-            walls[j].append(piece.add(q, (BEDDING, 0.5 + 0.5 * math.sin(theta * 3 + phase), 0.63 - 0.15 * f, 1.0),
-                                      (theta / (2 * math.pi) * radius * 2 * math.pi * 1.8, wy * 1.8)))
-    for k in range(segments):
-        piece.tri(peak, rim[k + 1], rim[k])
-    for a, b in zip(walls, walls[1:]):
-        band(piece, a, b)
+def mesa_height(x, z):
+    """윗면 메사 높이장(고원 + 아래로 벌어진 경사 절벽)과 각 메사의 절벽 진행도(0 윗면 끝 → 1 밑동)."""
+    total, wall = 0.0, None
+    for (cx, cz), radius, rise, phase in MESAS:
+        dx, dz = x - cx, z - cz
+        theta = math.atan2(dz, dx)
+        d = math.hypot(dx, dz) / (radius * outline(theta, phase))
+        t = min(max((d - (1.0 - MESA_EDGE)) / MESA_EDGE, 0.0), 1.0)   # 0 고원, 1 밑동
+        plateau = 1.0 - t * t * (3 - 2 * t)
+        total += rise * plateau
+        if 0.0 < t < 1.0 and (wall is None or t < wall):
+            wall = t
+    return total, wall
 
 
-def island(segments, top_rings, strata_rings, root_rings):
+def profile_rows(rows):
+    """밀도 가중 길이로 단면 위 rows+1개 점(정규 반경, 높이, 단면 법선 r·y 성분)을 고른다."""
+    dense = [Vector((r, y, w)) for r, y, w in PROFILE]
+    samples = [kit_catmull(dense, i / 800) for i in range(801)]
+    length = [0.0]
+    for a, b in zip(samples, samples[1:]):
+        length.append(length[-1] + (Vector((b.x, b.y)) - Vector((a.x, a.y))).length * max(.3, (a.z + b.z) / 2))
+    out = []
+    k = 0
+    for j in range(rows + 1):
+        target = length[-1] * j / rows
+        while k < 799 and length[k + 1] < target:
+            k += 1
+        a, b = samples[k], samples[min(k + 1, 800)]
+        tangent = Vector((b.x - a.x, b.y - a.y))
+        if tangent.length < 1e-9:
+            tangent = Vector((1.0, 0.0))
+        tangent.normalize()
+        out.append((a.x if 0 < j < rows else (0.0), a.y if 0 < j < rows else PROFILE[0 if j == 0 else -1][1],
+                    tangent.y, -tangent.x))   # 단면 바깥 법선 (r, y) = (t.y, -t.x)
+    return out
+
+
+def kit_catmull(points, t):
+    n = len(points) - 1
+    i = min(int(t * n), n - 1)
+    f = t * n - i
+    p0, p1, p2, p3 = (points[min(max(k, 0), n)] for k in (i - 1, i, i + 1, i + 2))
+    return 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f + (3 * p1 - p0 - 3 * p2 + p3) * f ** 3)
+
+
+def island(segments, rows):
     piece = kit.Piece()
-    # 윗면: 볼록한 원판. 가운데 한 점에서 가장자리 고리까지 부채꼴로 잇는다.
-    center = piece.add(Vector((0, TOP_Y + DOME, 0)), (TOP, 0.5, 1.0, 1.0), (0, 0))
-    previous = None
-    for i in range(1, top_rings + 1):
-        f = i / top_rings
-        ids = []
-        for k in range(segments + 1):
+    grid = []
+    for j, (rn, y, nr, ny) in enumerate(profile_rows(rows)):
+        pole = j == 0 or j == rows
+        ring = []
+        for k in range(1 if pole else segments + 1):
             theta = 2 * math.pi * k / segments
-            r = RIM * outline(theta) * f
-            y = TOP_Y + DOME * (1 - f * f) + 0.012 * noise.noise(Vector((math.cos(theta) * r * 6, 1.7, math.sin(theta) * r * 6)))
-            p = Vector((math.cos(theta) * r, y, math.sin(theta) * r))
-            ids.append(piece.add(p, (TOP, 0.5 + 0.4 * noise.noise(p * 7.0), height01(y), 1.0), (p.x * 1.8, p.z * 1.8)))
-        if previous is None:
-            for k in range(segments):
-                piece.tri(center, ids[k + 1], ids[k])
-        else:
-            for k in range(segments):
-                piece.quad(previous[k], previous[k + 1], ids[k + 1], ids[k])
-        previous = ids
-
-    # 층리 단면: 층마다 정점을 따로 둬 경계가 각진 단이 된다. 위 층 아래 테두리와 다음 층 사이에 좁은 턱을 만든다.
-    upper_edge = ring(piece, segments, TOP_Y - 0.004, RIM * 1.0, BEDDING, 0.0, 0.0)
-    for index, (y0, y1, scale) in enumerate(STRATA):
-        rows = [ring(piece, segments, y0 + (y1 - y0) * j / (strata_rings - 1), RIM * scale * (1.0 - 0.025 * j / (strata_rings - 1)),
-                     BEDDING, 0.06, index * 1.9) for j in range(strata_rings)]
-        band(piece, upper_edge, rows[0])
-        for a, b in zip(rows, rows[1:]):
-            band(piece, a, b)
-        upper_edge = rows[-1]
-
-    # 뿌리: 불규칙한 역원뿔. 끝을 한쪽으로 밀어 비대칭으로 둔다.
-    previous = upper_edge
-    root_top = RIM * STRATA[-1][2] * 0.97
-    for i in range(1, root_rings + 1):
-        f = i / (root_rings + 1)
-        y = ROOT_TOP_Y + (TIP_Y - ROOT_TOP_Y) * f
-        ids = []
-        for k in range(segments + 1):
-            theta = 2 * math.pi * k / segments
-            lump = 1.0 + 0.18 * noise.noise(Vector((math.cos(theta) * 3.1, y * 6.0, math.sin(theta) * 3.1)))
-            r = root_top * (1 - f) ** 1.15 * outline(theta) * lump
-            p = Vector((math.cos(theta) * r, y, math.sin(theta) * r)) + TIP_SHIFT * f
-            ids.append(piece.add(p, (BEDDING, 0.5 + 0.5 * math.sin(theta * 2 + 1.3), height01(y), 1.0),
-                                 (theta / (2 * math.pi) * RIM * 2 * math.pi * 1.8, y * 1.8)))
-        band(piece, previous, ids)
-        previous = ids
-    tip = piece.add(Vector((0, TIP_Y, 0)) + TIP_SHIFT, (BEDDING, 0.5, 0.0, 1.0), (0, TIP_Y * 1.8))
+            c, s_ = math.cos(theta), math.sin(theta)
+            top = rn <= RIM_PROFILE and y > 0.12
+            side_depth = 1.0 - height01(y)           # 0 윗면 → 1 뿌리 끝
+            shape = outline(theta) if not pole else 1.0
+            r = RIM * rn * shape
+            # 퇴적층마다 조금씩 다르게 들어가고 나온 풍화 턱(높이 방향으로 촘촘한 저주파 잡음).
+            if not top:
+                r *= 1.0 + 0.035 * noise.noise(Vector((c * 1.7, y * 16.0, s_ * 1.7)))
+            p = Vector((c * r, y, s_ * r)) + TIP_SHIFT * max(0.0, (-0.245 - y) / (-0.245 - TIP_Y))
+            wall = None
+            if top:
+                rise, wall = mesa_height(p.x, p.z)
+                p.y += rise
+            # 다옥타브 3D 암석 변위: 단면 법선 방향(윗면은 위)으로 fBm + ridged. 윗면은 약하게 둬 평평한 흙 판을 지킨다.
+            n = Vector((c * nr, ny, s_ * nr)) if not pole else Vector((0.0, 1.0 if j == 0 else -1.0, 0.0))
+            amount = 0.006 if top else (0.020 + 0.012 * side_depth)
+            q = p * 4.5 + Vector((PHASES[5], 0.0, 1.3))
+            p += n.normalized() * amount * (0.65 * fbm(q) + 0.9 * ridged(p * 9.0))
+            if top and wall is None:
+                part, key = TOP, 1.0
+            elif wall is not None:
+                part, key = BEDDING, 0.63 - 0.15 * wall
+            else:
+                part, key = BEDDING, height01(p.y)
+            g = 0.5 + 0.5 * math.sin(theta * 3 + 1.9 * j)
+            uv = (p.x * 1.8, p.z * 1.8) if part == TOP else (theta / (2 * math.pi) * RIM * 2 * math.pi * 1.8, p.y * 1.8)
+            ring.append(piece.add(p, (part, g, key, 1.0), uv))
+        grid.append(ring)
     for k in range(segments):
-        piece.tri(previous[k], previous[k + 1], tip)
+        piece.tri(grid[0][0], grid[1][k + 1], grid[1][k])
+        piece.tri(grid[-2][k], grid[-2][k + 1], grid[-1][0])
+    for upper, lower in zip(grid[1:-2], grid[2:-1]):
+        for k in range(segments):
+            piece.quad(upper[k], upper[k + 1], lower[k + 1], lower[k])
     return piece
+
+
+def smooth_normals(piece):
+    """위치가 같은 정점(원통 이음매 포함)끼리 면적 가중 면 법선을 모아 부드러운 정점 법선을 넣는다."""
+    key = [tuple(round(c, 5) for c in v[0]) for v in piece.verts]
+    acc = {}
+    for a, b, c in piece.tris:
+        pa, pb, pc = (piece.verts[i][0] for i in (a, b, c))
+        n = (pb - pa).cross(pc - pa)   # 길이 = 면적 × 2
+        for i in (a, b, c):
+            acc[key[i]] = acc.get(key[i], Vector((0.0, 0.0, 0.0))) + n
+    for i, v in enumerate(piece.verts):
+        n = acc[key[i]]
+        piece.verts[i] = (v[0], v[1], v[2], v[3], v[4], n.normalized() if n.length > 1e-12 else Vector((0.0, 1.0, 0.0)))
 
 
 def pebble(center, size, amplitude, phase, subdiv):
@@ -201,12 +238,11 @@ def pebble(center, size, amplitude, phase, subdiv):
 
 
 def build(lod):
-    segments, top_rings, strata_rings, root_rings, sub, terrace_ratio, wall_bands = LODS[lod]
-    body = island(segments, top_rings, strata_rings, root_rings)
-    for (center, radius, top_y, base_y, ratio, phase) in TERRACES:
-        terrace(body, max(6, round(segments * terrace_ratio * ratio)), center, radius, top_y, base_y, phase, wall_bands)
-    pieces = [body]
+    segments, rows, sub = LODS[lod]
+    pieces = [island(segments, rows)]
     pieces += [pebble(c, s, a, ph, sub) for c, s, a, ph in PEBBLES + rim_chunks()]
+    for piece in pieces:
+        smooth_normals(piece)
     return pieces
 
 

@@ -20,15 +20,17 @@ OUT = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else Path("."
 
 
 def prism_points(rng, radius, height, sides, taper, tip):
-    """한쪽이 얇은 칼날형 기둥과 비대칭 끝. 결정 원소의 곧은 육각 보석과 구분되도록 단면을 납작하고 불규칙하게 둔다."""
+    """한쪽이 얇은 칼날형 기둥과 비대칭 끝. 결정 원소의 곧은 육각 보석과 구분되도록 단면을 납작하고 불규칙하게 둔다.
+    Phase 3: 끝 바로 아래 고리를 .93 → .58로 좁히고 끝점을 옆으로 더 치우쳐 칼날 끝이 가늘고 비대칭으로 날카롭다.
+    난수 호출 순서는 그대로라 군집 배치·결정별 방향은 바뀌지 않는다."""
     pts = []
-    rings = ((0.0, 1.0), (height * 0.55, 0.98), (height * (1.0 - taper), 0.93))
+    rings = ((0.0, 1.0), (height * 0.55, 0.98), (height * (1.0 - taper), 0.58))
     for y, scale in rings:
         for i in range(sides):
             a = (i + rng.uniform(-0.16, 0.16)) * 2 * math.pi / sides
             r = radius * scale * rng.uniform(0.82, 1.18)
             pts.append(Vector((math.cos(a) * r, y, math.sin(a) * r * 0.72)))
-    pts.append(Vector((rng.uniform(-0.45, 0.45) * radius, height * tip, rng.uniform(-0.2, 0.2) * radius)))
+    pts.append(Vector((rng.uniform(-0.75, 0.75) * radius, height * tip, rng.uniform(-0.3, 0.3) * radius)))
     return pts
 
 
