@@ -25,7 +25,8 @@ namespace ElementalLegion.Client.UI
         private UnityEngine.UI.Button close;
         private UnityEngine.UI.Button demolish;
         private TMP_Text demolitionLabel;
-        private Action<int> demolishFacility;
+        private Action<int> demolishFacility, trainAtForge;
+        private UnityEngine.UI.Button trainHere;
         // 시설은 갈래(A·B, 양성소는 공용 이동속도 C까지)마다 버튼 한 줄을 쓰고, 원시핵은 첫 줄만 쓴다.
         private const int ActionSlots = 3;
         private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[ActionSlots];
@@ -96,9 +97,10 @@ namespace ElementalLegion.Client.UI
 
         internal void ConfigureCard(ObservatoryUi ui, Action closeRequested, Action upgradeBase = null,
             Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flare = null,
-            Action<int> demolishFacility = null, Action reportInsufficientCores = null)
+            Action<int> demolishFacility = null, Action reportInsufficientCores = null, Action<int> trainAtForge = null)
         {
             cardUi = ui;
+            this.trainAtForge = trainAtForge;
             this.upgradeBase = upgradeBase;
             this.upgradeFacility = upgradeFacility;
             this.demolishFacility = demolishFacility;
@@ -136,6 +138,11 @@ namespace ElementalLegion.Client.UI
             demolitionLabel.fontSize = 13;
             demolitionLabel.textWrappingMode = TextWrappingModes.Normal;
             demolish.gameObject.SetActive(false);
+            trainHere = ui.Button(root, "여기서 양성", 12, 0, 324, 40, () =>
+            {
+                if (root.gameObject.activeSelf && trainHere.gameObject.activeSelf) this.trainAtForge?.Invoke(lastEntity);
+            }, true);
+            trainHere.gameObject.SetActive(false);
             Hide();
         }
 
@@ -320,6 +327,9 @@ namespace ElementalLegion.Client.UI
                 bool canDemolish = demolishFacility != null && own && pinned && building.Kind != BuildingKind.Base &&
                     !ghost && building.Health > 0 && !building.Abandoned;
                 demolish.gameObject.SetActive(canDemolish);
+                trainHere.gameObject.SetActive(trainAtForge != null && own && pinned && !ghost && building.Health > 0 &&
+                    !building.Abandoned && !building.IsUnderConstruction &&
+                    building.Kind is BuildingKind.NatureForge or BuildingKind.EnergyForge);
                 demolish.interactable = !waiting;
                 if (canDemolish)
                     demolitionLabel.text = $"철거\n지불한 건설비와 강화비의 {rules.DemolitionRefundRatio * 100:0.##}% 환급";
@@ -460,6 +470,13 @@ namespace ElementalLegion.Client.UI
                     new Vector2(cardWidth - 24, 40));
                 bottom += 40;
             }
+            if (trainHere.gameObject.activeSelf)
+            {
+                bottom += 5;
+                ObservatoryUi.Place((RectTransform)trainHere.transform, Vector2.up, new Vector2(12, -bottom),
+                    new Vector2(cardWidth - 24, 40));
+                bottom += 40;
+            }
             if (demolish.gameObject.activeSelf)
             {
                 bottom += 5;
@@ -519,8 +536,8 @@ namespace ElementalLegion.Client.UI
 
         internal static bool IsTower(BuildingKind kind) => kind == BuildingKind.NatureTower || kind == BuildingKind.EnergyTower;
 
-        internal static string BuildTerms(GameRules rules, BuildingKind kind)
-            => $"건설 {rules.BuildingCost(kind)}핵 · {rules.BuildingConstructionSeconds(kind):0.##}초";
+        internal static string BuildTerms(GameRules rules, BuildingKind kind, int? cost = null)
+            => $"건설 {cost ?? rules.BuildingCost(kind)}핵 · {rules.BuildingConstructionSeconds(kind):0.##}초";
 
         internal static float TowerRange(GameRules rules, BuildingView building, bool own)
         {

@@ -165,6 +165,8 @@ namespace ElementalLegion.Client.UI
             trainingQuantity = 1;
             trainingDestination = GarrisonTrainingDestination;
             for (int index = 0; index < lastTrainingChoice.Length; index++) lastTrainingChoice[index] = -1;
+            pinnedForgeId = TrainingForgeChoice.Auto;
+            expandedForges.Clear();
             if (trainingPanel != null) SetTrainingGroup(ElementGroup.Nature);
         }
 
@@ -206,13 +208,13 @@ namespace ElementalLegion.Client.UI
             if (frame == null) return;
 
             int quantity = OrderQuantity;
-            // 같은 탭의 원소는 주문을 판정할 때 사용하는 양성소를 공유한다.
-            TryGetTrainingForge(frame, trainingGroup, out BuildingView forge);
             for (int index = 0; index < trainingPrices.Length; index++)
             {
                 if (rules.Elements[index].Group != trainingGroup) continue;
                 ref var price = ref trainingPrices[index];
-                long cost = (long)rules.TrainingCost(index, frame.MainElement, forge.UpgradeRanks) * quantity;
+                // 다음 1기가 들어갈 양성소의 할인 단계를 따른다. Shift를 누르면 양성소마다 1기씩 넣는 합계다.
+                OrderPrice(frame, index, out long cost, out _);
+                cost *= quantity;
                 if (cost == price.DisplayedCost) continue;
                 price.DisplayedCost = cost;
                 price.Label.text = cost.ToString("N0");
@@ -263,15 +265,15 @@ namespace ElementalLegion.Client.UI
 
         internal static string TrainingCombatText(GameRules rules, GameplayFrame frame, int element)
         {
-            var (heals, power, range) = TrainingCombatValues(rules, frame, element);
+            var (heals, power, range) = TrainingCombatValues(rules, frame, element, TrainingForgeChoice.Auto);
             return heals ? $"회복 거리 {range:0.##}m · 회복량 {power:0.##}" : $"사거리 {range:0.##}m · 공격력 {power:0.##}";
         }
 
-        private static (bool Heals, float Power, float Range) TrainingCombatValues(GameRules rules, GameplayFrame frame, int element)
+        private static (bool Heals, float Power, float Range) TrainingCombatValues(GameRules rules, GameplayFrame frame, int element, int pinned)
         {
             ElementDefinition definition = rules.Elements[element];
             if (definition.Effect == EffectKind.Heal) return (true, definition.Heal, definition.Range);
-            float bonus = TryGetTrainingForge(frame, definition.Group, out BuildingView forge)
+            float bonus = TryGetTargetLane(rules, frame, definition.Group, pinned, out _, out BuildingView forge, out _) && forge.Id != 0
                 ? rules.TrainingAttackBonus(forge.Kind, forge.UpgradeRanks) : 0;
             return (false, definition.Attack * (1 + bonus), definition.Range);
         }
@@ -294,11 +296,13 @@ namespace ElementalLegion.Client.UI
             if (frame == null || element < 0 || element >= rules.Elements.Count ||
                 quantity < 1 || quantity > rules.MaxTrainingBatchCount) return false;
 
-            bool hasForge = TryGetForgePrice(rules, frame, element, out int unitCost);
-            cost = (long)unitCost * quantity;
+            int forges = OrderPrice(frame, element, out long unitCost, out _);
+            cost = unitCost * quantity;
+            // Shift 주문은 완공 양성소마다 같은 수량을 넣는다. 인구·수비대·핵은 전체로 판정한다.
+            quantity *= Math.Max(1, forges);
             seconds = rules.TrainingSeconds(element, frame.MainElement);
             bool nature = rules.Elements[element].Group == ElementGroup.Nature;
-            if (!rules.IsUnlocked(frame.BaseLevel, nature ? "forge_nature" : "forge_energy") || !hasForge)
+            if (!rules.IsUnlocked(frame.BaseLevel, nature ? "forge_nature" : "forge_energy") || forges == 0)
                 reason = "미해금 · 양성소 필요";
             else if (frame.Population + frame.ReservedPopulation + quantity > frame.PopulationCap)
                 reason = "인구 상한";
@@ -311,25 +315,39 @@ namespace ElementalLegion.Client.UI
             return true;
         }
 
+        /// <summary>자동 배정 기준으로 다음 1기의 가격이다. 원소 카드처럼 양성 창 밖에서 쓴다.</summary>
         internal static bool TryGetForgePrice(GameRules rules, GameplayFrame frame, int element, out int price)
         {
-            bool found = TryGetTrainingForge(frame, rules.Elements[element].Group, out BuildingView forge);
+            bool found = TryGetTargetLane(rules, frame, rules.Elements[element].Group, TrainingForgeChoice.Auto, out _, out BuildingView forge, out _);
             price = rules.TrainingCost(element, frame.MainElement, forge.UpgradeRanks);
             return found;
         }
 
-        private static bool TryGetTrainingForge(GameplayFrame frame, ElementGroup group, out BuildingView forge)
+        /// <summary>
+        /// 지금 주문하면 받을 양성소 수와 1회분 가격이다. Shift를 누르면 같은 계열 양성소 전부(각자 할인 적용), 아니면 고정·자동 대상 하나다.
+        /// </summary>
+        private int OrderPrice(GameplayFrame frame, int element, out long price, out int forgeTarget)
         {
-            BuildingKind kind = group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
-            foreach (BuildingView building in frame.Buildings)
-                if (building.OwnerId == frame.PlayerId && building.Kind == kind && !building.IsUnderConstruction &&
-                    !building.Abandoned && building.Health > 0)
+            ElementGroup group = rules.Elements[element].Group;
+            price = 0;
+            if (ShiftHeld)
+            {
+                forgeTarget = TrainingForgeChoice.EachForge;
+                int forges = 0;
+                foreach (TrainingLaneView lane in frame.TrainingLanes)
                 {
-                    forge = building;
-                    return true;
+                    if (lane.Group != group) continue;
+                    forges++;
+                    price += rules.TrainingCost(element, frame.MainElement, OwnForge(frame, lane.BuildingId).UpgradeRanks);
                 }
-            forge = default;
-            return false;
+                if (forges > 0) return forges;
+                price = rules.TrainingCost(element, frame.MainElement);
+                return 0;
+            }
+            forgeTarget = PinnedFor(group);
+            bool found = TryGetTargetLane(rules, frame, group, forgeTarget, out _, out BuildingView forge, out _);
+            price = rules.TrainingCost(element, frame.MainElement, forge.UpgradeRanks);
+            return found ? 1 : 0;
         }
 
         private static float TrainingAmount(long tick, TrainingLaneView lane) =>
@@ -337,11 +355,18 @@ namespace ElementalLegion.Client.UI
 
         private string TrainingLaneStatus(GameplayFrame frame, ElementGroup group)
         {
-            TrainingLaneView lane = frame.TrainingLanes[(int)group];
-            string forge = group == ElementGroup.Nature ? "응집로" : "점화로";
-            if (!lane.Active) return $"{forge} 대기";
-            double remaining = Math.Max(0, lane.EndTick - frame.Tick) * rules.DeltaTime;
-            return $"{forge} {names[lane.Element]}→{TrainingDestination(lane.TargetSquad)} {remaining:0.0}초";
+            var text = new System.Text.StringBuilder();
+            int number = 0;
+            foreach (TrainingLaneView lane in frame.TrainingLanes)
+            {
+                if (lane.Group != group) continue;
+                if (text.Length > 0) text.Append("  ");
+                text.Append(ForgeName(group, ++number));
+                if (!lane.Active) text.Append(" 대기");
+                else text.Append(' ').Append(names[lane.Element]).Append('→').Append(TrainingDestination(lane.TargetSquad))
+                    .Append(' ').AppendFormat("{0:0.0}초", Math.Max(0, lane.EndTick - frame.Tick) * rules.DeltaTime);
+            }
+            return number > 0 ? text.ToString() : $"{(group == ElementGroup.Nature ? "응집로" : "점화로")} 없음";
         }
 
         private void RefreshTraining()
@@ -363,7 +388,6 @@ namespace ElementalLegion.Client.UI
 
             if (useElementalHudFrame)
             {
-                RefreshTacticalTrainingProgress(frame);
                 if (lastTrainingChoice[(int)ElementGroup.Nature] < 0 && rules.Elements[frame.MainElement].Group == ElementGroup.Nature)
                 {
                     lastTrainingChoice[(int)ElementGroup.Nature] = frame.MainElement;
@@ -371,7 +395,8 @@ namespace ElementalLegion.Client.UI
                 }
             }
             // 기본 패널의 진행 막대는 지금 고른 원소 계열의 양성소를 따른다. 두 시설의 상태는 위 문구에 함께 나온다.
-            else trainingProgress.anchorMax = new Vector2(TrainingAmount(frame.Tick, frame.TrainingLanes[(int)trainingGroup]), 1);
+            else trainingProgress.anchorMax = new Vector2(TryGetTargetLane(rules, frame, trainingGroup, PinnedFor(trainingGroup), out TrainingLaneView target, out _, out _)
+                ? TrainingAmount(frame.Tick, target) : 0, 1);
             for (int index = 0; index < labels.Length; index++)
                 labels[index].text = !useElementalHudFrame && index == frame.MainElement ? $"{names[index]} (주력)" : names[index];
             RefreshTrainingPrices();

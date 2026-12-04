@@ -1,4 +1,5 @@
 using ElementalLegion.Client.Input;
+using ElementalLegion.Shared.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -71,7 +72,7 @@ namespace ElementalLegion.Client.UI
                 () => ClosePanel(), (id, branch, rank) => FacilityUpgradeRequested?.Invoke(id, branch, rank),
                 FlarePrefab, tactical: useElementalHudFrame, playUiCue: cue => PlayUiCue?.Invoke(cue),
                 demolishFacility: id => FacilityDemolishRequested?.Invoke(id), reportInsufficientCores: ShowInsufficientCores,
-                reportBaseLevelLock: ShowBaseLevelLock);
+                reportBaseLevelLock: ShowBaseLevelLock, trainAtForge: TrainAtForge);
             if (managementFlare != null)
             {
                 ObservatoryUi.PrepareFlareSurface(trainingPanel);
@@ -153,7 +154,13 @@ namespace ElementalLegion.Client.UI
             CurrentPanel = panel;
             if (trainingPanel == null || construction == null) return;
             if (changed) managementFlare?.Stop();
-            if (panel != HudPanelKind.Training) hoveredTrainingElement = -1;
+            if (panel != HudPanelKind.Training)
+            {
+                hoveredTrainingElement = -1;
+                // 양성 창을 닫으면 고정을 풀고 자동 배정으로 돌아간다.
+                pinnedForgeId = TrainingForgeChoice.Auto;
+                expandedForges.Clear();
+            }
             trainingPanel.gameObject.SetActive(panel == HudPanelKind.Training);
             bool constructionOpen = panel == HudPanelKind.Construction;
             if (construction.IsOpen != constructionOpen) construction.SetOpen(constructionOpen);

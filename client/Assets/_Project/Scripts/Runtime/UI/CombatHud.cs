@@ -64,7 +64,8 @@ namespace ElementalLegion.Client.UI
             Map?.ConfigureWorld(rules);
             construction?.ConfigureWorld(rules);
         }
-        public event Action<int, int, byte> TrainRequested;
+        /// <summary>원소, 수량, 목적 분대, 양성소 지정값(TrainingForgeChoice)이다.</summary>
+        public event Action<int, int, byte, int> TrainRequested;
         internal event Action<ulong> TrainingCancelRequested;
         internal event Action<Vector2> DashboardRequested;
         internal event Action<BuildingKind, int, int, int> BuildRequested;
@@ -112,6 +113,10 @@ namespace ElementalLegion.Client.UI
             if (construction == null) return CombatCursorIcon.System;
             bool infoAllowed = CanShowWorldInfo(CurrentPanel);
             (CombatCursorIcon world, Transform uiTarget) = construction.TickPointer(visuals, inputAllowed, infoAllowed);
+            // 양성 창이 열린 동안 맵에서 자기 양성소를 누르면 그 양성소를 고정하고, 다시 누르면 푼다.
+            if (CurrentPanel == HudPanelKind.Training && construction.ClickedBuilding.Id != 0 &&
+                construction.ClickedBuilding.OwnerId == observation?.PlayerId)
+                TogglePinnedForge(construction.ClickedBuilding.Id);
             if ((infoAllowed || CurrentPanel == HudPanelKind.Construction && construction.WorldInfoKind == HudPanelKind.BuildingInfo) &&
                 CurrentPanel != construction.WorldInfoKind) SetPanel(construction.WorldInfoKind);
             bool overMap = Map != null && uiTarget == Map.transform;
@@ -151,7 +156,9 @@ namespace ElementalLegion.Client.UI
             if (Map != null) Map.ObserveCamera(worldCamera);
             RefreshTacticalTransferCount();
             RefreshBattlefieldSquadBadges();
+            TickForgeShift();
             if (buildingTimerLayer == null || worldCamera == null) return;
+            RefreshForgeBadges();
             int limit = Mathf.Clamp(maxWorldTimers, 1, 128);
             while (buildingTimers.Count > limit)
             {
@@ -321,7 +328,8 @@ namespace ElementalLegion.Client.UI
                 else if (useElementalHudFrame) ShowHudFeedback(reason);
                 return;
             }
-            TrainRequested?.Invoke(element, OrderQuantity, OrderDestination);
+            OrderPrice(observation, element, out _, out int forge);
+            TrainRequested?.Invoke(element, OrderQuantity, OrderDestination, forge);
         }
 
         private static string TrainingDestination(byte target) => target == 4 ? "수비대" : $"{target}번";
@@ -330,10 +338,8 @@ namespace ElementalLegion.Client.UI
         {
             if (trainingQueue == null) return;
             const int rowHeight = 28, headerHeight = 20, rowWidth = 302;
-            const int iconColumns = 7, iconStride = 66, iconSize = 58, iconTop = 33;
             bool tactical = tacticalTrainingContent != null;
-            trainingQueue.text = tactical ? $"예약 {orders.Count}기" :
-                orders.Count == 0 ? "양성 예약 없음" : $"양성 예약 {orders.Count}기";
+            if (!tactical) trainingQueue.text = orders.Count == 0 ? "양성 예약 없음" : $"양성 예약 {orders.Count}기";
             visibleOrders.Clear();
             for (int index = 0; index < orders.Count; index++)
             {
@@ -344,7 +350,7 @@ namespace ElementalLegion.Client.UI
                     ulong orderId = order.Id;
                     void Cancel() => TrainingCancelRequested?.Invoke(orderId);
                     UnityEngine.UI.Button button = tactical
-                        ? skin.PointerButton(trainingQueueScroll.content, "", 0, 0, iconSize, iconSize, _ => Cancel())
+                        ? skin.PointerButton(trainingQueueScroll.content, "", 0, 0, ForgeIconSize, ForgeIconSize, _ => Cancel())
                         : skin.Button(trainingQueueScroll.content, "", 0, 0, rowWidth, 25, Cancel);
                     var label = button.GetComponentInChildren<TMP_Text>();
                     label.fontSize = 12;
@@ -356,7 +362,7 @@ namespace ElementalLegion.Client.UI
                         var queueButton = (SolarFlarePreviewButton)button;
                         queueButton.Hovered = hovering => { if (hovering) frame.Pulse(skin.ReduceMotion, TrainingGold); };
                         queueButton.Focused = () => frame.Pulse(skin.ReduceMotion, TrainingGold);
-                        var icon = skin.Icon(button.transform, "Waiting element", TrainingEmblem(order.Element), 7, 7, 44, 44);
+                        var icon = skin.Icon(button.transform, "Waiting element", TrainingEmblem(order.Element), 4, 4, 32, 32);
                         button.targetGraphic = icon;
                         var colors = button.colors;
                         colors.normalColor = new Color(.74f, .71f, .64f);
@@ -370,11 +376,7 @@ namespace ElementalLegion.Client.UI
                     row = (button, label);
                     trainingOrders.Add(orderId, row);
                 }
-                if (tactical)
-                    ObservatoryUi.Place((RectTransform)row.Button.transform, Vector2.up,
-                        new Vector2(6 + index % iconColumns * iconStride, -iconTop - index / iconColumns * iconStride),
-                        new Vector2(iconSize, iconSize));
-                else
+                if (!tactical)
                     ObservatoryUi.Place((RectTransform)row.Button.transform, Vector2.up,
                         new Vector2(6, -headerHeight - index * rowHeight), new Vector2(rowWidth, 25));
                 row.Label.text = $"{index + 1}. {names[order.Element]} → {TrainingDestination(order.TargetSquad)} · 취소";
@@ -389,12 +391,9 @@ namespace ElementalLegion.Client.UI
                 if (Application.isPlaying) Destroy(button); else DestroyImmediate(button);
                 trainingOrders.Remove(id);
             }
-            int contentHeight = headerHeight + orders.Count * rowHeight;
-            if (tactical)
-                contentHeight = orders.Count == 0 ? iconTop : iconTop + (orders.Count - 1) / iconColumns * iconStride + iconSize + 1;
-            trainingQueueScroll.content.sizeDelta = new Vector2(0, contentHeight);
-            if (tactical)
-                trainingQueueScroll.verticalScrollbar.gameObject.SetActive(contentHeight > trainingQueueScroll.viewport.rect.height);
+            // 전술 창은 대기 주문을 양성소 칸 아래에 나눠 놓는다.
+            if (tactical) LayoutForgeQueues();
+            else trainingQueueScroll.content.sizeDelta = new Vector2(0, headerHeight + orders.Count * rowHeight);
         }
 
         internal static string FailureMessage(CommandFailure failure) => failure switch

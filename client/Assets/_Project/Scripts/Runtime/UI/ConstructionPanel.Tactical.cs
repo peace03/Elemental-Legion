@@ -214,7 +214,7 @@ namespace ElementalLegion.Client.UI
                 tacticalName.text = BuildingTooltip.Name(kind);
                 string reason = availability[facility];
                 detail.text = reason ?? string.Empty;
-                tacticalValues[0].text = rules.BuildingCost(kind).ToString();
+                tacticalValues[0].text = NextCost(kind).ToString();
                 tacticalValues[1].text = $"{rules.BuildingConstructionSeconds(kind):0.##}초";
                 int element = SelectedTowerElement(kind);
                 bool tower = element >= 0;
