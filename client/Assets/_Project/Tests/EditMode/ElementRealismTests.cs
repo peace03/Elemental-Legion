@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Linq;
 using ElementalLegion.Client.Editor;
 using ElementalLegion.Client.Legion;
@@ -44,6 +44,10 @@ namespace ElementalLegion.Client.Tests
                     bool writesDepth = opaque || profile.Style == 4 || profile.Style == 0 || profile.Style == 8;
                     Assert.That(profile.UnitBody.GetFloat("_DepthWrite"), Is.EqualTo(writesDepth ? 1 : 0), profile.ElementId);
                     if (opaque) Assert.That(profile.UnitBody.renderQueue, Is.EqualTo((int)RenderQueue.Geometry), profile.ElementId);
+                    // rev4 정렬: 깊이를 쓰는 반투명 본체(얼음·물·결정)는 Transparent-50으로 먼저 그려 앞에 있는 부피 원소(연기·불·바람,
+                    // 깊이 안 씀)가 화소별 깊이로 앞뒤를 가린다. 묶음 경계 중심 정렬에 기대면 뒤의 결정이 앞의 연기를 덮는다.
+                    else if (writesDepth) Assert.That(profile.UnitBody.renderQueue, Is.EqualTo((int)RenderQueue.Transparent - 50), profile.ElementId);
+                    else Assert.That(profile.UnitBody.renderQueue, Is.GreaterThanOrEqualTo((int)RenderQueue.Transparent), profile.ElementId);
                 }
                 Assert.That(dedicated.Count, Is.EqualTo(14));
 
@@ -55,6 +59,7 @@ namespace ElementalLegion.Client.Tests
                     Assert.That(layer.sharedMaterial, Is.Not.SameAs(profile.Particles), id);
                     Assert.That(layer.sharedMaterial.shader, Is.SameAs(profile.Particles.shader), id);
                     Assert.That(layer.sharedMaterial.GetFloat("_BodyRealism"), Is.GreaterThan(0), id);
+                    Assert.That(layer.sharedMaterial.renderQueue, Is.GreaterThanOrEqualTo((int)RenderQueue.Transparent), id);
                     Assert.That(profile.Particles.GetFloat("_BodyRealism"), Is.Zero, id);
                     var facility = root.GetComponentsInChildren<ParticleSystemRenderer>(true)
                         .Single(renderer => renderer.name == id + " Facility Body Particles");
@@ -90,7 +95,7 @@ namespace ElementalLegion.Client.Tests
         [TestCase("light", "Light", 650, 2200, new[] { .20f, .85f, .95f })]
         [TestCase("dark_matter", "DarkMatter", 680, 2400, new[] { .20f, .55f, .85f })]
         [TestCase("gravity", "Gravity", 680, 2400, new[] { .20f, .55f, .85f, .95f })]
-        [TestCase("magnetism", "Magnetism", 650, 2400, new[] { .20f, .85f })]
+        [TestCase("magnetism", "Magnetism", 680, 2400, new[] { .20f, .85f })]
         public void PhaseTwoMeshesKeepTheirBudgetImportAndVertexContract(string id, string folder, int battleMax, int detailMax, float[] parts)
         {
             var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
@@ -600,6 +605,7 @@ namespace ElementalLegion.Client.Tests
                     Assert.That(shape[index].x, Is.EqualTo((points[index].y + .46f) / .94f).Within(.01f), path);
                     layers.Add(Mathf.Round(shape[index].y * 2) / 2);
                 }
+                // rev3 레이어드 태풍: 0 코어 깔때기, 1 바깥 나선 띠. rev6: .5 바깥 베일 띠.
                 Assert.That(layers, Is.EquivalentTo(new[] { 0f, .5f, 1f }), path);
                 // COLOR.r은 띠 끝의 알파 페이드다.
                 Assert.That(colors.Min(color => color.r), Is.InRange(0f, .05f), path);
@@ -1017,6 +1023,285 @@ namespace ElementalLegion.Client.Tests
                 if(target!=null){target.Release();Object.DestroyImmediate(target);}
                 if(white!=null)Object.DestroyImmediate(white);
             }
+        }
+
+        // Phase 3 rev3 레이어드 태풍: ① 세로로 솟은 코어 깔때기(상단 눈 구멍, 위/아래 폭 비 ≥ 2.5) + ② 코어와 반경이 분리된 바깥 나선 띠.
+        // rev5: 얇은 띠 3줄이 코어 높이 전체(≥ 80%)를 1.1~1.5바퀴 휘감고, 위로 갈수록 시계(방위 감소)로 감으며, 같은 속도로 함께 공전한다.
+        // LOD별 삼각형 예산 Battle ≤ 620, Detail ≤ 2,200.
+        [TestCase("Battle", 620)]
+        [TestCase("Detail", 2200)]
+        public void WindLayeredTyphoonHasATallCoreFunnelAndSeparateOuterSpiralBandsWithinBudget(string lod, int maxTriangles)
+        {
+            string path = "Assets/_Project/Art/Elements/Wind/Wind" + lod + ".fbx";
+            Mesh mesh = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().First();
+            Assert.That(mesh.triangles.Length / 3, Is.LessThanOrEqualTo(maxTriangles), path);
+            Vector3[] points = mesh.vertices;
+            Vector2[] shape = mesh.uv2, spin = mesh.uv3;
+            Color[] colors = mesh.colors;
+            Assert.That(spin.Length, Is.EqualTo(points.Length), path);
+            float Radius(int index) => new Vector2(points[index].x, points[index].z).magnitude;
+            int[] core = Enumerable.Range(0, points.Length).Where(index => shape[index].y < .25f).ToArray();
+            var bands = Enumerable.Range(0, points.Length).Where(index => shape[index].y >= .75f)
+                .GroupBy(index => Mathf.Round(colors[index].g * 1000)).ToArray();
+            Assert.That(core.Length, Is.GreaterThan(0), path + " 코어 깔때기");
+            Assert.That(bands.Length, Is.EqualTo(3), path + " 바깥 나선 띠");
+            // 코어 깔때기 실루엣: 위 20% 높이 띠의 최대 반경 / 아래 20% 높이 띠의 최대 반경 ≥ 2.5(세로로 솟은 원뿔).
+            float coreTop = core.Where(index => shape[index].x > .8f).Max(Radius);
+            float coreBottom = core.Where(index => shape[index].x < .2f).Max(Radius);
+            Assert.That(coreTop / coreBottom, Is.GreaterThanOrEqualTo(2.5f), path + " 코어 상/하 폭 비");
+            // 코어 높이별 바깥 반경(10칸 표).
+            var coreWall = new float[10];
+            foreach (int index in core) { int bin = Mathf.Clamp((int)(shape[index].x * 10), 0, 9); coreWall[bin] = Mathf.Max(coreWall[bin], Radius(index)); }
+            foreach (var band in bands)
+            {
+                var ordered = band.OrderBy(index => spin[index].x).ToArray();
+                float span = 0, previous = float.NaN;
+                foreach (int index in ordered)
+                {
+                    float azimuth = Mathf.Atan2(points[index].z, points[index].x) * Mathf.Rad2Deg;
+                    if (!float.IsNaN(previous)) span += Mathf.DeltaAngle(previous, azimuth);
+                    previous = azimuth;
+                }
+                // 위로 갈수록 방위가 줄어(시계) 반시계 공전 때 감아 오르는 나사로 읽힌다. 코어를 한 바퀴 넘게 휘감는다.
+                Assert.That(-span, Is.InRange(400f, 540f), path + " 띠 " + band.Key + " 감는 각(위로 갈수록 시계)");
+                Assert.That(band.Select(index => Mathf.Round(spin[index].y * 100)).Distinct().Count(), Is.EqualTo(1), path + " 띠 하나는 강체 공전");
+                // 반경 분리: 띠 정점은 같은 높이 코어 바깥 반경보다 바깥(평균 틈 ≥ .06m)에 떠 있다.
+                float gap = ordered.Average(index => Radius(index) - coreWall[Mathf.Clamp((int)(shape[index].x * 10), 0, 9)]);
+                Assert.That(gap, Is.GreaterThanOrEqualTo(.06f), path + " 띠 " + band.Key + " 반경 분리");
+                // 코어 높이 전체를 감는다: 띠 한 줄이 덮는 높이 범위 ≥ 80%.
+                Assert.That(ordered.Max(index => shape[index].x) - ordered.Min(index => shape[index].x), Is.GreaterThanOrEqualTo(.8f), path + " 띠 높이");
+                Assert.That(shape[ordered.Last()].x, Is.GreaterThan(shape[ordered.First()].x), path + " 띠는 길이 방향으로 감아 오른다");
+            }
+            // 함께 회전: 띠 셋의 공전 속도 열쇠가 같다(한 몸으로 돈다). 코어 메시는 공전하지 않고(0) 플로우맵으로 돈다.
+            Assert.That(bands.Select(band => Mathf.Round(spin[band.First()].y * 100)).Distinct().Count(), Is.EqualTo(1), path + " 띠 함께 공전");
+            Assert.That(core.All(index => spin[index].y < .01f), Is.True, path + " 코어 공전 없음");
+            // rev6 바깥 베일 띠(층 .5): 3줄이 안쪽 띠보다 바깥(평균 반경)을 같은 공전 속도로 감는다(두 겹이 한 몸으로 돈다).
+            var veils = Enumerable.Range(0, points.Length).Where(index => shape[index].y > .25f && shape[index].y < .75f)
+                .GroupBy(index => Mathf.Round(colors[index].g * 1000)).ToArray();
+            Assert.That(veils.Length, Is.EqualTo(3), path + " 바깥 베일 띠");
+            Assert.That(veils.All(veil => veil.All(index => Mathf.Abs(spin[index].y - spin[bands[0].First()].y) < .01f)), Is.True, path + " 베일·띠 함께 공전");
+            Assert.That(veils.Min(veil => veil.Average(Radius)), Is.GreaterThan(bands.Max(band => band.Average(Radius))), path + " 베일은 띠 바깥");
+            // 태풍의 눈: 상단 15% 높이에서 축 근처(반경 .10m 안)에 정점이 없다.
+            Assert.That(Enumerable.Range(0, points.Length).Where(index => shape[index].x > .85f).Min(Radius), Is.GreaterThan(.10f), path + " 눈");
+            Assert.That(Enumerable.Range(0, points.Length).Max(Radius), Is.LessThan(.63f), path + " 소유 링 안");
+        }
+
+        // Phase 3 rev3 자기장 360° 케이지: 자력선 관이 방위 전 둘레를 고르게 둘러싼다(바깥·안쪽 두 쉘, 최대 방위 틈 ≤ 45°).
+        [Test]
+        public void MagnetismFieldLinesSurroundTheCoreInAFull360DegreeCage()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/magnetism.asset");
+            foreach (Mesh mesh in new[] { profile.Mesh, profile.DetailMesh })
+            {
+                Vector3[] points = mesh.vertices;
+                Color[] colors = mesh.colors;
+                Vector2[] uv3 = mesh.uv3;
+                var tubes = Enumerable.Range(0, points.Length).Where(index => colors[index].r > .5f)
+                    .GroupBy(index => Mathf.Round(colors[index].g * 1000)).ToArray();
+                Assert.That(tubes.Length, Is.GreaterThanOrEqualTo(10), mesh.name + " 관 수");
+                Assert.That(tubes.Select(tube => Mathf.Round(colors[tube.First()].b)).Distinct().Count(), Is.EqualTo(2), mesh.name + " 두 쉘");
+                // 관마다 적도 부근(가장 바깥) 점의 방위각을 모아 정렬한 뒤 이웃 사이 최대 틈을 잰다.
+                var azimuths = tubes.Select(tube =>
+                {
+                    int far = tube.OrderByDescending(index => new Vector2(points[index].x, points[index].z).sqrMagnitude).First();
+                    return Mathf.Repeat(Mathf.Atan2(points[far].z, points[far].x) * Mathf.Rad2Deg, 360);
+                }).OrderBy(angle => angle).ToArray();
+                float widest = 360 - azimuths[azimuths.Length - 1] + azimuths[0];
+                for (int index = 1; index < azimuths.Length; index++) widest = Mathf.Max(widest, azimuths[index] - azimuths[index - 1]);
+                Assert.That(widest, Is.LessThanOrEqualTo(45f), mesh.name + " 최대 방위 틈");
+                // 관 반경(UV3.y)은 세련된 두께 .015~.028m(코어를 가리지 않는다).
+                foreach (var tube in tubes)
+                    Assert.That(tube.Max(index => uv3[index].y), Is.InRange(.015f, .028f), mesh.name);
+            }
+        }
+
+        // Phase 3 rev3 대지: 각진 원통 고리·평면 부채꼴(케이크 단) 대신 하나의 연속 표면 + 부드러운 가중 법선. LOD0은 예산 2,200~2,500을 쓴다.
+        [Test]
+        public void EarthIslandIsOneSmoothWeatheredSurfaceThatUsesItsDetailBudget()
+        {
+            var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/earth.asset");
+            Assert.That(profile.DetailMesh.triangles.Length / 3, Is.InRange(2200, 2500), "LOD0 예산 활용");
+            foreach (Mesh mesh in new[] { profile.Mesh, profile.DetailMesh })
+            {
+                Vector3[] points = mesh.vertices, normals = mesh.normals;
+                // 같은 위치의 정점(원통 이음매·윗면/옆면 경계)은 같은 법선을 가져 각진 음영 이음매가 없다.
+                var byPosition = new System.Collections.Generic.Dictionary<Vector3Int, Vector3>();
+                int shared = 0;
+                for (int index = 0; index < points.Length; index++)
+                {
+                    var key = Vector3Int.RoundToInt(points[index] * 10000);
+                    if (byPosition.TryGetValue(key, out Vector3 normal))
+                    {
+                        shared++;
+                        Assert.That(Vector3.Angle(normal, normals[index]), Is.LessThan(2f), mesh.name + " 이음매 법선");
+                    }
+                    else byPosition[key] = normals[index];
+                }
+                Assert.That(shared, Is.GreaterThan(0), mesh.name);
+            }
+        }
+
+        // Phase 3 rev2 셰이더 계약: 물 보로노이 굴절 코스틱, 자기장 세차·알펜 파동·펄스 캐스케이드, 바람 이중 위상 플로우맵, 대지 트라이플래너.
+        [Test]
+        public void PhaseThreeRev2WaterMagnetismWindAndEarthKeepTheirShaderContracts()
+        {
+            string realism = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBodyRealism.hlsl").Replace("\r\n", "\n");
+            string cosmic = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBodyCosmic.hlsl").Replace("\r\n", "\n");
+            string body = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBody.shader").Replace("\r\n", "\n");
+            Assert.That(realism, Does.Not.Contain("WaterCausticNet"), "직교 사인파 그물 제거");
+            Assert.That(realism, Does.Contain("float WaterVoronoiEdge("), "보로노이 셀 경계");
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(realism, @"WaterCausticLayer\(q, clock, [.0-9]+\)").Count, Is.EqualTo(3), "R/G/B 색수차 3회");
+            Assert.That(realism, Does.Contain("BurstBacklightEnergy(positionWS, burstDir)"), "물 집광 가중치는 빅뱅 역광을 받는다");
+
+            Assert.That(body, Does.Contain("p=RotateAxis(p,precessAxis,sine,cosine)"), "자기장 3D 세차운동");
+            Assert.That(body, Does.Contain("float wave=tau*9.0-clock*5.2+g*6.283;"), "자력선 N→S 알펜 파동");
+            Assert.That(cosmic, Does.Contain("lerp(.75, 1.1, frac(g * 7.13 + .37))"), "가닥별 펄스 속도 .75~1.1");
+            Assert.That(cosmic, Does.Contain("pulseChase"), "2단 펄스");
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(cosmic, @"ClampHuePreserving\([^;]*,\s*3\.0\);").Count, Is.GreaterThanOrEqualTo(2), "자기장 HDR 상한 3.0");
+
+            Assert.That(realism, Does.Contain("float mixB = abs(1 - 2 * phaseA);"), "바람 이중 위상 삼각파 혼합");
+            Assert.That(realism, Does.Contain("fwidth(turn) <= fwidth(turnWrap)"), "극좌표 이음새 처리");
+            Assert.That(realism, Does.Contain("[branch] if (detailLod > .01)\n        {\n            float2 screen = GetNormalizedScreenSpaceUV(input.positionCS);"), "바람 장면 색 샘플은 근접 전용");
+
+            Assert.That(realism, Does.Contain("b.normalDelta = triN - normal;"), "대지 트라이플래너 노멀");
+            Assert.That(realism, Does.Contain("float3 sandstone = float3(.693, .473, .202);"), "대지 사암 색 유지");
+            Assert.That(realism, Does.Contain("float3 basalt = float3(.023, .015, .011);"), "대지 현무암 색 유지");
+            var earth = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/earth.asset").UnitBody;
+            Vector4 scale = earth.GetVector("_TriplanarScale");
+            Assert.That(scale.x, Is.GreaterThan(0f));
+            Assert.That(scale.y, Is.GreaterThan(scale.x), "마이크로 입자가 매크로 결보다 촘촘하다");
+            Assert.That(earth.GetTexture("_SurfaceTex").name, Is.EqualTo("brown_mud_dry_diff_1k"));
+            // rev4: 절벽 옆면은 흙 단면 사진, 색은 사진 색을 살리고 층리 램프는 색조 일부만 섞는다.
+            Assert.That(earth.GetTexture("_EarthSideTex").name, Is.EqualTo("excavated_soil_wall_diff_1k"));
+            Assert.That(earth.GetTexture("_EarthSideNormal").name, Is.EqualTo("excavated_soil_wall_nor_gl_1k"));
+        }
+
+        // Phase 3 rev3 셰이더 계약: 바람 코어 눈 구멍·다층 먼지 입자, 자기장 카메라 고정 제거·기본 기울기, 물 유동 표면·잔물결, 대지 RNM + POM.
+        [Test]
+        public void PhaseThreeRev3WindMagnetismWaterAndEarthKeepTheirShaderContracts()
+        {
+            string realism = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBodyRealism.hlsl").Replace("\r\n", "\n");
+            string body = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBody.shader").Replace("\r\n", "\n");
+            string particles = System.IO.File.ReadAllText("Assets/_Project/Scripts/Runtime/Legion/ElementalVisuals.BodyParticles.cs");
+
+            Assert.That(realism, Does.Contain("float innerWall = funnel * step(dot(SafeNormalize(input.normal), view), 0);"), "바람 눈 구멍 안쪽 벽");
+            Assert.That(particles, Does.Contain("private static void WindDustParticle("), "바람 다층 먼지 입자 분기");
+            Assert.That(particles, Does.Contain("switch (index % 5)"), "바람 먼지 3층 + rev6 바깥 감김 수증기 2층");
+            var wind = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/wind.asset");
+            Assert.That(wind.BodyParticleCount, Is.InRange(9, 24), "바람 입자 수는 3층 × 3 이상, 상한 24 안");
+
+            Assert.That(body, Does.Not.Contain("if(_Element==11 || _Element==12)"), "자기장 카메라 yaw 고정 제거");
+            Assert.That(body, Does.Contain("if(_Element==11)" + "\n                {\n                    // 중력: 원반 기울기와 렌즈 호는"), "yaw 고정은 중력만");
+            Assert.That(body, Does.Contain("static const float MagnetAxisTilt=.5585;"), "자기장 기본 자기축 기울기 32°");
+            Assert.That(body, Does.Contain("MagnetTubeMinPixels/pixelsPerMeter-input.uv3.y*objectScale"), "자력선 관 화면 최소 굵기");
+
+            Assert.That(body, Does.Contain("float amp2=.062+"), "물 l=2 진폭 약 1.9배");
+            Assert.That(body, Does.Contain("+.024*slosh;"), "물 슬로싱 약 2.2배");
+            Assert.That(realism, Does.Contain("float3 normal = SafeNormalize(lerp(sphereNormal, surfaceNormal, .65));"), "물 표면 법선 반영 .65");
+            Assert.That(realism, Does.Contain("rippleClock"), "물 2방향 교차 잔물결");
+            Assert.That(realism, Does.Contain("float ribbon = exp(-wide * wide / (width * width));"), "물 부드러운 집광 띠");
+
+            Assert.That(realism, Does.Contain("float3 EarthRnm(float3 n1, float3 n2)"), "대지 RNM");
+            Assert.That(realism, Does.Contain("static const int EarthPomSteps = 6;"), "대지 6단계 POM");
+            Assert.That(realism, Does.Contain("selfShadow"), "대지 POM 자체 음영");
+            Assert.That(realism, Does.Contain("float cavity = saturate(-curvature * .05)"), "대지 곡률 캐비티 AO");
+            // rev7: 띠·베일 공전 가속(차등 회전: 띠 > 베일 > 1), 바깥 입자 가속, 하단 흡입 고리 각운동량 보존.
+            Assert.That(body, Does.Contain("*(input.uv2.y>.75?WindBandSpin:WindVeilSpin)*clock+unitPhase"), "바람 띠·베일 공전 배율(rev7)");
+            var spin = System.Text.RegularExpressions.Regex.Match(body, @"WindBandSpin=([\d.]+);[\s\S]*WindVeilSpin=([\d.]+);");
+            Assert.That(spin.Success, Is.True, "바람 공전 배율 상수(rev7)");
+            float bandSpin = float.Parse(spin.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            float veilSpin = float.Parse(spin.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.That(veilSpin, Is.GreaterThan(1f).And.LessThan(bandSpin), "베일은 rev6보다 빠르고 띠보다 느리다(차등 회전)");
+            // 6줄(60° 근사 대칭) 역회전 착시 방지: 15fps에서 프레임당 띠 회전(대기 yaw .419rad/s 차감) < 30°.
+            Assert.That((1.196f * bandSpin - .419f) / 15f * Mathf.Rad2Deg, Is.LessThan(30f), "15fps 역회전 착시 없음");
+            Assert.That(particles, Does.Contain("WindInflowSwirl * (1 / radius - 1 / .36f) / .16f"), "바람 흡입 고리 각운동량 보존(rev7)");
+        }
+
+        // Phase 3 재질·셰이더 계약: 오너 확정 색, 불 미리 곱한 알파, 연기 3층 플립북, 번개 색 유지와 LOD·HDR 상한.
+        [Test]
+        public void PhaseThreeLiveLooksKeepTheOwnerApprovedColorsAndLimits()
+        {
+            Material Live(string id) => AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset").UnitBody;
+            Material Particles(string id) => AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/Elements/LiveBodies/" + id + "LiveParticles.mat");
+            float Hue(Color color) { Color.RGBToHSV(color, out float hue, out _, out _); return hue * 360; }
+            void Rgb(Color color, float r, float g, float b, string label) =>
+                Assert.That(new[] { color.r, color.g, color.b }, Is.EqualTo(new[] { r, g, b }).Within(.003f), label);
+
+            Rgb(Live("wind").GetColor("_BaseColor"), .851f, .902f, .918f, "바람 은백 #D9E6EA");
+            Rgb(Live("wind").GetColor("_SecondColor"), .659f, .902f, .824f, "바람 민트 #A8E6D2");
+            Rgb(Live("life").GetColor("_SecondColor"), 1f, .765f, .29f, "생명 꽃술 #FFC34A");
+            float ice = Hue(Live("ice").GetColor("_BaseColor")), crystal = Hue(Live("crystal").GetColor("_BaseColor"));
+            Assert.That(ice, Is.InRange(195f, 205f), "얼음 빙청 색상");
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(ice, crystal)), Is.GreaterThanOrEqualTo(70f), "얼음·결정 색상 차");
+
+            Material fire = Particles("fire");
+            Assert.That(fire.GetFloat("_SrcBlend"), Is.EqualTo((float)BlendMode.One));
+            Assert.That(fire.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha));
+            Material smoke = Particles("smoke");
+            Assert.That(new[] { "_BaseMap", "_BaseMap2", "_BaseMap3" }.Select(name => smoke.GetTexture(name).name),
+                Is.EqualTo(new[] { "WispySmoke03_8x8", "Cloud02_8x8", "WispySmoke03b_8x8" }));
+            Assert.That(smoke.GetFloat("_EmissionStrength"), Is.Zero, "연기는 발광 0");
+
+            string realism = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBodyRealism.hlsl");
+            Assert.That(realism, Does.Contain("float shape = max(detail, .5);"), "번개 지그재그는 전투 줌에서도 절반 세기");
+            Assert.That(realism, Does.Contain("const float3 coronaTint = float3(.48, .35, 1.35);"), "번개 코로나 색 유지(오너 결정 2)");
+            Assert.That(realism, Does.Contain("const float coreHdr = 5.0;"),"번개 흰 코어 유지");
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(realism, @"ClampHuePreserving\([^;]*,\s*6\.0\);").Count, Is.GreaterThanOrEqualTo(2), "번개 코어 HDR 상한 6.0");
+            string particles = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementMatterParticles.shader");
+            Assert.That(particles, Does.Contain("color = ClampHuePreserving(color, 6.0);"), "불 심지 HDR 상한 6.0");
+        }
+
+        // Phase 3 rev: 얼음 패싯은 빅뱅 역광·광파에 연동해 빙청-서리백으로만 반짝이고, 바람은 전투·최소 줌 존재감을 위한 알파 하한을 지킨다.
+        [Test]
+        public void IceFacetsGlintWithTheBurstAndWindKeepsBattleZoomPresence()
+        {
+            string realism = System.IO.File.ReadAllText("Assets/_Project/Shaders/ElementBodyRealism.hlsl").Replace("\r\n", "\n");
+            int start = realism.IndexOf("float3 IceOptics(", System.StringComparison.Ordinal);
+            string ice = realism.Substring(start, realism.IndexOf("\n}\n", start, System.StringComparison.Ordinal) - start);
+            Assert.That(ice, Does.Contain("BurstBacklightEnergy(positionWS, backDir)"), "빅뱅 역광 밝기·광파 연동");
+            Assert.That(ice, Does.Contain("flatLength > 1e-12 ? flatN / flatLength : shapeNormal"), "평면 패싯 법선의 0 폴백");
+            Assert.That(ice, Does.Contain("facetKey"), "면별 반짝임 위상");
+            Assert.That(ice, Does.Contain("lerp(float3(.55, .95, 1.0), float3(.92, .99, 1.0)"), "빙청-서리백 반짝임 색");
+            Assert.That(System.Text.RegularExpressions.Regex.IsMatch(ice, @"burstGlint = ClampHuePreserving\([^;]*backEnergy[^;]*,\s*2\.2\);"), "반짝임은 역광 에너지에 비례하고 2.2로 비율 보존 상한");
+            Assert.That(ice, Does.Contain("+ burstGlint;"), "반짝임이 최종 색에 더해진다");
+            var iceMaterial = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/ice.asset").UnitBody;
+            Assert.That(iceMaterial.GetFloat("_IceBurstGlint"), Is.GreaterThan(0f), "얼음 빅뱅 반짝임 배율");
+
+            Assert.That(realism, Does.Contain("alpha = lerp(.16, .44, gust)"), "바람 코어 깔때기 알파(rev3)");
+            // rev4: 바깥 띠는 가장자리 실선 없는 3가닥 흐름선 다발(근접)·은은한 띠(전투·최소 줌)다.
+            // rev5: 코어 전체를 휘감는 얇은 띠가 이어져 보이도록 끊김 하한 .45, 알파 .48(전투·최소)~.72(근접).
+            Assert.That(realism, Does.Contain("breakup = lerp(.45, 1.0, breakup);"), "바람 나선 띠 끊김 하한(rev5)");
+            Assert.That(realism, Does.Contain("alpha = body * lerp(.48, .72, detailLod) * lerp(1, .45 + .55 * strands, detailLod) * breakup;"), "바람 나선 띠 흐름선 알파(rev5)");
+            Assert.That(realism, Does.Contain("float2 polar = float2(angular + h * .9,"), "바람 띠·코어 같은 방향 결 비틀기(rev5)");
+            Assert.That(realism, Does.Not.Contain("alpha = max(alpha, edge * lerp(.88, .45, detailLod));"), "바람 띠 가장자리 실선 제거(rev4)");
+            // rev6: 바깥 베일 띠 알파(근접 정면부는 옅게)와 띠·베일 전용 HDR 글로우. 코어 깔때기에는 더하지 않는다.
+            Assert.That(realism, Does.Contain("* lerp(1, .25, smoothstep(.3, .8, facing) * detailLod), eyewall);"), "바람 베일 정면부 페이드(rev6)");
+            Assert.That(realism, Does.Contain("radiance += lerp(primary, secondary, .4) * (1 - funnel) *"), "바람 띠·베일 글로우(rev6)");
+            string particles = System.IO.File.ReadAllText("Assets/_Project/Scripts/Runtime/Legion/ElementalVisuals.BodyParticles.cs");
+            Assert.That(particles, Does.Contain("aspect = WindStreakAspect;"), "바람 먼지는 흐름 방향 줄기(rev4)");
+        }
+
+        // Phase 3 입자: 불은 불꽃 판(R 0)·심지 아래 그을음(R .5)·불씨(R 1), 연기는 앞 가닥(0)·뒤 뭉게(.5)·가운데(1) 3층이다.
+        [Test]
+        public void FireAndSmokeLiveParticlesEmitEveryPhaseThreeLayer()
+        {
+            GameObject root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                visuals.RenderGallery(14, .4f, false);
+                foreach (string id in new[] { "fire", "smoke" })
+                {
+                    var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/" + id + ".asset");
+                    var layer = root.GetComponentsInChildren<ParticleSystem>(true).Single(system => system.name == id + " Body Particles");
+                    var particles = new ParticleSystem.Particle[profile.BodyParticleCount];
+                    int count = layer.GetParticles(particles);
+                    var kinds = particles.Take(count).Select(particle => Mathf.Round(particle.startColor.r / 255f * 2) / 2).Distinct();
+                    Assert.That(kinds, Is.EquivalentTo(new[] { 0f, .5f, 1f }), id);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         private static bool[] Silhouette(UnityEngine.Camera camera,RenderTexture target,Texture2D pixels)

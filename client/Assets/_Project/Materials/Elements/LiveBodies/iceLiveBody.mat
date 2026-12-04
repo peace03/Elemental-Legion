@@ -16,7 +16,7 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: -1
+  m_CustomRenderQueue: 2950
   stringTagMap: {}
   disabledShaderPasses: []
   m_LockedProperties: 
@@ -57,6 +57,7 @@ Material:
     - _Flow: 0.85
     - _FoamStrength: 0
     - _IceBrightness: 2.4
+    - _IceBurstGlint: 1
     - _IceLightGain: 7
     - _IceWhiteness: 0.45
     - _Metallic: 0
@@ -73,7 +74,7 @@ Material:
     - _SurfaceScale: 3.6
     - _Transmission: 0.56
     m_Colors:
-    - _BaseColor: {r: 0.47, g: 0.7, b: 0.82, a: 1}
+    - _BaseColor: {r: 0.53, g: 0.82, b: 0.92, a: 1}
     - _SecondColor: {r: 0.81, g: 0.95, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

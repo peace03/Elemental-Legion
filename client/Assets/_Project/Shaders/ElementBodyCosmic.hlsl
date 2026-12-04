@@ -503,6 +503,7 @@ void GravityBody(Varyings input, float3 view, float time, inout BodySurface b)
 //  - 관: UV.x = 장선 위치 τ(N 0 → S 1). 메시가 asinh(tanλ) = ∫secλ dλ로 구워 두어
 //    τ가 일정하게 늘면 위도 속도가 cosλ에 비례해 극 근처에서 느려진다. 플라스마 덩어리가 N→S로 흐르고
 //    공격 때 빨라진다. 색은 N 쪽 일렉트릭 블루에서 S 쪽 진홍으로 바뀐다.
+//  - Phase 3 rev2: 정점 단계가 3D 세차운동과 관의 알펜 파동을, 여기서는 2단 펄스 캐스케이드·코어 빛줄기·극 오로라 링을 맡는다.
 // 플라스마 덩어리: 앞쪽은 가파르게 끊기고 뒤쪽은 길게 끌린다.
 float MagnetismPulse(float f)
 {
@@ -529,20 +530,36 @@ void MagnetismBody(Varyings input, float3 normal, float3 view, float time, inout
         float glow = 1.0 + .25 * sin(time * 2.2 + seed) + .6 * attack + .4 * hit;
         float3 cap = (float3(.027, .147, 1.0) * north + float3(.807, .051, .023) * south) * 2.8 * glow;
         b.albedo *= 1.0 - .85 * saturate(north + south);
-        b.emission = space * b.albedo + ClampHuePreserving(cap * _EmissionStrength, 3.0);
+        // Phase 3 rev2: 살아 움직이는 자기장. 몸체 고정 좌표(local)의 자기축 방위각으로 무늬를 돌린다(정수 배 주기라 이음새 없음).
+        float azimuth = atan2(input.local.z, input.local.x);
+        // (1) 크롬 표면의 자기장 유도 빛줄기: 자오선 6줄이 축 둘레로 돌며 지나간다. 적도에서 가장 진하고 극관 안에서는 사라진다.
+        float streak = pow(saturate(.5 + .5 * sin(azimuth * 6.0 - time * 1.6 + seed + 1.5 * y)), 24.0) * (1.0 - y * y) * (1.0 - saturate(north + south));
+        float3 streakColor = lerp(float3(.85, .30, .22), float3(.30, .55, 1.0), saturate(y * .5 + .5));
+        // (2) 극 오로라 링: 극관 바로 바깥 가장자리(위도 약 22°)에서 다섯 갈래로 소용돌이치며 맥동한다. N은 반시계, S는 시계 방향.
+        float ringN = exp(-pow((y - .38) / .07, 2.0)), ringS = exp(-pow((-y - .38) / .07, 2.0));
+        float swirlN = .45 + .55 * pow(saturate(.5 + .5 * sin(azimuth * 5.0 + time * 3.1 + 6.0 * y + seed)), 2.0);
+        float swirlS = .45 + .55 * pow(saturate(.5 + .5 * sin(azimuth * 5.0 - time * 3.1 - 6.0 * y + seed)), 2.0);
+        float beat = .70 + .30 * sin(time * 4.3 + seed) + .5 * attack;
+        float3 aurora = (float3(.35, .85, 1.9) * ringN * swirlN + float3(1.9, .55, .30) * ringS * swirlS) * 1.5 * beat;
+        b.emission = space * b.albedo + ClampHuePreserving((cap + aurora + streakColor * streak * .9) * _EmissionStrength, 3.0);
     }
     else
     {
         float tau = saturate(input.uv.x);
         float g = input.detail.y;
-        float speed = .30 * (1.0 + 1.8 * attack);
-        float pulse = MagnetismPulse(frac(tau * 2.2 - time * speed - g * 1.7 - seed * .3));
+        // Phase 3 rev2 다중 위상 N→S 플라스마 펄스 캐스케이드: 가닥마다 속도 .75~1.1(공격 때 최대 2.8배),
+        // 큰 덩어리 뒤를 1.55배 빠른 작은 덩어리가 쫓는 2단 펄스, 고주파 전류 지글거림.
+        float strandSpeed = lerp(.75, 1.1, frac(g * 7.13 + .37)) * (1.0 + 1.8 * attack);
+        float pulseMain = MagnetismPulse(frac(tau * 2.2 - time * strandSpeed - g * 1.7 - seed * .3));
+        float pulseChase = MagnetismPulse(frac(tau * 3.4 - time * strandSpeed * 1.55 - g * 3.1 - seed * .5 + .5)) * .55;
+        float jitter = .82 + .18 * sin(tau * 140.0 - time * 37.0 + g * 23.0) * sin(time * 13.0 + g * 5.0);
+        float pulse = (pulseMain + pulseChase) * jitter;
         float warm = smoothstep(.45, .95, tau);
         float3 baseColor = lerp(float3(.10, .55, 1.65), float3(1.30, .34, .30), warm);
         float3 pulseColor = lerp(float3(.75, 1.65, 2.60), float3(2.30, .85, .45), warm);
         b.albedo = .02;
         b.roughness = .35;
-        b.emission = ClampHuePreserving((baseColor * .8 + pulseColor * pulse * 1.3) * (.6 + .4 * sqrt(mu))
+        b.emission = ClampHuePreserving((baseColor * .8 * jitter + pulseColor * pulse * 1.3) * (.6 + .4 * sqrt(mu))
             * (1.0 + .3 * hit) * _EmissionStrength, 3.0);
     }
 }
