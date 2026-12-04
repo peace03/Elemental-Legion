@@ -5141,7 +5141,32 @@ MonoBehaviour:
   unfinishedOpacity: 0.48
   towerHeight: 4
   candidateSize: 0.7
-  coreSize: 0.8
+  coreRingMesh: {fileID: 4300000, guid: 6206e32960a6d84479241b555217de34, type: 2}
+  coreQuad: {fileID: 10210, guid: 0000000000000000e000000000000000, type: 0}
+  coreRingMaterial: {fileID: 2100000, guid: 3e5d80dd4d79e194e80b9e780b1c018a, type: 2}
+  coreLightMaterial: {fileID: 2100000, guid: e12c0cab57b8c1b43a48207961059788, type: 2}
+  coreElectronMaterial: {fileID: 2100000, guid: c0a6e232cb944a2baf9837e94a513a19, type: 2}
+  coreElectronSize: 0.18
+  coreElectronSpeed: 0.55
+  coreTrailSeconds: 0.5
+  coreSize: 1.45
+  coreHeight: 0.85
+  coreInnerSize: 0.5
+  coreRingTilt: 32
+  coreAxisElevation: 45
+  coreAlignSeconds: 8
+  coreRingTurns: 1
+  coreSpinDegrees: 24
+  coreLightSize: 0.34
+  coreLightFarSize: 0.8
+  coreLightFarView: {x: 14, y: 17}
+  coreSpillRadius: 1.4
+  coreSpillIntensity: 0.22
+  coreLightColor: {r: 0.16, g: 0.55, b: 1.5, a: 1}
+  coreWarningColor: {r: 1.7, g: 0.27, b: 0.04, a: 1}
+  coreWarningSeconds: 10
+  coreBlinkHz: {x: 1.2, y: 6}
+  coreBlinkDim: 0.18
   squadBadgeGap: 0.4
 --- !u!114 &4992351044722186297
 MonoBehaviour:
