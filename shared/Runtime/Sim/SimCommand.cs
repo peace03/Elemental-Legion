@@ -6,7 +6,11 @@ namespace ElementalLegion.Shared.Sim
     public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15 }
     public enum CommandAdmission { Accepted, UnknownPlayer, InvalidInput, StaleSequence, RateLimited, QueueFull }
     public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted, WaypointLimit }
-    public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced }
+    public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced,
+        QuantumDeparted, QuantumArrived }
+
+    /// <summary>QuantumDeparted·QuantumArrived의 Detail 값이다. 시전자 소유자에게는 보내지 않고, 각 위치가 시야 안인 관측자에게만 보낸다.</summary>
+    public enum QuantumMotionKind { Recall, Evacuation }
 
     /// <summary>지점 이동이 분대 경로를 바꾸는 방식이다. Shift 우클릭은 경유점을 추가하고, 누른 채 끌면 마지막 경유점만 옮긴다.</summary>
     public enum RouteMode : byte { Replace, Append, ReplaceLast }

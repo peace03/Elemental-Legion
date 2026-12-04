@@ -148,25 +148,28 @@ namespace ElementalLegion.Shared.Sim
         public FacilityUpgradeRanks UpgradeRanks { get; }
         public long NextProductionTick { get; }
         public bool Abandoned { get; }
+        /// <summary>양자 철수를 시전 중인 원시핵이다. 시야 안 관측자 모두에게 공개하며 종료 틱·목적지는 담지 않는다.</summary>
+        public bool Evacuating { get; }
         public bool IsUnderConstruction => ConstructionEndTick != 0;
         public bool BlocksMovement => Kind != BuildingKind.Dome;
         public BuildingView(int id, int ownerId, BuildingKind kind, Vector2 position, float radius)
             : this(id, ownerId, kind, position, radius, 1, 1, -1, 0) { }
         public BuildingView(int id, int ownerId, BuildingKind kind, Vector2 position, float radius, float health, float maxHealth,
             int towerElement, long ghostEndTick, long constructionEndTick = 0,
-            FacilityUpgradeRanks upgradeRanks = default, long nextProductionTick = 0, bool abandoned = false)
+            FacilityUpgradeRanks upgradeRanks = default, long nextProductionTick = 0, bool abandoned = false, bool evacuating = false)
         {
             Id = id; OwnerId = ownerId; Kind = kind; Position = position; Radius = radius;
             Health = health; MaxHealth = maxHealth; TowerElement = towerElement; GhostEndTick = ghostEndTick;
             ConstructionEndTick = constructionEndTick;
             UpgradeRanks = upgradeRanks; NextProductionTick = nextProductionTick;
             Abandoned = abandoned;
+            Evacuating = evacuating;
         }
-        internal BuildingView(BuildingState state, long ghostEndTick, bool own)
+        internal BuildingView(BuildingState state, long ghostEndTick, bool own, bool evacuating = false)
             : this(state.Id,state.OwnerId,state.Kind,state.Position,state.Radius,state.Health,state.MaxHealth,
                 state.TowerElement,ghostEndTick,state.ConstructionEndTick,
                 own ? state.UpgradeRanks : default,
-                own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0, state.Abandoned) { }
+                own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0, state.Abandoned, evacuating) { }
     }
 
     /// <summary>소유자에게만 전달하는 공성 및 기지 철수 진행 상태다.</summary>

@@ -19,7 +19,7 @@ namespace ElementalLegion.Shared.Net
         public const int MaxDatagramBytes = 1024;
         private const int UnitBytes = 29;
         private const int UnitHeaderBytes = 29;
-        private const byte ReinforcingUnitFlag = 8, SquadTransferUnitFlag = 16;
+        private const byte ReinforcingUnitFlag = 8, SquadTransferUnitFlag = 16, QuantumCastingUnitFlag = 32;
         private const int CommandHeaderBytes = 9;
         private const int BuildBodyBytes = 10;
         private const int HelloPrefixBytes = 36;
@@ -448,7 +448,8 @@ namespace ElementalLegion.Shared.Net
                 writer.Put(unit.Id); writer.Put(unit.OwnerId); writer.Put((byte)unit.Element);
                 writer.Put(Quantize(relative.X, mapSize)); writer.Put(Quantize(relative.Y, mapSize));
                 writer.Put((byte)((unit.Garrison ? 1 : 0) | (unit.Converted ? 2 : 0) | (unit.Ghost ? 4 : 0) |
-                    (unit.IsReinforcing ? ReinforcingUnitFlag : 0) | (unit.IsSquadTransfer ? SquadTransferUnitFlag : 0)));
+                    (unit.IsReinforcing ? ReinforcingUnitFlag : 0) | (unit.IsSquadTransfer ? SquadTransferUnitFlag : 0) |
+                    (unit.QuantumCasting ? QuantumCastingUnitFlag : 0)));
                 writer.Put(unit.Health);writer.Put(unit.Shield);writer.Put(unit.StatusMask);
                 writer.Put(unit.SquadId);writer.Put(unit.MovementRevision);
             }
@@ -478,12 +479,14 @@ namespace ElementalLegion.Shared.Net
                     byte squad=reader.GetByte();uint movement=reader.GetUInt();
                     bool reinforcing = (flags & ReinforcingUnitFlag) != 0;
                     bool squadTransfer = (flags & SquadTransferUnitFlag) != 0;
+                    bool casting = (flags & QuantumCastingUnitFlag) != 0;
                     float tolerance = rules.MapSize / short.MaxValue;
                     if (id <= 0 || owner < -1 || owner == 0 || owner == -1 && ((flags & 13) != 0 || squad != 0) ||
                         owner > 0 && (squad > 4 || !reinforcing && (squad < 1 || ((flags & 1) != 0) != (squad == 4))) ||
                         squadTransfer && (!reinforcing || owner != player || squad != 0) ||
-                        element >= rules.Elements.Count || flags > 31 ||!Finite(health)||health<=0||health>rules.Elements[element].Hp||!Finite(shield)||shield<0||status>1023||point.X < -tolerance || point.Y < -tolerance || point.X > rules.MapSize + tolerance || point.Y > rules.MapSize + tolerance) return false;
-                    if (pass == 1) target[start + offset] = new NetworkUnit(id, owner, element, Vector2.Clamp(point, Vector2.Zero, new Vector2(rules.MapSize)), (flags&1)!=0,health,shield,(flags&2)!=0,status,(flags&4)!=0,squad,reinforcing,movement,squadTransfer);
+                        casting && (owner <= 0 || reinforcing || squad < 1 || squad > 3) ||
+                        element >= rules.Elements.Count || flags > 63 ||!Finite(health)||health<=0||health>rules.Elements[element].Hp||!Finite(shield)||shield<0||status>1023||point.X < -tolerance || point.Y < -tolerance || point.X > rules.MapSize + tolerance || point.Y > rules.MapSize + tolerance) return false;
+                    if (pass == 1) target[start + offset] = new NetworkUnit(id, owner, element, Vector2.Clamp(point, Vector2.Zero, new Vector2(rules.MapSize)), (flags&1)!=0,health,shield,(flags&2)!=0,status,(flags&4)!=0,squad,reinforcing,movement,squadTransfer,casting);
                 }
             }
             return true;

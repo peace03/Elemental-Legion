@@ -17,20 +17,23 @@ Shader "Hidden/ElementalLegion/QuantumRecallDistortion"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
+            // QuantumRecallDistortionRendererFeature.MaxLenses와 같아야 한다.
+            #define MAX_LENSES 8
             float4 _RecallSourceScale;
-            float4 _RecallLens;
-            float4 _RecallMotion;
+            float4 _RecallLenses[MAX_LENSES];
+            float4 _RecallMotions[MAX_LENSES];
+            float _RecallLensCount;
 
-            float2 Refract(float2 uv)
+            float2 Refract(float2 uv, float4 lens, float4 motion)
             {
-                float2 local = (uv - _RecallLens.xy) / _RecallLens.zw;
+                float2 local = (uv - lens.xy) / lens.zw;
                 float radiusSquared = dot(local, local);
                 if (radiusSquared >= 1.0) return uv;
 
                 float radius = sqrt(radiusSquared);
-                float strength = _RecallMotion.x;
-                float wave = _RecallMotion.y;
-                float contraction = _RecallMotion.z;
+                float strength = motion.x;
+                float wave = motion.y;
+                float contraction = motion.z;
                 float edge = 1.0 - radius;
                 float falloff = (1.0 - radiusSquared) * (1.0 - radiusSquared);
 
@@ -43,14 +46,20 @@ Shader "Hidden/ElementalLegion/QuantumRecallDistortion"
                 sincos(strength * falloff * twist, s, c);
                 float2 rotated = float2(c * local.x - s * local.y, s * local.x + c * local.y);
                 // 두 변형의 변위와 그 기울기가 경계에서 0이므로 움직이는 영역이 지면에 끊김 없이 이어진다.
-                return _RecallLens.xy + rotated * sampleScale * _RecallLens.zw;
+                return lens.xy + rotated * sampleScale * lens.zw;
             }
 
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float2 uv = input.texcoord / _RecallSourceScale.xy;
-                float2 warped = Refract(uv);
+                float2 warped = uv;
+                // 렌즈 밖에서는 좌표가 그대로이므로 겹치지 않은 여러 연출을 차례로 적용해도 서로 영향이 없다.
+                [loop] for (int index = 0; index < MAX_LENSES; index++)
+                {
+                    if (index >= (int)_RecallLensCount) break;
+                    warped = Refract(warped, _RecallLenses[index], _RecallMotions[index]);
+                }
                 float2 uvPadding = _BlitTexture_TexelSize.xy * 0.5;
                 float2 sampleUv = clamp(warped * _RecallSourceScale.xy, uvPadding, _RecallSourceScale.xy - uvPadding);
                 return SAMPLE_TEXTURE2D_X_LOD(_BlitTexture, sampler_LinearClamp, sampleUv, 0);

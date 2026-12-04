@@ -185,12 +185,14 @@ namespace ElementalLegion.Shared.Sim
                 world.PreviousObservedUnits.Add(unit.Id, audience);
                 float maxHealth = world.Rules.Elements[unit.Element].Hp;
                 ushort statusMask = UnitView.ReadStatusMask(unit, time);
-                var observation = new UnitView(unit, maxHealth, statusMask);
+                // 시전 여부만 공개한다. 종료 틱·목적지·귀환 슬롯은 소유자 상태에만 있다.
+                bool casting = owner != null && owner.RecallSquad != 0 && unit.SquadId == owner.RecallSquad && !unit.IsReinforcing;
+                var observation = new UnitView(unit, maxHealth, statusMask, quantumCasting: casting);
                 foreach (PlayerState player in world.Players)
                 {
                     if ((audience & (1UL << player.Slot)) == 0) continue;
                     bool privateFields = player == owner && (unit.DestinationSquadId != 0 || unit.IsSquadTransfer);
-                    player.View.UnitBuffer.Add(privateFields ? new UnitView(unit, maxHealth, statusMask, own: true) : observation);
+                    player.View.UnitBuffer.Add(privateFields ? new UnitView(unit, maxHealth, statusMask, own: true, quantumCasting: casting) : observation);
                     observedOwners[player.Slot] |= ownerMask;
                 }
             }
@@ -205,11 +207,13 @@ namespace ElementalLegion.Shared.Sim
             {
                 PlayerState owner = world.PlayerById[building.OwnerId];
                 ulong ownerMask = 1UL << owner.Slot, audience = 0;
+                // 철수 시전자는 원시핵이다. 시야 안의 원시핵에만 시전 여부를 붙이고 남은 시간은 보내지 않는다.
+                bool evacuating = owner.EvacuationEndTick != 0 && building.Kind == BuildingKind.Base && EvacuationSystem.Relocates(building, owner);
                 foreach (PlayerState player in world.Players)
                 {
                     bool own = player == owner;
                     if (!own && !player.View.CanSeePoint(building.Position)) continue;
-                    player.View.BuildingBuffer.Add(new BuildingView(building, owner.GhostEndTick, own));
+                    player.View.BuildingBuffer.Add(new BuildingView(building, owner.GhostEndTick, own, evacuating));
                     observedOwners[player.Slot] |= ownerMask;
                     audience |= 1UL << player.Slot;
                 }
@@ -240,6 +244,8 @@ namespace ElementalLegion.Shared.Sim
                     ? PreviousAudience(world, item.SourceId, item.SourceKind) : 0;
                 ulong targetPrevious = targetAudience != activeSlots ? PreviousAudience(world, item.TargetId, item.TargetKind) : 0;
                 bool command = item.Kind == SimEventKind.CommandRejected || item.Kind == SimEventKind.CommandApplied;
+                // 소유자는 자기 상태로 같은 연출을 그리므로 양자 출발·도착 사건은 다른 관측자에게만 보낸다.
+                bool quantum = item.Kind == SimEventKind.QuantumDeparted || item.Kind == SimEventKind.QuantumArrived;
                 bool ownDelivery = command || item.Kind == SimEventKind.CorePickedUp || item.Kind == SimEventKind.Trained;
                 bool identifiesOwner = item.Kind == SimEventKind.Converted || item.Kind == SimEventKind.Rescued || item.Kind == SimEventKind.Trained;
                 bool victimElement = identifiesOwner || item.Kind == SimEventKind.Death;
@@ -251,7 +257,7 @@ namespace ElementalLegion.Shared.Sim
                 foreach (PlayerState player in world.Players)
                 {
                     bool ownEvent = item.OwnerId == player.Id;
-                    if (command && !ownEvent) continue;
+                    if (command && !ownEvent || quantum && ownEvent) continue;
                     WorldView view = player.View;
                     bool personal = ownEvent && ownDelivery;
                     if (!personal && !commonPosition && !view.CanSeePoint(item.Position)) continue;
