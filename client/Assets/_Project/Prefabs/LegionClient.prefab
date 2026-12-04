@@ -449,6 +449,7 @@ MonoBehaviour:
   followSeconds: 0.12
   edgeScrollWidth: 24
   edgeScrollSpeed: 180
+  minimapFollowSeconds: 0.1
 --- !u!114 &8773677069701999089
 MonoBehaviour:
   m_ObjectHideFlags: 0

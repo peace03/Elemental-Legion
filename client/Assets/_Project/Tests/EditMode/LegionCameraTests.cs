@@ -308,6 +308,7 @@ namespace ElementalLegion.Client.Tests
                 }
                 var inspected = new WorldPoint(380, 275);
                 camera.Inspect(inspected);
+                for (int i = 0; i < 60; i++) camera.UpdateCamera(1f / 30f);
                 CheckGround(inspected);
                 camera.CenterOnLegion();
                 CheckGround(origin);
@@ -370,7 +371,7 @@ namespace ElementalLegion.Client.Tests
                 ExecuteEvents.Execute(hud.Map.gameObject, pointer, ExecuteEvents.pointerClickHandler);
                 var moved = new WorldPoint(64, 56);
                 camera.Follow(moved, moved);
-                typeof(LegionCamera).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(camera, null);
+                camera.UpdateCamera(10f);
                 AssertCenter(camera, new WorldPoint(uv.x * rules.MapSize, uv.y * rules.MapSize));
 
                 var center = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "군단 중심");
@@ -405,12 +406,28 @@ namespace ElementalLegion.Client.Tests
                 pointer.position = RectTransformUtility.WorldToScreenPoint(null,
                     mapRect.TransformPoint(Rect.NormalizedToPoint(mapRect.rect, dragUv)));
                 ExecuteEvents.Execute(hud.Map.gameObject, pointer, ExecuteEvents.dragHandler);
-                AssertCenter(camera, new WorldPoint(dragUv.x * rules.MapSize, dragUv.y * rules.MapSize));
+                // 한 번에 건너뛰지 않고 목표점까지 거리가 줄어들며 따라간다.
+                var dragged = new WorldPoint(dragUv.x * rules.MapSize, dragUv.y * rules.MapSize);
+                var path = new System.Text.StringBuilder("미니맵 드래그 보간(60fps) 프레임, 남은 거리(m)\n");
+                float start = DistanceTo(camera, dragged), remaining = start;
+                for (int frame = 1; frame <= 60; frame++)
+                {
+                    camera.UpdateCamera(1f / 60f);
+                    float next = DistanceTo(camera, dragged);
+                    Assert.That(next, Is.LessThanOrEqualTo(remaining + .01f));
+                    if (frame == 1) Assert.That(next, Is.GreaterThan(start * .7f).And.LessThan(start));
+                    remaining = next;
+                    path.AppendLine($"{frame}, {next:0.00}");
+                }
+                TestContext.WriteLine(path.ToString());
+                camera.UpdateCamera(10f);
+                AssertCenter(camera, dragged);
 
                 ExecuteEvents.Execute(hud.Map.gameObject, pointer, ExecuteEvents.endDragHandler);
                 pointer.position = RectTransformUtility.WorldToScreenPoint(null,
                     mapRect.TransformPoint(Rect.NormalizedToPoint(mapRect.rect, uv)));
                 ExecuteEvents.Execute(hud.Map.gameObject, pointer, ExecuteEvents.dragHandler);
+                camera.UpdateCamera(10f);
                 AssertCenter(camera, new WorldPoint(dragUv.x * rules.MapSize, dragUv.y * rules.MapSize));
 
                 pointer.button = PointerEventData.InputButton.Right;
@@ -447,6 +464,7 @@ namespace ElementalLegion.Client.Tests
                 pointer.position = RectTransformUtility.WorldToScreenPoint(null,
                     mapRect.TransformPoint(Rect.NormalizedToPoint(mapRect.rect, dragUv)));
                 ExecuteEvents.Execute(hud.Map.gameObject, pointer, ExecuteEvents.dragHandler);
+                camera.UpdateCamera(10f);
                 AssertCenter(camera, new WorldPoint(uv.x * rules.MapSize, uv.y * rules.MapSize));
             }
             finally { Object.DestroyImmediate(root); }
@@ -509,6 +527,23 @@ namespace ElementalLegion.Client.Tests
                 camera.EdgeScrollScale = 0;
                 Move(right, .25f);
                 AssertCenter(camera, selected + new WorldPoint(67.5f, 0));
+
+                // 미니맵 이동 중의 가장자리 스크롤은 목표점도 같은 만큼 옮긴다.
+                camera.EdgeScrollScale = 1;
+                var goal = new WorldPoint(300, 200);
+                camera.Inspect(goal);
+                camera.ScrollAtEdge(right, false, .25f);
+                camera.UpdateCamera(10f);
+                AssertCenter(camera, goal + new WorldPoint(45, 0));
+
+                // 맵 밖을 가리킨 목표점은 화면과 함께 경계에 멈춰, 반대 방향 스크롤이 바로 반응한다.
+                camera.Inspect(new WorldPoint(rules.MapSize, 200));
+                camera.UpdateCamera(10f);
+                float edgeX = GroundCenter(camera).x;
+                camera.ScrollAtEdge(inside, false, .25f);
+                camera.ScrollAtEdge(new Vector2(62, 265), false, .1f);
+                camera.UpdateCamera(10f);
+                Assert.That(GroundCenter(camera).x, Is.EqualTo(edgeX - 18).Within(.05f));
             }
             finally
             {
@@ -534,6 +569,16 @@ namespace ElementalLegion.Client.Tests
             Assert.That(center.x, Is.InRange(0f, mapSize));
             Assert.That(center.z, Is.InRange(0f, mapSize));
         }
+
+        private static Vector3 GroundCenter(LegionCamera camera)
+        {
+            Ray ray = camera.View.ViewportPointToRay(new Vector3(.5f, .5f));
+            Assert.That(new Plane(Vector3.up, Vector3.zero).Raycast(ray, out float distance), Is.True);
+            return ray.GetPoint(distance);
+        }
+
+        private static float DistanceTo(LegionCamera camera, WorldPoint point) =>
+            Vector3.Distance(GroundCenter(camera), new Vector3(point.X, 0, point.Y));
 
         private static void AssertCenter(LegionCamera camera, WorldPoint expected)
         {
