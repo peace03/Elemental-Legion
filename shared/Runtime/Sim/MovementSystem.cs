@@ -59,6 +59,12 @@ namespace ElementalLegion.Shared.Sim
                             if (squad.Waypoints.Count > 0) { squad.Destination = squad.Waypoints[0]; squad.Waypoints.RemoveAt(0); }
                             else { squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; }
                         }
+                        else if (position == start && squad.Waypoints.Count > 0)
+                        {
+                            // 건물 안처럼 도달할 수 없는 점은 단일 이동과 같이 표면에서 더 나아가지 못한다.
+                            // 한 틱 동안 전혀 진전이 없으면 그 점을 건너뛰고 다음 경유점으로 간다(마지막 점은 단일 이동처럼 둔다).
+                            squad.Destination = squad.Waypoints[0]; squad.Waypoints.RemoveAt(0);
+                        }
                     }
                     else
                     {
