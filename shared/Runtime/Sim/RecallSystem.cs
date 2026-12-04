@@ -30,7 +30,7 @@ namespace ElementalLegion.Shared.Sim
             player.RecallSequence = command.Sequence;
             player.RecallEndTick = world.Tick + world.Rules.RecallCastTicks;
             SquadState squad = player.Squads[command.TargetSquad - 1];
-            squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; squad.Destination = squad.Position;
+            squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; squad.Destination = squad.Position; squad.Waypoints.Clear();
             foreach (UnitState unit in world.Units)
                 if (unit.OwnerId == player.Id && IsCasting(world, unit)) { unit.Target = null; unit.BuildingTarget = null; unit.CatchingUp = false; }
             return CommandFailure.None;
@@ -73,7 +73,7 @@ namespace ElementalLegion.Shared.Sim
                 members.Sort((left, right) => left.Id.CompareTo(right.Id));
                 SquadState squad = player.Squads[player.RecallSquad - 1];
                 squad.Position = arrivals[0]; squad.Destination = squad.Position; squad.Heading = Vector2.UnitY;
-                squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FormationDirty = false;
+                squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FormationDirty = false; squad.Waypoints.Clear();
                 squad.MovementRevision++;
                 for (int i = 0; i < members.Count; i++)
                     RelocateUnit(members[i], arrivals[i], squad.Position);

@@ -408,6 +408,7 @@ namespace ElementalLegion.Client.UI
             CommandFailure.MaxLevel => "최고 본진 레벨입니다.",
             CommandFailure.TrainingNotWaiting => "이미 양성이 시작됐거나 취소된 예약입니다.",
             CommandFailure.RecallInterrupted => "이동 명령, 피격 또는 본진 상태 변화로 양자 이동을 취소했습니다.",
+            CommandFailure.WaypointLimit => $"경유점은 현재 목적지를 포함해 {SquadView.MaxRoutePoints}개까지 지정할 수 있습니다.",
             _ => "명령 실패"
         };
         public void CommandFailed(CommandFailure failure)

@@ -647,7 +647,7 @@ namespace ElementalLegion.Shared.Sim
                 result[i] = new SquadData { Id = squad.Id, Position = squad.Position, Direction = squad.Direction, Heading = squad.Heading,
                     Destination = squad.Destination, Order = squad.Order, AppliedSequence = squad.AppliedSequence,
                     ElementMask = squad.ElementMask, MovementRevision = squad.MovementRevision, FormationDirty = squad.FormationDirty,
-                    FollowFormation = squad.FollowFormation };
+                    FollowFormation = squad.FollowFormation, Waypoints = squad.Waypoints.Count == 0 ? null : squad.Waypoints.ToArray() };
             }
             return result;
         }
@@ -667,7 +667,13 @@ namespace ElementalLegion.Shared.Sim
                     (data.Order != SquadOrderKind.Hold || data.Direction == Vector2.Zero) &&
                     (i != 3 || Vector2.DistanceSquared(data.Position, player.BasePosition) <= world.Rules.GarrisonRadius * world.Rules.GarrisonRadius + 0.001f &&
                         Vector2.DistanceSquared(data.Destination, player.BasePosition) <= world.Rules.GarrisonRadius * world.Rules.GarrisonRadius + 0.001f), "분대 상태");
+                Vector2[] waypoints = data.Waypoints ?? Array.Empty<Vector2>();
+                Check(waypoints.Length < SquadView.MaxRoutePoints && (waypoints.Length == 0 || data.Order == SquadOrderKind.MoveTo), "분대 경유점 수");
+                foreach (Vector2 waypoint in waypoints)
+                    Check(Inside(world.Rules, waypoint) && (i != 3 ||
+                        Vector2.DistanceSquared(waypoint, player.BasePosition) <= world.Rules.GarrisonRadius * world.Rules.GarrisonRadius + 0.001f), "분대 경유점");
                 SquadState squad = player.Squads[i];
+                squad.Waypoints.Clear(); squad.Waypoints.AddRange(waypoints);
                 squad.Position = data.Position; squad.Direction = data.Direction; squad.Heading = data.Heading; squad.Destination = data.Destination;
                 squad.Order = data.Order; squad.AppliedSequence = data.AppliedSequence; squad.ElementMask = data.ElementMask;
                 squad.MovementRevision = data.MovementRevision; squad.FormationDirty = data.FormationDirty;
@@ -685,6 +691,9 @@ namespace ElementalLegion.Shared.Sim
             public ulong AppliedSequence, ElementMask;
             public uint MovementRevision;
             public bool FormationDirty, FollowFormation;
+            // 스키마 6 안에서 추가한 필드다. 경유점이 없으면 기록하지 않고, 없는 저장은 빈 경로로 읽는다.
+            [JsonProperty(Required = Required.DisallowNull, NullValueHandling = NullValueHandling.Ignore)]
+            public Vector2[] Waypoints;
         }
 
         [JsonObject(ItemRequired = Required.Always)]

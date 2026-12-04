@@ -73,6 +73,7 @@ namespace ElementalLegion.Shared.Sim
                     Element = command.Element, BuildingKind = command.BuildingKind, CellX = command.CellX,
                     CellZ = command.CellZ, TowerElement = command.TowerElement, TrainingOrderId = command.TrainingOrderId,
                     SquadMask = command.SquadMask, FromSquad = command.FromSquad, TargetSquad = command.TargetSquad, Count = command.Count,
+                    Route = command.Route,
                     BuildingId = command.BuildingId, UpgradeBranch = command.UpgradeBranch, TargetRank = command.TargetRank
                 };
             }
@@ -197,6 +198,7 @@ namespace ElementalLegion.Shared.Sim
                 WorldCheckpoint.Check(saved.Kind != CommandKind.CancelTraining ||
                     saved.TrainingOrderId > 0, "승계 취소 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.QuickTransfer || saved.Count == 0, "승계 빠른 전송 수량");
+                WorldCheckpoint.Check(saved.Kind == CommandKind.MoveTo || saved.Route == RouteMode.Replace, "승계 경로 방식");
                 state.Commands.Add(new QueuedCommand(saved.Player, command));
                 previous[saved.Player] = saved.Sequence;
             }
@@ -233,6 +235,9 @@ namespace ElementalLegion.Shared.Sim
             // 이전 철수 목적지가 승계 요청에 섞이면 새 명령으로 해석하지 않는다.
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)]
             public int EvacuationSiteId { get; private set; }
+            // 경유점 추가·갱신 여부다. 일반 지점 이동과 다른 명령은 기본값(교체)이라 기록하지 않는다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public RouteMode Route;
             public int Player, CellX, CellZ, TowerElement, Count, BuildingId;
             public byte SquadMask, FromSquad, TargetSquad, TargetRank;
             public CommandKind Kind;
@@ -251,7 +256,7 @@ namespace ElementalLegion.Shared.Sim
                 switch (Kind)
                 {
                     case CommandKind.MoveDir: return SimCommand.Move(Sequence, SquadMask, Direction);
-                    case CommandKind.MoveTo: return SimCommand.MoveTo(Sequence, SquadMask, Direction);
+                    case CommandKind.MoveTo: return SimCommand.MoveTo(Sequence, SquadMask, Direction, Route);
                     case CommandKind.Transfer: return SimCommand.Transfer(Sequence, FromSquad, TargetSquad, Count);
                     case CommandKind.QuickTransfer: return SimCommand.QuickTransfer(Sequence, FromSquad, TargetSquad);
                     case CommandKind.Focus: return SimCommand.Focus(Sequence, TargetSquad);

@@ -73,6 +73,8 @@ namespace ElementalLegion.Shared.Sim
         internal readonly List<OwnerColorView> OwnerColorBuffer = new List<OwnerColorView>();
         internal readonly List<TrainingOrderView> TrainingQueueBuffer = new List<TrainingOrderView>();
         internal readonly SquadView[] SquadBuffer = new SquadView[4];
+        /// <summary>분대별 경유점 사본이다. 분대 i는 i * (MaxRoutePoints - 1)부터 쓴다.</summary>
+        internal readonly Vector2[] WaypointBuffer = new Vector2[4 * (SquadView.MaxRoutePoints - 1)];
         public ReadOnlyCollection<SquadView> Squads { get; }
         public byte FocusAnchor { get; internal set; } = 1;
         /// <summary>응집로·점화로에서 산 공용 분대 이동속도 단계(0~4)다.</summary>

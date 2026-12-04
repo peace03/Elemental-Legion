@@ -13,6 +13,7 @@ namespace ElementalLegion.Shared.Sim
                 case CommandKind.MoveDir:
                 case CommandKind.MoveTo:
                     return command.SquadMask > 0 && command.SquadMask <= 15 &&
+                        (command.Route == RouteMode.Replace || command.Kind == CommandKind.MoveTo && command.Route <= RouteMode.ReplaceLast) &&
                         WorldCheckpoint.Finite(command.Direction.X) && WorldCheckpoint.Finite(command.Direction.Y) &&
                         (command.Kind != CommandKind.MoveTo || command.Direction.X >= 0 && command.Direction.Y >= 0 &&
                             command.Direction.X <= world.Rules.MapSize && command.Direction.Y <= world.Rules.MapSize);
@@ -93,6 +94,11 @@ namespace ElementalLegion.Shared.Sim
                 return CommandFailure.None;
             }
             Vector2 direction = command.Direction;
+            // 경유점 추가는 선택한 분대 하나라도 상한을 넘으면 어느 분대도 바꾸지 않는다.
+            if (command.Kind == CommandKind.MoveTo && command.Route == RouteMode.Append)
+                foreach (SquadState squad in player.Squads)
+                    if ((command.SquadMask & (1 << (squad.Id - 1))) != 0 && squad.Order == SquadOrderKind.MoveTo &&
+                        squad.Waypoints.Count + 1 >= SquadView.MaxRoutePoints) return CommandFailure.WaypointLimit;
             if (player.RecallSquad != 0 && (command.SquadMask & (1 << (player.RecallSquad - 1))) != 0 &&
                 (command.Kind == CommandKind.MoveTo || direction != Vector2.Zero)) RecallSystem.Cancel(world, player);
             if (command.Kind == CommandKind.MoveDir)
@@ -104,6 +110,16 @@ namespace ElementalLegion.Shared.Sim
             {
                 if ((command.SquadMask & (1 << (squad.Id - 1))) == 0) continue;
                 squad.AppliedSequence = command.Sequence;
+                if (command.Kind == CommandKind.MoveTo && command.Route != RouteMode.Replace && squad.Order == SquadOrderKind.MoveTo)
+                {
+                    Vector2 point = squad.Id == 4 ? ClampGuardPosition(world, player, command.Direction) : command.Direction;
+                    if (command.Route == RouteMode.Append) squad.Waypoints.Add(point);
+                    else if (squad.Waypoints.Count > 0) squad.Waypoints[squad.Waypoints.Count - 1] = point;
+                    else squad.Destination = point;
+                    continue;
+                }
+                // 경로가 없는 분대의 추가·갱신은 일반 지점 이동과 같고, 방향 입력과 일반 우클릭은 기존 경로를 비운다.
+                squad.Waypoints.Clear();
                 if (squad.Order == SquadOrderKind.Hold && (command.Kind == CommandKind.MoveTo || direction != Vector2.Zero))
                     squad.FormationDirty = true;
                 squad.Direction = command.Kind == CommandKind.MoveDir ? direction : Vector2.Zero;

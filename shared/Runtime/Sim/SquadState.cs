@@ -18,6 +18,8 @@ namespace ElementalLegion.Shared.Sim
         internal bool FormationDirty = true;
         internal bool FollowFormation;
         internal readonly List<UnitState> Units = new List<UnitState>();
+        /// <summary>Destination 다음에 차례로 갈 경유점이다. MoveTo 명령일 때만 비어 있지 않다.</summary>
+        internal readonly List<Vector2> Waypoints = new List<Vector2>(SquadView.MaxRoutePoints - 1);
         internal SquadState(byte id) { Id = id; }
     }
 }

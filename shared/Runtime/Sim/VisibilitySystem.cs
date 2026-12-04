@@ -91,9 +91,12 @@ namespace ElementalLegion.Shared.Sim
                     player.EvacuationEndTick, player.EvacuationUsed);
                 foreach (SquadState squad in player.Squads)
                 {
+                    int waypointStart = (squad.Id - 1) * (SquadView.MaxRoutePoints - 1);
+                    squad.Waypoints.CopyTo(view.WaypointBuffer, waypointStart);
                     view.SquadBuffer[squad.Id - 1] = new SquadView(squad.Id, squad.Position, squad.Direction, squad.Heading, squad.Destination,
                         squad.Order, squad.AppliedSequence, joined[squadOffset + squad.Id - 1], reinforcing[squadOffset + squad.Id - 1],
-                        TrainingSystem.ReservedFor(player, squad.Id), squad.MovementRevision, squad.LastCombatTick);
+                        TrainingSystem.ReservedFor(player, squad.Id), squad.MovementRevision, squad.LastCombatTick,
+                        new ReadOnlyMemory<Vector2>(view.WaypointBuffer, waypointStart, squad.Waypoints.Count));
                 }
                 view.BasePosition = player.BasePosition; view.Population = player.Population; view.PopulationCap = player.PopulationCap;
                 view.OwnBuildingCount = player.BuildingCount; view.BattleWins = player.BattleWins; view.Standings = world.StandingView;

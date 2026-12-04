@@ -397,10 +397,10 @@ namespace ElementalLegion.Shared.Net
             Send();
         }
 
-        public void SendMoveTo(ulong sequence, byte mask, Vector2 destination)
+        public void SendMoveTo(ulong sequence, byte mask, Vector2 destination, RouteMode route = RouteMode.Replace)
         {
             if (State != ConnectionState.Connected || IsMigrating) return;
-            Protocol.WriteMoveTo(writer, sequence, mask, destination); Send();
+            Protocol.WriteMoveTo(writer, sequence, mask, destination, route); Send();
         }
 
         public void SendTransfer(ulong sequence, byte from, byte to, int count)

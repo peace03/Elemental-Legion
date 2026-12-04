@@ -234,6 +234,7 @@ namespace ElementalLegion.Shared.Sim
                     squad.Direction = Vector2.Zero;
                     squad.Heading = Vector2.UnitY;
                     squad.Order = SquadOrderKind.Hold;
+                    squad.Waypoints.Clear();
                     squad.FollowFormation = false;
                     squad.FormationDirty = true;
                     squad.MovementRevision++;

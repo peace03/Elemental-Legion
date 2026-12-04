@@ -21,10 +21,13 @@ namespace ElementalLegion.Client.Bootstrap
             internal readonly Vector2 Point;
             internal readonly uint PointRevision;
             internal readonly bool IsStop, IsPoint, PlayCue;
+            internal readonly RouteMode Route;
 
             internal MovementReceipt(ulong sequence, byte mask, bool isStop = false, bool playCue = false,
-                bool isPoint = false, Vector2 point = default, uint pointRevision = 0, byte replacedDirectMask = 0)
+                bool isPoint = false, Vector2 point = default, uint pointRevision = 0, byte replacedDirectMask = 0,
+                RouteMode route = RouteMode.Replace)
             {
+                Route = route;
                 Sequence = sequence;
                 Mask = mask;
                 IsStop = isStop;
@@ -69,14 +72,14 @@ namespace ElementalLegion.Client.Bootstrap
             if (hasPoint)
             {
                 squadControl.NextDirect(false, out byte replacedDirectMask);
-                if (squadControl.TryTakePoint(out byte pointMask, out Vector2 point, out bool pressed))
+                if (squadControl.TryTakePoint(out byte pointMask, out Vector2 point, out bool pressed, out RouteMode route))
                 {
                     ulong next = ++sequence;
                     pendingMovement = new MovementReceipt(next, pointMask, playCue: pressed, isPoint: true, point: point,
-                        pointRevision: squadControl.PointRevision, replacedDirectMask: replacedDirectMask);
+                        pointRevision: squadControl.PointRevision, replacedDirectMask: replacedDirectMask, route: route);
                     movementPacer.Sent(next, movementClock);
                     if (pressed) pendingMoveAudio = (next, pointMask, "move_order_accepted");
-                    connection.SendMoveTo(next, pointMask, point);
+                    connection.SendMoveTo(next, pointMask, point, route);
                     visuals.ShowMoveDestination(point, pressed);
                 }
             }
@@ -130,7 +133,7 @@ namespace ElementalLegion.Client.Bootstrap
                 {
                     // 지점 명령이 거부되면 이 명령이 대체하려던 방향 이동은 서버에 남아 있다.
                     QueueMovementStop(sent.ReplacedDirectMask);
-                    squadControl.RetryPoint(sent.Mask, sent.Point, sent.PlayCue, sent.PointRevision);
+                    squadControl.RetryPoint(sent.Mask, sent.Point, sent.PlayCue, sent.PointRevision, sent.Route);
                 }
                 return true;
             }

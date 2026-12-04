@@ -389,6 +389,7 @@ namespace ElementalLegion.Client.Legion
             DrawEffects();
             DrawUnitActions(seconds);
             DrawMoveDestination();
+            DrawMoveRoutes();
         }
 
         /// <summary>
