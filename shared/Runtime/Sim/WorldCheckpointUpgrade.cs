@@ -176,6 +176,29 @@ namespace ElementalLegion.Shared.Sim
             return result;
         }
 
+        /// <summary>
+        /// 스키마 5의 시설 하나당 선택 갈래·단계를 스키마 6의 갈래별 단계로 옮긴다. 선택한 갈래의 단계만 유지하고 다른 갈래는 0단계다.
+        /// 지불 비용·타이머는 그대로이며 결과는 일반 로더가 다시 검증한다.
+        /// </summary>
+        public static void UpgradeIndependentFacilityBranches(JObject world)
+        {
+            Check(world["SchemaVersion"]?.Type == JTokenType.Integer && (int)world["SchemaVersion"] == 5, "갈래별 시설 단계 이관 전 스키마");
+            foreach (JObject building in RequiredArray(world, "Buildings"))
+            {
+                JToken branchToken = building["UpgradeBranch"], rankToken = building["UpgradeRank"];
+                Check(branchToken?.Type == JTokenType.Integer && rankToken?.Type == JTokenType.Integer, "스키마 5 시설 업그레이드 필드");
+                long branch = (long)branchToken, rank = (long)rankToken;
+                Check(rank >= 0 && rank <= GameRules.MaxFacilityUpgradeRank &&
+                    (rank == 0 ? branch == (long)FacilityUpgradeBranch.None :
+                        branch == (long)FacilityUpgradeBranch.A || branch == (long)FacilityUpgradeBranch.B), "스키마 5 시설 업그레이드 값");
+                building.Remove("UpgradeBranch");
+                building.Remove("UpgradeRank");
+                building.Add("UpgradeRankA", branch == (long)FacilityUpgradeBranch.A ? rank : 0);
+                building.Add("UpgradeRankB", branch == (long)FacilityUpgradeBranch.B ? rank : 0);
+            }
+            world["SchemaVersion"] = 6;
+        }
+
         /// <summary>재생성 주기가 짧아졌을 때 원본에서 유효했던 대기 시간만 새 상한에 맞춘다.</summary>
         public static void ClampNeutralRespawnWait(JObject world, JObject sourceRules, GameRules targetRules)
         {
@@ -228,8 +251,8 @@ namespace ElementalLegion.Shared.Sim
                 var kind = (BuildingKind)(int)building["Kind"];
                 bool complete = (long)building["ConstructionEndTick"] == 0;
                 bool producer = kind == BuildingKind.Collector && complete;
-                building.Add("UpgradeBranch", (int)FacilityUpgradeBranch.None);
-                building.Add("UpgradeRank", 0);
+                building.Add("UpgradeRankA", 0);
+                building.Add("UpgradeRankB", 0);
                 building.Add("NextProductionTick", producer ? checked(tick + rules.CollectorIntervalTicks) : 0);
                 building.Add("ProductionPausedAtTick", producer && ghosts.Contains((int)building["Owner"]) ? tick : -1);
                 if (kind == BuildingKind.Base) continue;

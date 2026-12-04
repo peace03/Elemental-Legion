@@ -125,19 +125,19 @@ namespace ElementalLegion.Shared.Sim
                 !world.Rules.TryGetFacilityUpgrade(building.Kind, command.UpgradeBranch, command.TargetRank, out FacilityUpgrade upgrade))
                 return CommandFailure.InvalidPlacement;
             if (building.IsUnderConstruction) return CommandFailure.Busy;
-            if (building.UpgradeRank >= GameRules.MaxFacilityUpgradeRank) return CommandFailure.MaxLevel;
-            if (command.TargetRank != building.UpgradeRank + 1 || building.UpgradeRank != 0 && building.UpgradeBranch != command.UpgradeBranch)
-                return CommandFailure.Busy;
+            // 갈래마다 독립적으로 다음 단계만 허용하므로 같은 목표를 다시 보내도 중복 차감되지 않는다.
+            byte current = building.UpgradeRanks[command.UpgradeBranch];
+            if (current >= GameRules.MaxFacilityUpgradeRank) return CommandFailure.MaxLevel;
+            if (command.TargetRank != current + 1) return CommandFailure.Busy;
             if (player.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(command.TargetRank)) return CommandFailure.NotUnlocked;
             if (player.Cores < upgrade.Cost) return CommandFailure.InsufficientCores;
 
             player.SpendCores(upgrade.Cost);
             building.PaidCores += upgrade.Cost;
-            building.UpgradeBranch = command.UpgradeBranch;
-            building.UpgradeRank = command.TargetRank;
-            if (building.Kind == BuildingKind.Collector && building.UpgradeBranch == FacilityUpgradeBranch.A)
+            building.UpgradeRanks = building.UpgradeRanks.With(command.UpgradeBranch, command.TargetRank);
+            if (building.Kind == BuildingKind.Collector && command.UpgradeBranch == FacilityUpgradeBranch.A)
             {
-                long upgradedTick = world.Tick + world.Rules.CollectorProductionTicks(building.UpgradeBranch, building.UpgradeRank);
+                long upgradedTick = world.Tick + world.Rules.CollectorProductionTicks(building.UpgradeRanks);
                 building.NextProductionTick = Math.Min(building.NextProductionTick, upgradedTick);
             }
             return CommandFailure.None;

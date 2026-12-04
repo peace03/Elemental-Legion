@@ -168,7 +168,7 @@ public sealed class FacilityProgressionTests
             Assert.True(rules.TryGetFacilityUpgrade(forge.Kind, FacilityUpgradeBranch.A, rank, out FacilityUpgrade expected));
             balance = view.CoreBalance;
             Apply(world, SimCommand.UpgradeFacility(++sequence, forge.Id, FacilityUpgradeBranch.A, rank));
-            Assert.Equal(rank, forge.UpgradeRank);
+            Assert.Equal(rank, forge.UpgradeRanks.A);
             Assert.Equal(balance - expected.Cost, view.CoreBalance);
         }
 
@@ -211,8 +211,7 @@ public sealed class FacilityProgressionTests
         collector.Health = 0;
         Apply(world, SimCommand.UpgradeFacility(6, collector.Id, FacilityUpgradeBranch.B, 1), CommandFailure.InvalidPlacement);
         Assert.Equal(balance, view.CoreBalance);
-        Assert.Equal(1, forge.UpgradeRank);
-        Assert.Equal(FacilityUpgradeBranch.A, forge.UpgradeBranch);
+        Assert.Equal(new FacilityUpgradeRanks(1, 0), forge.UpgradeRanks);
     }
 
     [Fact]
@@ -275,8 +274,9 @@ public sealed class FacilityProgressionTests
         {
             long before = collector.NextProductionTick;
             Apply(world, SimCommand.UpgradeFacility(rank, collector.Id, branch, rank));
-            long interval = rules.CollectorProductionTicks(branch, rank);
-            int amount = rules.CollectorProductionAmount(branch, rank);
+            var ranks = new FacilityUpgradeRanks(0, 0).With(branch, rank);
+            long interval = rules.CollectorProductionTicks(ranks);
+            int amount = rules.CollectorProductionAmount(ranks);
             Assert.Equal(branch == FacilityUpgradeBranch.A ? Math.Min(before, state.Tick + interval) : before, collector.NextProductionTick);
             StepUntil(world, collector.NextProductionTick - 1);
             long balance = world.GetView(1).CoreBalance;
@@ -405,6 +405,110 @@ public sealed class FacilityProgressionTests
         combat.Run(state);
         Assert.Equal(rules.Elements[fire].Hp - rules.Elements[fire].Attack * 1.25f, target.Health, 4);
         Assert.Equal(rules.Elements[fire].DamagePerSecond, target.Statuses[(int)StatusKind.Burn].Dps);
+    }
+
+    [Fact]
+    public void CollectorRaisesIntervalAndAmountBranchesTogetherWithPerBranchLevelLocks()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 3);
+        WorldState state = State(world);
+        state.AddBuilding(state.PlayerById[1], BuildingKind.Collector, new Vector2(230, 200));
+        BuildingState collector = state.Buildings.Single(building => building.Kind == BuildingKind.Collector);
+        long balance = world.GetView(1).CoreBalance, spent = 0;
+
+        // 서로 다른 갈래는 비용만 내면 함께 오른다.
+        ulong sequence = 0;
+        foreach (var (branch, rank) in new[] { (FacilityUpgradeBranch.A, (byte)1), (FacilityUpgradeBranch.B, (byte)1),
+                     (FacilityUpgradeBranch.B, (byte)2), (FacilityUpgradeBranch.A, (byte)2) })
+        {
+            Apply(world, SimCommand.UpgradeFacility(++sequence, collector.Id, branch, rank));
+            Assert.True(rules.TryGetFacilityUpgrade(BuildingKind.Collector, branch, rank, out FacilityUpgrade upgrade));
+            spent += upgrade.Cost;
+        }
+        Assert.Equal(new FacilityUpgradeRanks(2, 2), collector.UpgradeRanks);
+        Assert.Equal(balance - spent, world.GetView(1).CoreBalance);
+
+        // 같은 갈래는 순서대로만 오르고, 원시핵 레벨 잠금은 갈래마다 적용한다.
+        Apply(world, SimCommand.UpgradeFacility(++sequence, collector.Id, FacilityUpgradeBranch.A, 2), CommandFailure.Busy);
+        Apply(world, SimCommand.UpgradeFacility(++sequence, collector.Id, FacilityUpgradeBranch.B, 4), CommandFailure.Busy);
+        Apply(world, SimCommand.UpgradeFacility(++sequence, collector.Id, FacilityUpgradeBranch.A, 3), CommandFailure.NotUnlocked);
+        Apply(world, SimCommand.UpgradeFacility(++sequence, collector.Id, FacilityUpgradeBranch.B, 3), CommandFailure.NotUnlocked);
+        Assert.Equal(balance - spent, world.GetView(1).CoreBalance);
+
+        // 생산은 A 갈래의 주기와 B 갈래의 수량을 함께 쓴다.
+        long interval = rules.CollectorProductionTicks(collector.UpgradeRanks);
+        int amount = rules.CollectorProductionAmount(collector.UpgradeRanks);
+        Assert.True(interval < rules.CollectorIntervalTicks);
+        Assert.True(amount > rules.CollectorCoresPerCycle);
+        StepUntil(world, collector.NextProductionTick - 1);
+        long before = world.GetView(1).CoreBalance;
+        world.Step();
+        Assert.Equal(before + amount, world.GetView(1).CoreBalance);
+        Assert.Equal(state.Tick + interval, collector.NextProductionTick);
+
+        // 저장·복원과 지불 비용 복구가 두 갈래를 모두 보존한다.
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        JObject building = (JObject)saved["Buildings"]!.Single(item => (int)item["Id"]! == collector.Id);
+        Assert.Equal(2, (int)building["UpgradeRankA"]!);
+        Assert.Equal(2, (int)building["UpgradeRankB"]!);
+        building.Remove("PaidCores");
+        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
+        BuildingState copy = State(restored).BuildingById[collector.Id];
+        Assert.Equal(new FacilityUpgradeRanks(2, 2), copy.UpgradeRanks);
+        Assert.Equal((collector.FreeOrigin ? 0 : rules.BuildingCost(BuildingKind.Collector)) + spent, copy.PaidCores);
+    }
+
+    [Fact]
+    public void ForgeAppliesDiscountAndDamageTogetherAndSurvivesRestore()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 5);
+        WorldState state = State(world);
+        PlayerState owner = state.PlayerById[1];
+        BuildingState forge = state.Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        Apply(world, SimCommand.UpgradeFacility(1, forge.Id, FacilityUpgradeBranch.A, 1));
+        Apply(world, SimCommand.UpgradeFacility(2, forge.Id, FacilityUpgradeBranch.B, 1));
+        Assert.Equal(new FacilityUpgradeRanks(1, 1), forge.UpgradeRanks);
+        Assert.True(rules.TryGetFacilityUpgrade(BuildingKind.NatureForge, FacilityUpgradeBranch.B, 1, out FacilityUpgrade damage));
+
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, "water", 2, 4)));
+        world.Step();
+        Assert.Equal(new[] { 7, 7 }, owner.TrainingQueue.Select(order => order.Cost));
+        Assert.All(owner.TrainingQueue, order => Assert.Equal((float)(damage.Effect / 100), order.AttackBonus));
+
+        // 할인과 보너스가 함께 붙은 주문도 저장 검증을 통과한다.
+        var restored = SimulationWorld.RestoreCheckpoint(rules,
+            JObject.FromObject(world.CaptureCheckpoint()).ToObject<WorldCheckpoint>()!);
+        PlayerState copy = State(restored).PlayerById[1];
+        Assert.Equal(owner.TrainingQueue.Select(order => (order.Cost, order.AttackBonus)),
+            copy.TrainingQueue.Select(order => (order.Cost, order.AttackBonus)));
+    }
+
+    [Fact]
+    public void TowerAppliesRangeAndDamageBranchesTogether()
+    {
+        var rules = GameRulesTests.Rules();
+        int water = rules.ElementIndex("water");
+        rules.GetTowerCombatStats(BuildingKind.NatureTower, water, new FacilityUpgradeRanks(2, 3), out float range, out float damage);
+        Assert.True(rules.TryGetFacilityUpgrade(BuildingKind.NatureTower, FacilityUpgradeBranch.A, 2, out FacilityUpgrade rangeUpgrade));
+        Assert.True(rules.TryGetFacilityUpgrade(BuildingKind.NatureTower, FacilityUpgradeBranch.B, 3, out FacilityUpgrade damageUpgrade));
+        Assert.Equal((float)rangeUpgrade.Effect, range);
+        Assert.Equal(rules.Elements[water].Attack * (float)damageUpgrade.Effect, damage);
+    }
+
+    [Fact]
+    public void RestoreRejectsBranchRanksAboveTheBaseLevelLock()
+    {
+        var rules = GameRulesTests.Rules();
+        var world = Create(rules, level: 2);
+        BuildingState forge = State(world).Buildings.Single(building => building.Kind == BuildingKind.NatureForge);
+        Apply(world, SimCommand.UpgradeFacility(1, forge.Id, FacilityUpgradeBranch.A, 1));
+        Apply(world, SimCommand.UpgradeFacility(2, forge.Id, FacilityUpgradeBranch.B, 1));
+        JObject saved = JObject.FromObject(world.CaptureCheckpoint());
+        Assert.NotNull(SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
+        saved["Buildings"]!.Single(item => (int)item["Id"]! == forge.Id)["UpgradeRankB"] = 2;
+        Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
     }
 
     private static SimulationWorld Create(GameRules rules, int level = 1, bool secondPlayer = false)

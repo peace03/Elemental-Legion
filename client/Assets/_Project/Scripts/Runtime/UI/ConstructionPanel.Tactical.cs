@@ -222,7 +222,7 @@ namespace ElementalLegion.Client.UI
                 tacticalStats[3].gameObject.SetActive(tower);
                 if (tower)
                 {
-                    rules.GetTowerCombatStats(kind, element, FacilityUpgradeBranch.None, 0, out float range, out float damage);
+                    rules.GetTowerCombatStats(kind, element, default, out float range, out float damage);
                     tacticalValues[2].text = $"{range:0.##}m";
                     tacticalValues[3].text = $"{damage:0.##}";
                     if (chosen == kind) group = kind == BuildingKind.NatureTower ? (int)ElementGroup.Nature : (int)ElementGroup.Energy;

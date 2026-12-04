@@ -33,6 +33,8 @@ public static class WorldSaveMigration
         JObject targetData = WorldCheckpointUpgrade.ParseJson(targetJson);
         var targetRules = new GameRules(new GameDataDocument(targetJson));
         bool currentRulesMatch = OnlyCompatibleSettingsChanged(sourceData, targetData);
+        // 스키마 5 → 6은 저장 형식만 바뀌므로 게임 데이터가 같아도 변환한다.
+        bool schemaFiveRulesMatch = currentRulesMatch || SameJson(sourceData, targetData);
         bool previousMapRulesMatch = LegacyMapRulesCompatible(sourceData, targetData);
         bool facilityRulesMatch = FacilityRulesCompatible(sourceData, targetData);
         WorldCheckpointUpgrade.LegacyRules? legacyRules = null;
@@ -80,8 +82,15 @@ public static class WorldSaveMigration
                         else if (schema == 4 && current["LayoutVersion"] == null && previousMapRulesMatch)
                         {
                             // 기존 좌표·개체·수급 일정을 옮기지 않고 구형 지도에서 이어서 플레이한다.
-                            current["SchemaVersion"] = WorldCheckpoint.CurrentSchema;
+                            current["SchemaVersion"] = 5;
                             current["LayoutVersion"] = 0;
+                            current["DataHash"] = targetRules.DataHash;
+                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current);
+                        }
+                        else if (schema == 5 && schemaFiveRulesMatch)
+                        {
+                            // 스키마 5의 선택 갈래 단계를 갈래별 단계로 옮긴다. 다른 상태는 그대로 둔다.
+                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current);
                             current["DataHash"] = targetRules.DataHash;
                         }
                         else if (schema == WorldCheckpoint.CurrentSchema && currentRulesMatch)

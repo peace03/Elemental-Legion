@@ -1,10 +1,10 @@
-# 네트워크 프로토콜 버전 37
+# 네트워크 프로토콜 버전 38
 
 로컬은 LiteNetLib **1.3.5**, 인터넷은 HTTPS와 WSS를 사용한다. 게임 메시지는 두 전송 방식 모두 little endian 바이너리이며 **1024B 이하**다. `u8/u16/u32/u64`, `i16/i32/i64`, `f32`를 사용한다. 좌표는 XZ 평면의 미터다. 게임 수치 원본은 JSON이다.
 
 ## 연결과 명령
 
-- UDP Hello에서 version **37**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
+- UDP Hello에서 version **38**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
 - 닉네임은 UTF-8로 1~48B, 최대 16자다. 한글을 포함한 기본 다국어 평면의 글자와 십진 숫자, ASCII 공백·`-`·`_`를 허용한다. 글자나 숫자가 하나 이상 있어야 하며 맨 앞과 뒤의 공백, 보이지 않는 한글 채움 문자는 허용하지 않는다. UTF-8 오류나 잘린 이름은 거절한다. 닉네임은 표시용이며 중복될 수 있다. 서로 다른 세션은 서버가 발급한 플레이어 ID로 구분한다.
 - 클라이언트는 접속 중 Welcome 또는 LobbyState를 기다린다. LobbyState를 받으면 대기실을 열고, Welcome을 받으면 전장을 표시한다. v30부터 서버가 새 참가자의 안전한 시작 위치를 자동으로 정한다.
 - 서버가 연결에 양수 playerId를 배정한다. 유령 복귀에는 기존 ID를 쓰고 새 입장에는 새 ID를 쓴다. 복귀 시 명령 순번과 복제 상태를 초기화한 뒤 현재 시야와 탐색을 다시 보낸다. Build는 격자 칸을 의도로 보내고 서버가 실제 위치를 계산한다. 전투 명령은 하나의 증가하는 sequence와 공용 큐를 쓴다. v27부터 방향·지점 이동과 그 외 명령에 `server.commandRateLimitPerSecond`를 각각 적용하며, 호스트 승계는 두 카운터를 모두 복원한다.
@@ -15,7 +15,7 @@
 - 빠른 전송 병력은 현재 위치에서 새 목적 분대로 걸어간다. 도착 전에는 `SquadId=0`, `DestinationSquadId=목적 분대`, `IsReinforcing=true`다. 도착 전에도 목적 분대의 총원에 포함한다. 합류 병력이 빠질 때만 출발 분대의 양자 이동 시전을 취소한다. 목적 분대의 시전은 이어지고, 합류 전 증원은 귀환 대상에서 제외된다. 접수 후 아직 실행하지 않은 빠른 전송은 호스트 승계에서 보존한다.
 - `Accepted`는 접수를 뜻한다. 실행 실패는 Gameplay의 `CommandRejected`로 본인에게 전달한다. 건설 착공, 시설 철거, 원시핵·시설 업그레이드, 양성 취소, 양자 이동·철수 시전 시작, 수동 철수 취소, 여정 확인과 빠른 전송 출발은 `CommandApplied`로 본인에게 전달한다. 수동 취소 결과에는 취소 명령의 순번을 쓰며, 서버가 시전을 중단하거나 완료에 실패하면 시작 명령의 순번을 쓴다. 철수 완료는 자기 상태의 `used`와 새 본진 좌표로 반영한다.
 - 건설이 시전 중이 아닌 자기 귀환 예약과 겹치면 서버는 겹친 자리만 바깥쪽으로 재배정할 수 있다. 전부 확보했을 때만 착공하고, 바뀐 좌표는 기존 Gameplay 귀환 슬롯 필드로 소유자에게 전송한다. 재배정할 수 없으면 기존 `InvalidPlacement`를 반환한다.
-- `UpgradeFacility`는 소유자가 요청한 시설 ID, 선택 A(1) 또는 B(2), 목표 단계 1~4를 담는다. 서버는 시설 소유·완공·현재 단계·선택·원시핵 레벨·잔고를 검사한다. 목표 단계가 현재 단계 바로 다음일 때만 적용하므로 같은 목표에 새 순번을 붙여 보내도 중복 차감되지 않는다. 목표 단계 `n`의 최소 원시핵 레벨은 `n+1`이다.
+- `UpgradeFacility`는 소유자가 요청한 시설 ID, 갈래 A(1) 또는 B(2), 그 갈래의 목표 단계 1~4를 담는다. 서버는 시설 소유·완공·해당 갈래의 현재 단계·원시핵 레벨·잔고를 검사한다. 갈래끼리는 독립이므로 다른 갈래를 이미 올렸어도 거절하지 않는다. 목표 단계가 그 갈래의 현재 단계 바로 다음일 때만 적용하므로 같은 목표에 새 순번을 붙여 보내도 중복 차감되지 않는다. 목표 단계 `n`의 최소 원시핵 레벨은 갈래마다 `n+1`이다.
 - 양성 주문 ID는 플레이어별 `NextTrainingOrderId`에서 발급하며 입력 명령의 sequence와 독립적이다. 취소 요청은 0이 아닌 주문 ID를 보내고, 서버가 실행 시점에 본인 대기열의 대기 주문인지 확인한다. 접수 후 먼저 완료되거나 취소된 주문은 실행 결과로 거절하며, 정상 접수된 미적용 취소 명령은 승계할 수 있다.
 - Pose.appliedSequence까지의 **이동 입력만** 예측에서 제거·재적용한다. Train, Rally, QuickTransfer는 이동 이력에 넣지 않는다. 이미 관측한 건물은 공유 선분–원 헬퍼로 중심을 예측하고 숨겨진 장애물은 서버 보정으로 처리한다.
 - 종료 시 세션 복제·시야·탐색·보간·효과를 초기화한다. 새 Baseline 전에는 전체 미탐색이다. 유령이 유지되는 동안 슬롯을 점유하며 만료나 본진 파괴 뒤 슬롯을 재사용한다. UDP는 LiteNetLib 정상 연결 종료의 추가 데이터121B(reason1B+자기 여정120B)로 패배(1) 또는 승리(2)와 최종 결과를 알린다. WSS는 SessionEnded122B로 같은 정보를 보낸다. 연결을 정리한 뒤에도 마지막 결과는 보존하고 새 접속에서 초기화한다.
@@ -24,9 +24,13 @@
 
 v37은 `Ping`/`Pong`을 추가한다. 전장에 접속한 클라이언트가 자기 시계의 시각을 담아 일정 간격(기본 1초)으로 보내면 서버는 길이(9B)와 종류를 확인하고 값을 해석하지 않은 채 보낸 연결에만 돌려준다. 게임 상태·명령 순번·월드는 바뀌지 않는다. 클라이언트는 받은 값과 현재 시각의 차이를 화면의 왕복 지연으로 표시한다. 이 값에는 중계 구간과 서버·클라이언트의 처리 대기가 포함된다. 싱글플레이는 보내지 않는다.
 
+## 시설 갈래별 업그레이드
+
+v38부터 시설은 갈래(A·B)마다 단계를 따로 가진다. 서로 다른 갈래는 함께 올릴 수 있고, 같은 갈래는 1단계씩 순서대로 오른다. `UpgradeFacility` 명령 형식은 그대로이며, 시설 관측 레코드의 `upgradeBranch:u8, upgradeRank:u8` 자리가 `upgradeRankA:u8, upgradeRankB:u8`로 바뀌었다(레코드 크기 57B 유지).
+
 ## 메시지와 채널
 
-디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=5`를 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 선택·단계, 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 5와 현재 데이터 해시를 확인한다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
+디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=6`을 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 갈래별 단계(`UpgradeRankA`, `UpgradeRankB`), 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 6과 현재 데이터 해시를 확인한다. 스키마 5 저장은 이관 명령으로 선택 갈래의 단계를 해당 갈래에 옮기고 다른 갈래는 0단계로 둔다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
 
 분대 간 전송 중인 병력은 기존 증원 필드와 선택 필드 `IsSquadTransfer`로 저장한다. 이 필드가 없는 저장도 기존 목적 분대와 이동 상태를 복원한다. 전향 후보의 무료 출처 역시 선택 필드로 보존한다. 탐색 핵의 생성 시점은 저장된 월드 틱으로 계산한다. 이관은 저장 해시와 옛 JSON이 일치해야 하며, 변환기는 별도 출력 폴더에서 일반 로더로 결과를 검증한다. [구형 월드 저장 변환](../README.md#구형-월드-저장-변환)
 
@@ -182,7 +186,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 |구성|공유 원소 순서별 count:i32×14; 합은 population|
 |접속 순위|count:i32, (playerId:i32,score:i64,colorId:u8,nickname)×count; 레코드 16~63B, 최대 server.maxPlayers|
 |소유 색|count:i32, (playerId:i32,colorId:u8)×count; 레코드 5B, 최대 server.maxPlayers|
-|건물|count:i32, (id:i32,owner:i32,kind:u8,position:f32×2,radius:f32,hp:f32,maxHp:f32,towerElement:u8,ghostEndTick:i64,constructionEndTick:i64,upgradeBranch:u8,upgradeRank:u8,abandoned:u8,nextProductionTick:i64)×count; 레코드 57B, 최대1024|
+|건물|count:i32, (id:i32,owner:i32,kind:u8,position:f32×2,radius:f32,hp:f32,maxHp:f32,towerElement:u8,ghostEndTick:i64,constructionEndTick:i64,upgradeRankA:u8,upgradeRankB:u8,abandoned:u8,nextProductionTick:i64)×count; 레코드 57B, 최대1024|
 |핵|count:i32, (id:i32,amount:i32,position:f32×2,endTick:i64)×count; 최대4096|
 |영역|count:i32, (id:i32,reaction:u8,position:f32×2,radius:f32,endTick:i64)×count; 최대4096|
 |전향 후보|count:i32, (id:i32,element:u8,position:f32×2,endTick:i64,role:u8,progressTicks:i32)×count; 레코드26B, 최대7,168|
@@ -210,7 +214,7 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 - QuickTransfer 성공은 `CommandApplied`에 원래 `commandSequence`와 실제 출발 수량 `amount`를 담는다. `amount`는 f32 필드에 담은 1 이상 `QuickTransferCount` 이하의 정수다. 실패는 원래 순번의 `CommandRejected`에 `detail`로 사유를 담는다. 이 결과는 요청 소유자에게만 전송하며, 클라이언트는 자기 ID·양의 순번·허용 수량을 검증한다. 결과에는 출발·목적 분대 ID나 원소 ID를 담지 않는다.
 - BaseUnderAttack은 피격 시설의 소유자에게만 전달한다. position은 자기 피격 시설, amount는 실제 피해다. 첫 원시핵 타격이 공성 예고로 피해를 보류하면 amount는 0이다. sourceId·targetId·entityId·detail·sequence는0, element는-1, hasSourcePosition은0, sourcePosition은(0,0)이다. 같은 본진 구역의 경보는 JSON의 100틱 동안 모으며 소유자별 경보 시점을 저장·승계한다. 소리와 화면 안내는 이 사건만 사용하며 공격자의 좌표·방향을 추정해 표시하지 않는다.
 - 건물 kind는 Base0/NatureForge1/EnergyForge2/Collector3/NatureTower4/EnergyTower5/Dome6이다. 타워 이외의 원소 필드는 255다. ghostEndTick은 유령이 아닌 경우 0이다. reaction은 JSON의 6반응 순서다.
-- 시설의 `upgradeBranch`와 `upgradeRank`는 소유자에게만 보내며 미강화는 둘 다 0이다. `nextProductionTick`은 생산 중인 자기 포집기의 다음 지급 틱이다. 건설 중·유령 상태·다른 종류의 시설에서는 0이다. 적 시설의 세 필드는 시야 안에서도 모두 0이다.
+- 시설의 `upgradeRankA`와 `upgradeRankB`는 소유자에게만 보내며 미강화 갈래는 0이다. 수신자는 각 갈래 단계가 그 시설에 있는 단계이고 자기 원시핵 레벨 잠금을 지키는지, 건설 중이 아닌지 확인한다. `nextProductionTick`은 생산 중인 자기 포집기의 다음 지급 틱이다. 건설 중·유령 상태·다른 종류의 시설에서는 0이다. 적 시설의 세 필드는 시야 안에서도 모두 0이다.
 - 건설 중인 시설은 시야 필터를 통과한 경우에만 전송한다. constructionEndTick은 완공 시 0이며 Build의 CommandApplied는 착공을 뜻한다.
 - 소유 색 목록은 접속 순위에 이미 공개된 소유자와 해당 수신자의 실제 유닛·건물 관측에 필요한 소유자만 포함한다. 유령도 관측된 경우에만 추가하며, 숨겨진 유령의 존재나 위치를 공개하지 않는다. ID는 오름차순이며 소유자 ID와 색은 각각 중복되지 않는다. ID가 15를 넘어도 색 배열 인덱스로 사용하지 않는다. 색은 플레이어 체크포인트에 저장하므로 재접속·디스크 복구·전장 승계에서 유지한다. 색이 없는 기존 저장은 기존 색을 먼저 예약한 뒤 플레이어 ID 순서로 남은 색을 배정한다. 상시 월드 새 입장도 유령이 쓰는 색을 포함해 빈 색을 배정한다.
 - 접속 순위는 합산 점수 내림차순, 동점은 플레이어 ID 오름차순이다. 접속 중인 플레이어의 닉네임·ID·합산 점수를 전역 공개한다. 유령과 패배자는 목록에서 빠진다. 위치와 합산 점수의 세부 항목은 상대에게 전송하지 않는다.

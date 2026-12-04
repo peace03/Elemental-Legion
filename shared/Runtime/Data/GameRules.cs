@@ -14,6 +14,44 @@ namespace ElementalLegion.Shared.Data
     public enum StatusKind { Wet, Chill, Burn, Radiation, Freeze, EarthMark, Smoke, Count }
     public enum FacilityUpgradeBranch : byte { None, A, B }
 
+    /// <summary>
+    /// 시설의 갈래별 업그레이드 단계다. 서로 다른 갈래는 독립적으로 오르고, 같은 갈래는 1단계씩 순서대로 오른다.
+    /// 갈래를 추가할 때는 속성, 생성자, 인덱서, <see cref="With"/>와 <see cref="BranchCount"/>를 함께 늘린다.
+    /// </summary>
+    public readonly struct FacilityUpgradeRanks : IEquatable<FacilityUpgradeRanks>
+    {
+        public const int BranchCount = 2;
+        public byte A { get; }
+        public byte B { get; }
+
+        public FacilityUpgradeRanks(byte a, byte b)
+        {
+            A = a;
+            B = b;
+        }
+
+        /// <summary>갈래 번호(1부터)에 해당하는 단계다. 범위 밖 갈래는 0이다.</summary>
+        public byte this[FacilityUpgradeBranch branch] => branch == FacilityUpgradeBranch.A ? A : branch == FacilityUpgradeBranch.B ? B : (byte)0;
+
+        public FacilityUpgradeRanks With(FacilityUpgradeBranch branch, byte rank) => branch switch
+        {
+            FacilityUpgradeBranch.A => new FacilityUpgradeRanks(rank, B),
+            FacilityUpgradeBranch.B => new FacilityUpgradeRanks(A, rank),
+            _ => throw new ArgumentOutOfRangeException(nameof(branch))
+        };
+
+        /// <summary>모든 갈래에서 지금까지 올린 단계 수의 합이다.</summary>
+        public int Total => A + B;
+
+        public static FacilityUpgradeBranch Branch(int index) => (FacilityUpgradeBranch)(index + 1);
+        public bool Equals(FacilityUpgradeRanks other) => A == other.A && B == other.B;
+        public override bool Equals(object obj) => obj is FacilityUpgradeRanks other && Equals(other);
+        public override int GetHashCode() => A | B << 8;
+        public static bool operator ==(FacilityUpgradeRanks left, FacilityUpgradeRanks right) => left.Equals(right);
+        public static bool operator !=(FacilityUpgradeRanks left, FacilityUpgradeRanks right) => !left.Equals(right);
+        public override string ToString() => $"A{A}/B{B}";
+    }
+
     public readonly struct FacilityUpgrade
     {
         public int Cost { get; }
@@ -556,41 +594,55 @@ namespace ElementalLegion.Shared.Data
             return true;
         }
 
-        public long CollectorProductionTicks(FacilityUpgradeBranch branch, int rank) =>
-            branch == FacilityUpgradeBranch.A && rank >= 1 && rank <= MaxFacilityUpgradeRank
-                ? collectorProductionTicks[rank - 1] : CollectorIntervalTicks;
+        /// <summary>
+        /// 저장·수신한 갈래별 단계가 이 시설에 있는 단계이고 원시핵 레벨 잠금을 지키는지 확인한다. 0단계 갈래는 항상 허용한다.
+        /// </summary>
+        public bool ValidFacilityUpgradeRanks(BuildingKind kind, FacilityUpgradeRanks ranks, int baseLevel)
+        {
+            for (int index = 0; index < FacilityUpgradeRanks.BranchCount; index++)
+            {
+                FacilityUpgradeBranch branch = FacilityUpgradeRanks.Branch(index);
+                byte rank = ranks[branch];
+                if (rank != 0 && (!TryGetFacilityUpgrade(kind, branch, rank, out _) || FacilityUpgradeRequiredLevel(rank) > baseLevel))
+                    return false;
+            }
+            return true;
+        }
 
-        public int CollectorProductionAmount(FacilityUpgradeBranch branch, int rank) =>
-            branch == FacilityUpgradeBranch.B && TryGetFacilityUpgrade(BuildingKind.Collector, branch, rank, out FacilityUpgrade upgrade)
+        /// <summary>포집기 생성 주기(틱)다. 주기 갈래(A) 단계만 반영한다.</summary>
+        public long CollectorProductionTicks(FacilityUpgradeRanks ranks) =>
+            ranks.A >= 1 && ranks.A <= MaxFacilityUpgradeRank ? collectorProductionTicks[ranks.A - 1] : CollectorIntervalTicks;
+
+        /// <summary>포집기 1회 생성량이다. 생산량 갈래(B) 단계만 반영한다.</summary>
+        public int CollectorProductionAmount(FacilityUpgradeRanks ranks) =>
+            TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.B, ranks.B, out FacilityUpgrade upgrade)
                 ? (int)upgrade.Effect : CollectorCoresPerCycle;
 
         internal long PlayerScore(int buildings, int baseLevel, int units, int wins)
             => (long)buildings * scoreBuilding + (long)baseLevel * scoreBaseLevel + (long)units * scoreUnit + (long)wins * scoreBattleWin;
         public int TrainingCost(int element, int mainElement) => (int)(BaseCost(element) * (Elements[element].Group == ElementGroup.Nature && element == mainElement ? 1 - MainDiscount : 1));
-        public int TrainingCost(int element, int mainElement, FacilityUpgradeBranch branch, int rank)
+        /// <summary>양성소 할인 갈래(A) 단계를 반영한 1기 양성 비용이다.</summary>
+        public int TrainingCost(int element, int mainElement, FacilityUpgradeRanks forgeRanks)
         {
             int cost = TrainingCost(element, mainElement);
             BuildingKind kind = Elements[element].Group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
-            if (branch != FacilityUpgradeBranch.A || !TryGetFacilityUpgrade(kind, branch, rank, out FacilityUpgrade upgrade)) return cost;
+            if (!TryGetFacilityUpgrade(kind, FacilityUpgradeBranch.A, forgeRanks.A, out FacilityUpgrade upgrade)) return cost;
             return Math.Max(1, (int)(((long)cost * (100 - (int)upgrade.Effect) + 99) / 100));
         }
 
-        /// <summary>양성 주문에 저장하는 공격력 보너스를 반환한다.</summary>
-        public float TrainingAttackBonus(BuildingKind forge, FacilityUpgradeBranch branch, int rank)
-            => branch == FacilityUpgradeBranch.B && TryGetFacilityUpgrade(forge, branch, rank, out FacilityUpgrade upgrade)
+        /// <summary>양성 주문에 저장하는 공격력 보너스다. 공격력 갈래(B) 단계만 반영한다.</summary>
+        public float TrainingAttackBonus(BuildingKind forge, FacilityUpgradeRanks forgeRanks)
+            => TryGetFacilityUpgrade(forge, FacilityUpgradeBranch.B, forgeRanks.B, out FacilityUpgrade upgrade)
                 ? (float)(upgrade.Effect / 100) : 0;
 
-        /// <summary>수호 위성의 사거리와 상성·방어 적용 전 타격 피해를 반환한다.</summary>
-        public void GetTowerCombatStats(BuildingKind kind, int element, FacilityUpgradeBranch branch, int rank,
+        /// <summary>수호 위성의 사거리(A 갈래)와 상성·방어 적용 전 타격 피해(B 갈래 배율)를 반환한다.</summary>
+        public void GetTowerCombatStats(BuildingKind kind, int element, FacilityUpgradeRanks ranks,
             out float range, out float damage)
         {
-            range = TowerRange;
-            float multiplier = TowerDamageMultiplier;
-            if (TryGetFacilityUpgrade(kind, branch, rank, out FacilityUpgrade upgrade))
-            {
-                if (branch == FacilityUpgradeBranch.A) range = (float)upgrade.Effect;
-                else multiplier = (float)upgrade.Effect;
-            }
+            range = TryGetFacilityUpgrade(kind, FacilityUpgradeBranch.A, ranks.A, out FacilityUpgrade rangeUpgrade)
+                ? (float)rangeUpgrade.Effect : TowerRange;
+            float multiplier = TryGetFacilityUpgrade(kind, FacilityUpgradeBranch.B, ranks.B, out FacilityUpgrade damageUpgrade)
+                ? (float)damageUpgrade.Effect : TowerDamageMultiplier;
             damage = Elements[element].Attack * multiplier;
         }
 

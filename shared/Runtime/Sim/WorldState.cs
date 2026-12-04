@@ -255,8 +255,8 @@ namespace ElementalLegion.Shared.Sim
         internal long ConstructionEndTick;
         // 무상 지급분을 제외하고 건설과 강화에 실제로 차감한 비용을 누적한다.
         internal long PaidCores;
-        internal FacilityUpgradeBranch UpgradeBranch;
-        internal byte UpgradeRank;
+        // 갈래별 강화 단계다. 갈래끼리는 독립적으로 오른다.
+        internal FacilityUpgradeRanks UpgradeRanks;
         internal long NextProductionTick, ProductionPausedAtTick = -1;
         internal bool FreeOrigin, Abandoned;
         internal bool IsUnderConstruction => ConstructionEndTick != 0;
