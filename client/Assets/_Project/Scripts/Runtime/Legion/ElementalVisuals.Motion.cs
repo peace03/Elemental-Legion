@@ -106,6 +106,7 @@ namespace ElementalLegion.Client.Legion
             if (data.Kind == SimEventKind.Death && data.EntityKind == ObservedEntityKind.Unit)
             {
                 motions.Remove(data.EntityId);
+                DropObservedAfterimage(data.EntityId);
                 return;
             }
 
