@@ -481,6 +481,7 @@ namespace ElementalLegion.Client.Tests
             Assert.That(launch.activeSelf, Is.True);
             Assert.That(effect.ScreenOrigin, Is.EqualTo(firstClick));
             // EditMode에서는 실제 렌더를 호출해야 Canvas가 GraphicRaycaster에 쓸 계층 깊이를 계산한다.
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("그래픽 장치가 없는 -nographics 실행에서는 렌더 검사를 건너뜁니다.");
             foreach (Transform item in canvas.GetComponentsInChildren<Transform>(true)) item.gameObject.layer = 31;
             Canvas.ForceUpdateCanvases();
             RenderPipeline.SubmitRenderRequest(camera, new RenderPipeline.StandardRequest { destination = renderTarget });

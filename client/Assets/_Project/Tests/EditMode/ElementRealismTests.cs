@@ -1306,6 +1306,7 @@ namespace ElementalLegion.Client.Tests
 
         private static bool[] Silhouette(UnityEngine.Camera camera,RenderTexture target,Texture2D pixels)
         {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("그래픽 장치가 없는 -nographics 실행에서는 렌더 검사를 건너뜁니다.");
             RenderPipeline.SubmitRenderRequest(camera,new RenderPipeline.StandardRequest{destination=target});
             RenderTexture.active=target;pixels.ReadPixels(new Rect(0,0,64,64),0,0);pixels.Apply();
             Color32[] colors=pixels.GetPixels32();var mask=new bool[colors.Length];

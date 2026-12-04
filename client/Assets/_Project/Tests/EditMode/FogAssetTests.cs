@@ -161,6 +161,7 @@ namespace ElementalLegion.Client.Tests
         }
         private static float Render(UnityEngine.Camera camera, RenderTexture target, Texture2D readback)
         {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("그래픽 장치가 없는 -nographics 실행에서는 렌더 검사를 건너뜁니다.");
             RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = target });
             RenderTexture.active = target; readback.ReadPixels(new Rect(64, 64, 1, 1), 0, 0); readback.Apply();
             return readback.GetPixel(0, 0).grayscale;
