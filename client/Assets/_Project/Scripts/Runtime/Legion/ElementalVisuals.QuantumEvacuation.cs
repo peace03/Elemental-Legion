@@ -138,6 +138,7 @@ namespace ElementalLegion.Client.Legion
             building.OwnerId == owner && building.Health > 0 && !building.Abandoned && building.GhostEndTick == 0;
 
         private QuantumTransform FacilityEvacuationWarp(BuildingView building) =>
+            observedFacilityWarp.Active ? observedFacilityWarp :
             evacuationFacilityWarp.Active && MovesInEvacuation(building, recallPlayer) ? evacuationFacilityWarp : default;
     }
 }
