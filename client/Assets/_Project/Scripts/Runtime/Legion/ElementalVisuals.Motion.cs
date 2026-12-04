@@ -15,6 +15,7 @@ namespace ElementalLegion.Client.Legion
             internal ObservedEntityId AttackTarget, HitSource;
             internal float LastTime, AttackAt, HitAt, ConversionAt, FacingYaw;
             internal float ActionTrailAt;
+            internal float FirstSeenAt; // 처음 그린 시각. 상대 양자 도착으로 새로 나타난 유닛을 고른다.
             internal long ShieldSnapshotTick;
             internal uint ActionMovementRevision;
             internal int Seen;
@@ -61,7 +62,11 @@ namespace ElementalLegion.Client.Legion
                 state.ShieldPresent = unit.Shield > 0;
                 state.ShieldSnapshotTick = snapshotTick;
             }
-            if (!state.HasPosition) state.FacingYaw = Mathf.Repeat(id * 137.508f + seconds * spin, 360);
+            if (!state.HasPosition)
+            {
+                state.FacingYaw = Mathf.Repeat(id * 137.508f + seconds * spin, 360);
+                state.FirstSeenAt = seconds;
+            }
             if (state.HasPosition && elapsed > .0001f)
             {
                 Vector3 velocity = (position - state.Position) / elapsed;

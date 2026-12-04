@@ -323,7 +323,7 @@ namespace ElementalLegion.Client.Legion
                         Pulse(seconds, motion.ConversionAt, .55f), terrainTilt);
                 if (groundBodies) position = pose.GetColumn(3);
                 bool pulled = pull.Affects(unit, owner);
-                QuantumTransform warp = pulled ? pull.UnitWarp(unit) : default;
+                QuantumTransform warp = pulled ? pull.UnitWarp(unit) : ObservedUnitWarp(unit, location, owner, seconds, motion.FirstSeenAt);
                 pose = warp.TransformPose(pose);
                 float visualFootprint = warp.TransformSize(footprint);
                 renderedUnitBounds[index] = new Bounds(pose.GetColumn(3), Vector3.one * (2 * visualFootprint));
@@ -347,6 +347,7 @@ namespace ElementalLegion.Client.Legion
                     Emit(unit.StatusMask!=0?profiles[StatusProfile(unit.StatusMask)]:profile,position,unit.StatusMask!=0?10:unitActionMaterial!=null?1:3,false,
                         new ObservedEntityId(ObservedEntityKind.Unit,unit.Id),-motion.Velocity*.15f+Vector3.up*.2f,.4f);
             }
+            RenderObservedUnitAfterimages(seconds);
             CullMotion();
             PlayUnitActions(seconds, latestUnitTick);
             UpdateLocalLights(displayCount, owner, pull);
@@ -355,6 +356,7 @@ namespace ElementalLegion.Client.Legion
             {
                 foreach (BuildingView building in observation.Buildings)
                     RenderBuilding(building, seconds);
+                RenderObservedFacilityAfterimages(seconds);
                 foreach (CoreView core in observation.Cores)
                     matrices[17][counts[17]++] = Matrix4x4.TRS(
                         new Vector3(core.Position.X, GroundHeight(core.Position.X, core.Position.Y) + 0.7f + Mathf.Sin(Time.time * 2 + core.Id) * 0.1f, core.Position.Y),
