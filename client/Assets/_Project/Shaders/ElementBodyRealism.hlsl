@@ -57,6 +57,33 @@ float DecayNoise(float3 x)
     return lerp(a, b, f.z);
 }
 
+// 대지 RNM(Barré-Brisebois & Hill 2012, 풀린 노멀 판): n1을 기준 노멀로, n2의 기울기를 n1 위로 재배향한다.
+float3 EarthRnm(float3 n1, float3 n2)
+{
+    n1.z += 1;
+    n2.xy = -n2.xy;
+    return n1 * dot(n1, n2) / n1.z - n2;
+}
+
+// 대지 rev4 옆면 사진(Poly Haven excavated_soil_wall)은 선형 휘도가 .057~.124(중앙 .088)로 대비가 낮다.
+// 윗면 brown_mud_dry(틈 .016 ~ 판 .25, 중앙 .108)와 같은 범위로 늘려 균열·결·캐비티 계산을 한 기준으로 쓴다.
+float EarthSideLuma(float luma)
+{
+    return max(.11 + (luma - .088) * 3.0, .01);
+}
+
+// 대지 POM: 윗면은 brown_mud_dry diff 휘도(틈 ≈ .02 → 0 깊음, 흙 판 ≥ .12 → 1 표면), 옆면(rev4)은 흙 단면 사진의
+// 늘린 휘도를 높이장으로 쓴다. 반복 경로라 기울기를 넘겨 mip을 고정한다.
+static const int EarthPomSteps = 6;
+static const float EarthPomDepth = .022;   // 높이장 1이 파고드는 깊이(m)
+float EarthHeight(float2 uv, float2 gx, float2 gy, bool side)
+{
+    float3 lumaW = float3(.2126, .7152, .0722);
+    float luma = side ? EarthSideLuma(dot(SAMPLE_TEXTURE2D_GRAD(_EarthSideTex, sampler_EarthSideTex, uv, gx, gy).rgb, lumaW))
+        : dot(SAMPLE_TEXTURE2D_GRAD(_SurfaceTex, sampler_SurfaceTex, uv, gx, gy).rgb, lumaW);
+    return saturate((luma - .02) / .10);
+}
+
 float DecayFbm(float3 x)
 {
     return .55 * DecayNoise(x) + .29 * DecayNoise(x * 2.07 + 5.1) + .16 * DecayNoise(x * 4.3 + 9.7);
@@ -94,8 +121,10 @@ void LifeSurface(float part, float core, float3 surface, out float3 albedo, out 
     float grain = saturate(dot(surface, float3(.2126, .7152, .0722)));
     if (part < .35)
     {
-        albedo = surface * float3(.55, 1.25, .85);
-        emission = float3(.004, .035, .018);
+        // Phase 3: 잎은 짙은 에메랄드 #1E8A55(선형 .013, .254, .091)로 고정한다. 잎 지도는 밝기 결만 쓴다.
+        // 붕괴의 네온 황록 #7CFF2A와 명도·색상(청록 쪽 150°)으로 확실히 갈린다.
+        albedo = float3(.013, .254, .091) * (.55 + 1.6 * grain);
+        emission = float3(.002, .022, .014);
     }
     else if (part < .75)
     {
@@ -105,8 +134,9 @@ void LifeSurface(float part, float core, float3 surface, out float3 albedo, out 
     }
     else
     {
+        // 황금 꽃술 #FFC34A(_SecondColor). 맥동 폭을 키운 만큼 기본 세기는 2.4 → 2.0으로 둔다.
         albedo = float3(.42, .25, .035);
-        emission = _SecondColor.rgb * 2.4;
+        emission = _SecondColor.rgb * 2.0;
     }
 }
 
@@ -167,54 +197,95 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
     }
     else if (_Element == 2)
     {
-        // 3D 회오리 깔때기(Tools/Art/element_wind_vortex.py)를 고속 대기 소용돌이(응축 수증기·난류 기류)로 그린다.
-        // 층: elementData.y = 0 깔때기, .5 나선 리본, 1 외곽 아크. 깔때기 이음새는 uv.x가 정확히 1 차이나므로
-        // u 방향 계수는 모두 정수다(v 쪽으로 섞는 u 항도 정수 배라 텍스처 주기와 맞는다).
-        // WindFlowNoise: R 위스피 밀도, G 침식, BA 소용돌이 flowmap.
+        // Phase 3 rev3 레이어드 태풍(Tools/Art/element_wind_vortex.py): ① 세로로 솟은 코어 깔때기(상단 중심에 어두운 눈 구멍) +
+        // ② 코어와 반경·공전 속도가 분리된 바깥 나선 띠 4줄. ③ 다층 먼지 입자는 BodyParticles.cs가 그린다.
+        // 층: elementData.y = 0 코어 깔때기, 1 바깥 나선 띠, .5 바깥 베일 띠(rev6, 아래 eyewall 가중치로 다룬다).
+        // WindFlowNoise: R 위스피 밀도, G 침식, BA 소용돌이 flowmap. 추가 텍스처·드로우콜 없음.
         float h = input.elementData.x;
         float layer = input.elementData.y;
         float funnel = 1 - step(.25, layer);
-        float outer = step(.75, layer);
-        float2 baseUV = float2(uv.x + input.elementData.z + input.detail.y, uv.y);
+        float outer = step(.75, layer);                 // 나선 비구름 팔
+        float eyewall = (1 - funnel) * (1 - outer);
         float detailLod = saturate(_LegionElementDetail);
+        float unitSeed = input.elementData.z + input.detail.y;
+        // 코어 깔때기의 안쪽 벽(메시 법선이 축 바깥이라 시선과 반대인 뒷면): 위에서 눈 구멍으로 들여다보이는 부분이다.
+        float innerWall = funnel * step(dot(SafeNormalize(input.normal), view), 0);
 
-        // (1) 교차 스크롤 + flowmap 난류 침식. 두 기류는 서로 반대로 비틀린다.
-        float2 swirl = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex,
-            float2(baseUV.x * 2 - time * .55, baseUV.y * 1.3 + baseUV.x - time * .08)).ba * 2 - 1;
-        float2 uvFast = float2(baseUV.x * 2 - time * 2.0 + baseUV.y * .3, baseUV.y * 1.7 + baseUV.x - time * .30) + swirl * .075;
-        float2 uvSlow = float2(baseUV.x * 1 - time * .42 - baseUV.y * .15, baseUV.y * .9 - baseUV.x - time * .05) - swirl * .060;
-        float2 uvErode = float2(baseUV.x * 3 - time * 3.1, baseUV.y * 4.2 + baseUV.x * 2 - time * .45) + swirl * .045;
-        float denseFast = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uvFast).r;
-        float denseSlow = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uvSlow).r;
-        float erode = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uvErode).g;
-        float vapor = denseFast * .58 + denseSlow * .42;
+        // (1) 극좌표 소용돌이 이중 위상 플로우맵(Vlachos 2010 flowmap의 두 위상 삼각파 혼합).
+        // 띠에 붙은 정지 좌표(local)의 극좌표에서 접선 회전(눈 쪽이 빠름, ω ∝ r^-0.7) + 안쪽 수렴(꼬리는 상승) 벡터장을 따라
+        // 구름 결을 흘린다. 위상 T와 T + .5를 삼각파 가중치로 섞어 되감기는 순간이 보이지 않는다.
+        float radius = max(length(p.xz), .02);
+        float turn = atan2(p.z, p.x) * .15915494;   // -.5~.5
+        float turnWrap = frac(turn);
+        // Tarini(2012) 이음새 처리: 화면 미분이 작은 각도 좌표를 고른다. ×2(짝수)라 두 좌표가 정수만큼 달라 같은 텍셀이다.
+        float angular = (fwidth(turn) <= fwidth(turnWrap) + 1e-6 ? turn : turnWrap) * 2;
+        // rev3: 바깥 띠도 코어처럼 감아 오르는 나선이라 (방위, 높이) 좌표를 쓴다.
+        // rev5: 띠가 코어 높이 전체를 위로 갈수록 시계로 감으므로 코어와 같은 방향으로 결을 비틀어 한 몸으로 돈다.
+        float2 polar = float2(angular + h * .9, h * (funnel > .5 ? 1.6 : 2.2));
+        float omega = .45 * pow(.6 / radius, .7) * (funnel > .5 ? 1.35 : 1.0);   // 코어가 더 빨리 돈다(띠와 시차)
+        float2 velocity = float2(omega * .3183, funnel > .5 ? .32 : .18);
+        const float flowCycle = 1.6;
+        float phaseA = frac(time / flowCycle), phaseB = frac(time / flowCycle + .5);
+        float mixB = abs(1 - 2 * phaseA);   // A가 되감기는 순간(phaseA 0·1) B만 보인다
+        float2 swirl = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, polar * float2(1, .8) + float2(unitSeed, -time * .05)).ba * 2 - 1;
+        float2 flowA = polar - velocity * (phaseA * flowCycle) + swirl * .06 + unitSeed;
+        float2 flowB = polar - velocity * (phaseB * flowCycle) + swirl * .06 + unitSeed + float2(.5, .37);
+        // (2) 매크로 구름 덩어리(저주파 R)와 마이크로 수증기 찢김(고주파 G, u 배율 3 = 정수라 이음새 없음).
+        float macroA = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, flowA * float2(1, 1.1)).r;
+        float macro = lerp(macroA, SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, flowB * float2(1, 1.1)).r, mixB);
+        float micro = lerp(SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, flowA * float2(3, 3.4) + .31).g,
+            SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, flowB * float2(3, 3.4) + .31).g, mixB);
+        float vapor = macro;
+        float denseFast = macroA;   // 아래 자기 그림자 비교용
 
-        // 리본 폭 b = 1 - |2v - 1|. 가장자리 0은 유지하면서 보이는 폭을 넓힌다.
+        // 띠 폭 b = 1 - |2v - 1|. 가장자리 0은 유지하면서 보이는 폭을 넓힌다.
         float width = saturate(input.detail.z);
         float body = pow(saturate(width * 1.6), 1.15);
         float core = smoothstep(.45, 1, width);
-        // 가장자리와 상단 립으로 갈수록 침식이 세다: 증기가 뜯겨 나가며 휘몰아친다.
-        float tear = lerp(.62, .22, core) * (funnel > .5 ? .8 : 1);
-        float gust = smoothstep(.30, .66, vapor - (1 - erode) * tear + .12);
-        float thin = saturate(gust * (1 - gust) * 4);   // 막 뜯어진 얇은 가장자리
-
-        float fine = 0;
-        [branch] if (detailLod > .01)
-            fine = smoothstep(.55, .85, SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex,
-                float2(baseUV.x * 5 - time * 4.4, baseUV.y * 6 - time * .5) + swirl * .03).g) * detailLod;
+        // 가장자리로 갈수록 고주파 침식이 세다: 수증기가 찢겨 나가며 휘몰아친다. 눈벽은 덜 찢겨 두껍다.
+        float tear = lerp(.85, .30, core) * (funnel > .5 ? .8 : 1) * (1 - .35 * eyewall);
+        float gust = smoothstep(.28, .66, macro - (1 - micro) * tear + .14 + .10 * eyewall);
+        float thin = saturate(gust * (1 - gust) * 4);   // 막 찢어진 얇은 가장자리
+        float fine = smoothstep(.55, .85, micro) * detailLod;
         float edge = BodyLine(abs(width - .38), .09, fwidth(width)) * (.3 + .7 * gust);
+        // 꼬리의 세로 속도선: 방위(×4.5 → 이음새에서 정수 9 차이) 방향으로 촘촘하고 높이로 길게 늘어난 잡음이 위로 흐른다.
+        float streak = funnel * smoothstep(.60, .88, SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex,
+            float2(angular * 4.5 + input.detail.y, h * .6 - time * .55)).g);
 
         float alpha;
+        float arms = .5;   // rev4 디테일 0 깔때기 소용돌이 팔(0~1)
         if (funnel > .5)
         {
-            // 내부 공기 기둥. 상단 립은 옅게 해 둥근 뚜껑처럼 보이지 않게 한다.
-            alpha = lerp(.08, .30, gust) * (1 - .85 * smoothstep(.62, .90, uv.y));
+            // rev3 코어 깔때기: 본체 실루엣을 맡으므로 rev2 꼬리(.07~.22)보다 짙다. 정면은 공기 껍질이라 투명하고 윤곽 쪽이 짙다.
+            // 위에서 안쪽으로 말린 눈 가장자리(uv.y > .8)와 눈 구멍 너머로 보이는 안쪽 벽(뒷면)은 옅고 어둡게 해 눈이 검게 뚫려 보인다.
+            // rev4: 최소·전투 줌(디테일 0)은 위에서 내려다본 깔때기 윤곽(시선과 나란한 벽)이 짙으면 테두리 고리·눈알로 읽힌다.
+            // 디테일 0에서는 정면·윤곽 차(.35 → .8)를 줄이고, 대신 방위·반경으로 감기는 2갈래 소용돌이 팔을 알파·밝기에 실어
+            // 위에서 봐도 회오리로 읽히게 한다(최대·근접 줌 깔때기는 rev3 그대로).
+            alpha = lerp(.16, .44, gust) * (1 - .55 * smoothstep(.80, .97, uv.y)) * (1 - .55 * innerWall) * lerp(1.0, lerp(.8, .6, detailLod), facing);
+            arms = .5 + .5 * sin((turn * 2 + radius * 6.0 + (macro - .5) * .35) * 6.2831853 - time * 2.6);
+            alpha *= lerp(lerp(.55, 1.75, arms), 1.0, detailLod);
+            alpha = max(alpha, streak * lerp(.30, .20, detailLod) * (1 - smoothstep(.7, .9, uv.y)));
             edge = 0;
         }
         else
         {
-            alpha = lerp(.90, .62, outer) * body * (.55 + .45 * gust);
-            alpha = max(alpha, edge * .6);
+            // rev4: 바깥 띠는 단단한 흰 리본이 아니라 코어를 감아 도는 가는 공기 흐름선 다발이다(오너 반려: 띠·먼지가 별로).
+            //  - 폭 방향 3가닥: v × 3 줄무늬를 매크로 결로 흔들어 가닥이 갈라지고 합쳐진다(근접만, 전투·최소 줌은 화소보다 가늘어 끈다).
+            //  - 길이 방향 끊김: 흐름을 따라 흘러가는 매크로·마이크로 결로 띠가 군데군데 끊겨 바람 자국처럼 남는다.
+            //  - 가장자리 실선(rev3 전투 줌 .88)은 없앴다. 그 실선이 최소·전투 줌에서 띠를 단단한 고리·초승달로 읽히게 했다.
+            float strands = pow(saturate(.5 + .5 * cos((uv.y * 3 + (macro - .5) * .9) * 6.2831853)), 1.4);
+            float breakup = smoothstep(.30, .72, macro * .65 + micro * .35 + .08) * (.35 + .65 * smoothstep(0, .35, gust));
+            // rev5: 띠가 코어 높이 전체를 휘감는 얇은 나선이라, 끊김을 줄이고(최저 .45) 알파를 올려 감긴 선이 이어져 보이게 한다.
+            // 띠의 끊긴 자국이 띠와 함께 공전해 정지 사진이 아니라 움직임에서 회전이 읽힌다.
+            breakup = lerp(.45, 1.0, breakup);
+            alpha = body * lerp(.48, .72, detailLod) * lerp(1, .45 + .55 * strands, detailLod) * breakup;
+            // rev6 바깥 베일 띠(층 .5): 안쪽 띠 바깥을 같은 속도로 감는 넓고 옅은 수증기 막. 폭 가장자리를 부드럽게 녹이고
+            // 매크로 결로 짙고 옅은 덩어리를 남겨, 코어 둘레의 빈 공간을 단단한 선이 아니라 휘감기는 공기로 채운다.
+            // 근접(디테일 1)에서는 코어 앞을 지나는 정면부(시선과 마주 보는 면)를 옅게 해 코어 결이 뿌옇게 덮이지 않게 하고,
+            // 코어 실루엣 바깥으로 비어져 나오는 옆면(윤곽)이 바깥 공간을 채우게 한다.
+            alpha = lerp(alpha, smoothstep(0, .9, width) * lerp(.42, .40, detailLod) * lerp(.4, 1.0, breakup)
+                * lerp(1, .25, smoothstep(.3, .8, facing) * detailLod), eyewall);
+            edge = 0;
         }
 
         // (2) 방향성 체적 조명. 주광이 약한 전장이라 고정 측광을 섞어 빛받는 면과 그늘을 분명히 가른다.
@@ -226,8 +297,8 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         // 자기 그림자: 빛 쪽 기류가 더 짙으면 이 점은 그늘이다(빛 방향을 면 접선 기저로 옮겨 한 번 더 읽는다).
         float3 bitangent = cross(nf, input.tangent.xyz) * input.tangent.w;
         float2 toLight = float2(dot(lightDir, input.tangent.xyz), dot(lightDir, bitangent));
-        float lightSide = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, uvFast + toLight * .06).r * .58 + denseSlow * .42;
-        float shadow = 1 - .6 * saturate((lightSide - vapor) * 4);
+        float lightSide = SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, flowA * float2(1, 1.1) + toLight * .06).r;
+        float shadow = 1 - .6 * saturate((lightSide - denseFast) * 4);
         // Beer-Powder(Schneider 2015): 얇은 곳은 powder 항으로 어둡고, 두꺼운 곳은 Beer로 감쇠한다.
         float optical = gust * 1.1 + .1;
         float beerPowder = 2 * exp(-optical) * (1 - exp(-2 * optical)) * 1.5;
@@ -239,19 +310,33 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         float backAligned = saturate(dot(-view, backDir));
         float silverLining = thin * (hg * .9 + backEnergy * backAligned * .06) + edge * .25;
 
-        float3 shade = float3(.17, .30, .46);   // 차가운 회청 슬레이트 그늘
-        float3 sunlit = lerp(primary, secondary, .75);   // 맑은 은백색
+        // 색(오너 확정): 은백 #D9E6EA(_BaseColor) + 저채도 민트 #A8E6D2(_SecondColor) 하이라이트.
+        // 빛(황금)·번개(청백)와 색온도로, 연기(불투명 회색 덩어리)와 투명도·원뿔 실루엣으로 갈린다.
+        float3 shade = float3(.55, .61, .64);   // 저채도 회청 그늘(밝은 공기라 칠흑 얼룩이 생기지 않는다)
+        float3 sunlit = primary;
+        float3 lining = lerp(primary, secondary, .6);   // 실버라이닝·가장자리에 민트를 섞는다
         float3 vaporColor = lerp(shade, sunlit, lit * shadow);
         float rim = pow(1 - facing, 2);
-        float3 radiance = vaporColor * (.30 + .75 * beerPowder) * (.6 + .6 * gust)
-            + secondary * (silverLining * .9 + rim * .14 + fine * .30);
-        radiance *= _EmissionStrength * (1 + .45 * pulse);
-        radiance *= lerp(.7, 1.0, core * (1 - funnel) + funnel * .5);
+        float3 radiance = vaporColor * (.66 + .75 * beerPowder) * (.6 + .6 * gust)
+            + lining * (silverLining * .9 + rim * .30 + fine * .30 + edge * .35)
+            + lerp(primary, secondary, .35) * streak * .45
+            // 전투·최소 줌(디테일 0)은 장면 색 굴절 대신 가장자리 밝기로 공기 경계를 읽힌다.
+            // Phase 3 rev: 은백 실버라이닝·민트 속도선·뜯긴 가장자리를 더 밝혀 어두운 우주 위에서 몇 픽셀짜리 호도 또렷하게 남긴다.
+            + (lining * (rim * .32 * (1 - funnel) + edge * 1.2 + thin * .35) + lerp(primary, secondary, .5) * streak * .4) * (1 - detailLod);
+        radiance *= _EmissionStrength * (1 + .45 * pulse) * (1 + .30 * eyewall);
+        // 눈 가장자리로 말려 들어간 꼬리 안쪽은 한 번 더 어둡게 해 태풍의 눈이 선명한 검은 구멍으로 남는다.
+        radiance *= lerp(.7, 1.0, core * (1 - funnel) + funnel * .5) * lerp(1, .62 * (1 - .6 * smoothstep(.8, .97, uv.y)) * (1 - .7 * innerWall), funnel)
+            // rev4: 바깥 띠는 은은한 흐름선이라 rev3의 전투 줌 ×2.2 대신 ×1.15만 준다. 대신 코어 깔때기가 최소·전투 줌의
+            // 주 실루엣을 맡도록 디테일 0에서 깔때기를 ×1.5 밝힌다(최대·근접 줌의 깔때기는 rev3 그대로).
+            * lerp(lerp(1.7, .9, detailLod), lerp(lerp(1.05, 2.0, arms), 1.0, detailLod), funnel);
+        // rev6 바람 전용 글로우: 띠·베일의 짙은 결(gust)만 HDR로 밝혀 장면의 기존 블룸(임계 .78)에 은백·민트 번짐을 남긴다.
+        // 전역 후처리는 바꾸지 않는다. 코어 깔때기(funnel)는 rev5 그대로다.
+        radiance += lerp(primary, secondary, .4) * (1 - funnel) * (gust * gust + .3 * eyewall) * lerp(.75, .40, detailLod) * _EmissionStrength;
 
         // (3) 공기 압력 굴절: 근접에서만 우주 배경을 와류 방향으로 살짝 비튼다(두껍지 않은 아지랑이 수준).
         float finalAlpha = alpha * saturate(input.detail.x);
         // (4) 시야각 소프트 페더링: 실루엣(시선과 나란한 면)과 가장자리 끝단·폭 페이드가 공기로 녹는다.
-        float feather = lerp(.55, 1.0, pow(facing, .6));
+        float feather = lerp(lerp(.8, .55, detailLod), 1.0, pow(facing, .6));
         finalAlpha *= feather;
         [branch] if (detailLod > .01)
         {
@@ -336,19 +421,141 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         float3 strata = lerp(basalt, mudstone, smoothstep(.46, .52, h));
         strata = lerp(strata, ochre, smoothstep(.645, .675, h));
         strata = lerp(strata, sandstone, smoothstep(.80, .83, h));
-        // 한 층 안의 가는 퇴적 줄무늬와 표면 지도의 밝기 결
-        float bedding = .86 + .14 * sin(h * 150.0 + sin(p.x * 11.0 + p.z * 5.0) * 2.0);
-        float3 side = strata * bedding * (.72 + .56 * grain);
-        // 윗면: brown_mud_dry 선형 휘도는 틈 ≈ .02, 흙 판 중앙값 ≈ .11이다. 틈은 현무암 그늘, 판은 사암·황토 반점으로 대비를 키운다.
-        float plate = smoothstep(.035, .13, grain);
-        // 단구 높이별 명도 계단: 바닥 윗면 황토 → 첫 단 사암 → 꼭대기 밝은 사암.
+
+        // Phase 3 rev3 다중 스케일 트라이플래너 + RNM + POM(9.9절). brown_mud_dry(diff·nor)를 물체 공간 3축으로 투영해 절벽 옆면에서도
+        // 결이 늘어나지 않는다. 매크로(_TriplanarScale.x/m)는 큰 균열·지층 결, 마이크로(.y/m, 근접만)는 모래알·자갈 입자다.
+        //  - RNM(Barré-Brisebois & Hill 2012 "Blending in Detail"): 매크로 노멀에 마이크로 노멀을, 다시 그 결과를 메시 법선에
+        //    재배향 합성한다(Golus 2017 트라이플래너 RNM). whiteout처럼 기울기를 더해 평평하게 눌리는 왜곡이 없다.
+        //  - POM(Tatarchuk 2006, LOD0만): 주 투영축 하나에서 diff 휘도(틈 ≈ .02 → 깊음)를 높이장으로 6단계 시차 오클루전 +
+        //    선형 보간 교점, 키라이트 쪽 4단계 소프트 자체 음영. 폴리곤 추가 없이 갈라진 틈과 퇴적 단층이 실제로 파여 보인다.
+        //  - 곡률 캐비티 AO: 화면 미분으로 잰 부호 있는 표면 곡률로 오목한 골은 어둡게, 볼록한 능선은 살짝 밝힌다.
+        // 색 램프·무발광은 그대로이고 결의 평균 밝기가 1이 되도록 정규화해 층리 평균 색·명도를 지킨다.
+        float3 meshN = SafeNormalize(input.normal);
+        float3 nOS = SafeNormalize(TransformWorldToObjectDir(meshN, false));
+        float3 blend = pow(abs(nOS), 4.0);
+        blend /= max(blend.x + blend.y + blend.z, 1e-4);
+        // 옆면 투영은 세로를 2.2배 압축해 마른 흙 결이 수평으로 눌린 퇴적 엽층처럼 보인다.
+        float macroFreq = max(_TriplanarScale.x, .1), microFreq = max(_TriplanarScale.y, .1);
+        float2 uvX = p.zy * float2(1, 2.2) * macroFreq, uvY = p.xz * macroFreq + .37, uvZ = p.xy * float2(1, 2.2) * macroFreq + .71;
+        float detailLod = saturate(_LegionElementDetail);
+        float selfShadow = 1;
+        float2 pomShift = 0;
+        int pomAxis = blend.x > blend.y ? (blend.x > blend.z ? 0 : 2) : (blend.y > blend.z ? 1 : 2);
+        [branch] if (detailLod > .01)
+        {
+            // 주 투영축의 접평면 좌표(u, v, 바깥 법선)로 시선·키라이트를 옮긴다. 옆면 v는 세로 2.2배 압축을 따른다.
+            float3 viewOS = SafeNormalize(TransformWorldToObjectDir(view, false));
+            float3 keyOS = SafeNormalize(TransformWorldToObjectDir(ElementKeyDir(), false));
+            float3 axisSign = nOS < 0 ? -1 : 1;
+            float3 viewTS = pomAxis == 0 ? float3(viewOS.z, viewOS.y * 2.2, viewOS.x * axisSign.x)
+                : pomAxis == 1 ? float3(viewOS.x, viewOS.z, viewOS.y * axisSign.y) : float3(viewOS.x, viewOS.y * 2.2, viewOS.z * axisSign.z);
+            float3 keyTS = pomAxis == 0 ? float3(keyOS.z, keyOS.y * 2.2, keyOS.x * axisSign.x)
+                : pomAxis == 1 ? float3(keyOS.x, keyOS.z, keyOS.y * axisSign.y) : float3(keyOS.x, keyOS.y * 2.2, keyOS.z * axisSign.z);
+            float2 baseUV = pomAxis == 0 ? uvX : (pomAxis == 1 ? uvY : uvZ);
+            float2 gx = ddx(baseUV), gy = ddy(baseUV);
+            bool pomSide = pomAxis != 1;
+            // 깊이 1 = EarthPomDepth(m)까지 파고드는 시선 방향 UV 이동. 스치는 시선은 .3에서 끊어 늘어짐을 막는다.
+            float2 rayStep = -viewTS.xy / max(viewTS.z, .3) * EarthPomDepth * macroFreq / EarthPomSteps;
+            float rayDepth = 0, surfaceDepth = 1 - EarthHeight(baseUV, gx, gy, pomSide);
+            float previousRay = 0, previousSurface = surfaceDepth;
+            float2 hitUV = baseUV;
+            [unroll] for (int i = 1; i <= EarthPomSteps; i++)
+            {
+                if (rayDepth < surfaceDepth)
+                {
+                    previousRay = rayDepth; previousSurface = surfaceDepth;
+                    rayDepth = i / (float)EarthPomSteps;
+                    hitUV = baseUV + rayStep * i;
+                    surfaceDepth = 1 - EarthHeight(hitUV, gx, gy, pomSide);
+                }
+            }
+            // 마지막 두 단계 사이를 선형 보간해 계단 무늬 없이 교점을 찾는다.
+            float after = surfaceDepth - rayDepth, before = previousSurface - previousRay;
+            float w = saturate(after / min(after - before, -1e-4));
+            float hitDepth = lerp(rayDepth, previousRay, w);
+            hitUV = baseUV + rayStep * EarthPomSteps * hitDepth;
+            // 소프트 자체 음영: 교점에서 키라이트 쪽으로 4단계 올라가며 표면이 광선보다 높으면(덜 깊으면) 가린 양을 모은다.
+            float2 lightStep = keyTS.xy / max(keyTS.z, .3) * EarthPomDepth * macroFreq;
+            float occlusion = 0;
+            [unroll] for (int k = 1; k <= 4; k++)
+            {
+                float rise = hitDepth * k / 4.0;
+                float depthOnRay = hitDepth - rise;
+                occlusion = max(occlusion, (depthOnRay - (1 - EarthHeight(hitUV + lightStep * rise, gx, gy, pomSide))) * (1.5 - k * .25));
+            }
+            selfShadow = lerp(1, 1 - .65 * saturate(occlusion * 5), detailLod * saturate(keyTS.z * 4));
+            pomShift = (hitUV - baseUV) * detailLod;
+            if (pomAxis == 0) uvX += pomShift; else if (pomAxis == 1) uvY += pomShift; else uvZ += pomShift;
+        }
+        // rev4(오너 반려: 표면 질감 차이가 작고 만화풍): 사진의 휘도만 쓰고 색을 평평한 층리 램프로 다시 칠하던 방식을 버리고,
+        // 사진 자체의 색(갈색 알갱이·흙덩이·자갈의 색 얼룩)을 그대로 살린다. 윗면(Y)은 마른 흙 brown_mud_dry, 절벽 옆면(X·Z)은
+        // 실제 파낸 흙벽 사진 excavated_soil_wall(Poly Haven, CC0)이다. 층리 램프는 명도 계단(압축)과 색조 45%만 남긴다.
+        float3 lumaW = float3(.2126, .7152, .0722);
+        float3 cX = SAMPLE_TEXTURE2D(_EarthSideTex, sampler_EarthSideTex, uvX).rgb;
+        float3 cY = SAMPLE_TEXTURE2D(_SurfaceTex, sampler_SurfaceTex, uvY).rgb;
+        float3 cZ = SAMPLE_TEXTURE2D(_EarthSideTex, sampler_EarthSideTex, uvZ).rgb;
+        float lX = dot(cX, lumaW), lZ = dot(cZ, lumaW);
+        float sX = EarthSideLuma(lX), sZ = EarthSideLuma(lZ);
+        float macroLuma = sX * blend.x + dot(cY, lumaW) * blend.y + sZ * blend.z;
+        // 옆면 사진 색은 휘도를 늘린 비율만큼 같이 늘려 색조는 그대로 두고 대비만 키운다.
+        float3 photo = cX * (sX / max(lX, 1e-3)) * blend.x + cY * blend.y + cZ * (sZ / max(lZ, 1e-3)) * blend.z;
+        float3 tnX = UnpackNormalScale(SAMPLE_TEXTURE2D(_EarthSideNormal, sampler_EarthSideNormal, uvX), _NormalStrength * 1.15);
+        float3 tnY = UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, uvY), _NormalStrength);
+        float3 tnZ = UnpackNormalScale(SAMPLE_TEXTURE2D(_EarthSideNormal, sampler_EarthSideNormal, uvZ), _NormalStrength * 1.15);
+        float microLuma = .11;
+        [branch] if (detailLod > .01)
+        {
+            // 마이크로 입자: 다른 위상·배율로 한 번 더 읽어 모래알·자갈 요철을 얹는다(전투 줌에서는 화소보다 작아 건너뛴다).
+            // POM 이동도 배율 비만큼 따라가 입자가 틈 안쪽으로 함께 밀린다.
+            float ratio = microFreq / macroFreq;
+            float2 mX = uvX * ratio + .53, mY = (uvY - .37) * ratio + .19, mZ = (uvZ - .71) * ratio + .83;
+            microLuma = lerp(.11, EarthSideLuma(dot(SAMPLE_TEXTURE2D(_EarthSideTex, sampler_EarthSideTex, mX).rgb, lumaW)) * blend.x
+                + dot(SAMPLE_TEXTURE2D(_SurfaceTex, sampler_SurfaceTex, mY).rgb, lumaW) * blend.y
+                + EarthSideLuma(dot(SAMPLE_TEXTURE2D(_EarthSideTex, sampler_EarthSideTex, mZ).rgb, lumaW)) * blend.z, detailLod);
+            float microStrength = _NormalStrength * 1.2 * detailLod;
+            tnX = EarthRnm(tnX, UnpackNormalScale(SAMPLE_TEXTURE2D(_EarthSideNormal, sampler_EarthSideNormal, mX), microStrength));
+            tnY = EarthRnm(tnY, UnpackNormalScale(SAMPLE_TEXTURE2D(_NormalMap, sampler_NormalMap, mY), microStrength));
+            tnZ = EarthRnm(tnZ, UnpackNormalScale(SAMPLE_TEXTURE2D(_EarthSideNormal, sampler_EarthSideNormal, mZ), microStrength));
+        }
+        // 트라이플래너 RNM: 각 투영면의 접공간 노멀을 메시 법선(그 축 성분은 절댓값)에 재배향하고 축 부호를 되돌린다.
+        float3 absN = abs(nOS);
+        tnX = EarthRnm(float3(nOS.zy, absN.x), tnX);
+        tnY = EarthRnm(float3(nOS.xz, absN.y), tnY);
+        tnZ = EarthRnm(float3(nOS.xy, absN.z), tnZ);
+        tnX.z *= nOS.x < 0 ? -1 : 1;
+        tnY.z *= nOS.y < 0 ? -1 : 1;
+        tnZ.z *= nOS.z < 0 ? -1 : 1;
+        float3 triN = TransformObjectToWorldNormal(SafeNormalize(tnX.zyx * blend.x + tnY.xzy * blend.y + tnZ.xyz * blend.z));
+        // 결합 휘도: 매크로 결 × 마이크로 입자(평균 .11로 나눠 평균 1). 사진 색에도 같은 비율을 곱해 입자 요철이 색에도 남는다.
+        float microGain = lerp(1.0, clamp(microLuma / .11, .4, 1.6), .5);
+        grain = saturate(macroLuma * microGain);
+        float3 soilPhoto = photo * microGain;
+        // 사진 휘도 대비를 1.5제곱으로 키운다(중앙 .11 유지): 흙덩이 그늘과 밝은 알갱이가 갈라져 평평한 색 판으로 보이지 않는다.
+        float photoLuma = .11 * pow(max(dot(soilPhoto, lumaW), 1e-4) / .11, 1.5);
+        float3 photoHue = soilPhoto / max(dot(soilPhoto, lumaW), 1e-4);
+        // 균열 깊이: 매크로 휘도가 틈(≈.02)에 가까울수록 1. 틈새는 키라이트를 덜 받아 미세 음영이 진다.
+        float crevice = 1.0 - smoothstep(.02, .075, macroLuma);
+        // 부호 있는 표면 곡률(1/m, 볼록 +): 법선의 화면 미분을 위치의 화면 미분에 투영한다. 메시 법선이라 텍스처 잡음과 무관하다.
+        float3 dpx = ddx(input.world), dpy = ddy(input.world);
+        float curvature = (dot(ddx(meshN), dpx) + dot(ddy(meshN), dpy)) / max(dot(dpx, dpx) + dot(dpy, dpy), 1e-8);
+        float cavity = saturate(-curvature * .05), ridge = saturate(curvature * .05);
+        float microAO = (1.0 - .55 * crevice) * (1.0 - .40 * cavity) * (1.0 + .12 * ridge) * selfShadow;
+        // 한 층 안의 가는 퇴적 줄무늬: 매크로 결로 위상을 비틀어 자로 그은 띠가 아닌 퇴적암 결로 보인다(rev4는 진폭 .14 → .08).
+        float bedding = .92 + .08 * sin(h * 150.0 + sin(p.x * 11.0 + p.z * 5.0) * 2.0 + macroLuma * 9.0);
+        // 층리: 램프의 명도 계단을 제곱근으로 압축(사암 1.46 · 황토 1 · 이암 .51 · 현무암 .26배)하고 색조는 45%만 섞는다.
+        float strataLuma = max(dot(strata, lumaW), 1e-4);
+        float3 strataTint = lerp(photoHue, strata / strataLuma, .45) * sqrt(strataLuma / .235);
+        float3 side = photoLuma * strataTint * bedding * microAO * 1.9;
+        b.normalDelta = triN - normal;
+        // 윗면: 마른 흙 사진 색 그대로. 단구가 높을수록 밝은 사암 쪽으로 명도·색조를 옮겨 62.5° 위에서도 단차가 명도 계단으로 읽힌다.
         float tier = smoothstep(.16, .25, p.y) * .55 + smoothstep(.26, .34, p.y) * .45;
         float3 soil = lerp(ochre * 1.1, sandstone * 1.2, saturate(.1 + .85 * tier + .4 * (DecayNoise(p * 9.0) - .5)));
         float rimShade = lerp(1.0, .72, smoothstep(.32, .55, length(p.xz)));
-        // 윗면은 키라이트를 정면으로 받으므로 옆면 램프의 .48배 알베도로 둬 사암 테두리보다 조금 어둡게 유지한다.
-        float3 topSoil = lerp(basalt * 1.4, soil * .48, plate) * (.8 + .5 * saturate(grain * 5.0)) * rimShade;
-        float3 rock = lerp(basalt * 2.4, ochre, .22) * (.7 + .6 * grain);
-        b.albedo = part < .35 ? topSoil : (part > .7 ? rock : side);
+        float3 topSoil = photoLuma * lerp(photoHue, soil / max(dot(soil, lumaW), 1e-4), .3) * lerp(1.1, 1.55, tier)
+            * (1.0 - .5 * crevice) * rimShade * selfShadow;
+        // 부유 자갈: 같은 흙 사진을 어둡고 차갑게(현무암 쪽) 둔다.
+        float3 rock = photoLuma * lerp(photoHue, basalt / max(dot(basalt, lumaW), 1e-4), .4) * .9 * lerp(1.0, microAO * 1.12, .7);
+        b.albedo = (part < .35 ? topSoil : (part > .7 ? rock : side)) * .93;
         // 피격: 흙이 부서져 마른 흙먼지가 이는 느낌(광택 없음).
         b.albedo = lerp(b.albedo, secondary * .8, hit * .15);
         b.roughness = clamp(.84 + .14 * mapRoughness, .8, .97);
@@ -360,14 +567,19 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         //  - 채널 단면: 순백 HDR 코어 exp(-d²/σc²) + N2 청자색 코로나 exp(-d/σh) (Kim & Lin 2004의 코어·글로우 두 층).
         //  - 경로: floor(시계)를 시드로 한 중점 변위라 방전마다 경로가 바뀐다. 정점 단계의 프랙탈 변위가 큰 꺾임을 맡는다.
         //  - 시간: 6Hz×_Flow 재방전, 방전 뒤 exp(-k·경과) 잔광. 새 방전은 뿌리에서 끝으로 번진다.
-        // LOD: 전투(detail 0)는 주 채널만, 코어 폭을 픽셀 1.5개 이상으로 유지한다.
-        //      근접(detail 1)은 관 안의 지그재그 경로, 가늘고 어두운 곁가지 2개(Lichtenberg), 전극 유리의 우주 반사.
+        // LOD: 코어 폭은 픽셀 1.5개 이상. 지그재그 경로와 곁가지 2개(Lichtenberg)는 전투·최소 줌에서도 절반 세기로 남고
+        //      (Phase 3: * detail → * max(detail, .5)), 전극 유리의 우주 반사만 근접 전용이다.
+        // 색(오너 확정 결정 2): 흰 코어 + 기존 보라·청백 코로나를 그대로 둔다.
         float detail = saturate(_LegionElementDetail);
+        float shape = max(detail, .5);
         float strand = step(.5, part);
         float clock = LightningStrikeClock(time + input.elementData.x, uv.x);
         float strike = floor(clock);
         float strength = .55 + .45 * LightningHash(strike * 1.37 + .2);
-        float envelope = (.10 + .90 * exp(-LightningAfterglowDecay * frac(clock)) * strength) * (1.0 + .9 * pulse);
+        // 끊어지는 점멸(Phase 3): 방전 주기 끝 약 12%(.84~1)는 짧은 암전(잔광 바닥 .10만 남음)이고, 방전 여덟 중 하나 꼴로 통째로 쉬어 리듬이 생긴다.
+        float gap = 1.0 - smoothstep(.84, .92, frac(clock));
+        float rest = LightningHash(strike * 2.71 + .9) < .12 ? .06 : 1.0;
+        float envelope = (.10 + .90 * exp(-LightningAfterglowDecay * frac(clock)) * strength * gap * rest) * (1.0 + .9 * pulse);
         const float3 coronaTint = float3(.48, .35, 1.35);
         const float coreHdr = 5.0;
 
@@ -378,7 +590,7 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         float s = acrossLength > .05 ? dot(shapeN, across / acrossLength) : sqrt(saturate(1.0 - facing * facing));
         float footprint = min(fwidth(s), 1.0);
 
-        float path = LightningZigzag(uv.x, strike) * .38 * detail;
+        float path = LightningZigzag(uv.x, strike) * .38 * shape;
         float d = abs(s - path);
         float sigmaCore = max(lerp(.16, .09, detail), .9 * footprint);   // 반치폭 ≥ 1.5px
         float edgeFade = 1.0 - smoothstep(.8, 1.0, abs(s));
@@ -386,7 +598,6 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         float corona = exp(-d / .32) * edgeFade;
 
         float branchCore = 0, branchCorona = 0;
-        [branch] if (detail > .01)
         {
             [unroll] for (int k = 0; k < 2; k++)
             {
@@ -395,7 +606,7 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
                 float run = max(uv.x - start, 0.0);
                 float side = LightningHash(seed + 4.1) > .5 ? 1.0 : -1.0;
                 float branchPath = path + side * run * 2.2 + .12 * LightningZigzag(uv.x * 2.0, seed) * saturate(run * 6.0);
-                float alive = step(start, uv.x) * exp(-run * 5.0) * edgeFade * detail;
+                float alive = step(start, uv.x) * exp(-run * 5.0) * edgeFade * shape;
                 float bd = abs(s - branchPath);
                 float sigmaBranch = max(.05, .7 * footprint);
                 branchCore += exp(-bd * bd / (sigmaBranch * sigmaBranch)) * alive;
@@ -405,8 +616,9 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
 
         // 필라멘트가 유리 벽(가닥 끝)과 주 채널 마디(뿌리)에 닿는 접촉점이 밝다.
         float contact = smoothstep(.86, 1.0, uv.x) + .5 * smoothstep(.10, 0.0, uv.x);
-        float3 strandLight = (coreHdr * (core + .35 * branchCore) + coronaTint * (1.25 * corona + .4 * branchCorona))
-            * (1.0 + 1.6 * contact) * envelope * _EmissionStrength;
+        // 광원 계층 상한 6.0(비율 보존): 접촉점·피격 맥동에서도 흰 코어가 무한히 날리지 않는다.
+        float3 strandLight = ClampHuePreserving((coreHdr * (core + .35 * branchCore) + coronaTint * (1.25 * corona + .4 * branchCorona))
+            * (1.0 + 1.6 * contact) * envelope * _EmissionStrength, 6.0);
         float strandAlpha = saturate(core + .35 * branchCore + .85 * corona + .4 * branchCorona) * (.35 + .65 * saturate(envelope));
 
         // 전극: 어두운 유리 Fresnel 테두리(근접만 우주 반사) 속에서 채널 뿌리가 모인 중심이 달아오른다.
@@ -414,7 +626,7 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         float3 glass = float3(.010, .012, .020);
         [branch] if (detail > .01)
             glass = lerp(glass, ElementSpaceRadiance(reflect(-view, normal), input.world, 900.0, float3(.80, .75, 1.0)), detail);
-        float3 electrode = (coreHdr * .6 * pow(facing, 10.0) + coronaTint * 1.1 * pow(facing, 2.5)) * envelope * _EmissionStrength;
+        float3 electrode = ClampHuePreserving((coreHdr * .6 * pow(facing, 10.0) + coronaTint * 1.1 * pow(facing, 2.5)) * envelope * _EmissionStrength, 6.0);
         float3 electrodeLight = glass * glassFresnel + electrode;
         float electrodeAlpha = saturate(.12 + .5 * glassFresnel + .6 * pow(facing, 2.5) * saturate(envelope));
 
@@ -520,16 +732,24 @@ BodySurface EvaluateElementBody(Varyings input, float3 normal, float3 view, floa
         }
         else if (part < .75)
         {
-            b.emission += float3(.9, .36, .34) * edge * .6;
+            // 얇은 코랄 꽃잎의 따뜻한 역광 SSS(Phase 3 강화): 키라이트·빅뱅 역광이 뒤에서 비치면 꽃잎이 속에서 달아오른다.
+            float3 backDir;
+            float backEnergy = BurstBacklightEnergy(input.world, backDir);
+            float through = saturate(dot(-view, ElementKeyDir()) * .5 + .5);
+            float sss = .10 + .30 * through * through + .45 * backEnergy * pow(saturate(dot(-view, backDir)), 2);
+            b.emission += float3(.9, .36, .34) * edge * .6 + float3(.95, .28, .22) * sss * (.6 + .4 * input.detail.z);
             b.roughness = .58;
         }
         else
         {
-            // 꽃가루 알갱이의 명암과 느린 호흡 맥동.
-            b.emission *= (.8 + .35 * DecayNoise(p * 55)) * (.95 + .1 * sin(time * 1.9 + input.elementData.x));
+            // 꽃가루 알갱이의 명암과 황금 생명 에너지 맥동(Phase 3: ±5% → 깊은 호흡 .55~1.45배, 공격 때 더 세게).
+            float breath = .5 + .5 * sin(time * 2.2 + input.elementData.x);
+            b.emission *= (.8 + .35 * DecayNoise(p * 55)) * (.55 + .9 * breath * breath + .6 * attack);
             b.roughness = .75;
         }
         b.emission *= _EmissionStrength * (1 + .4 * pulse);
+        // 발광 포인트 계층 상한 3.0(비율 보존): 맥동 정점에서도 황금색이 흰색으로 날리지 않는다.
+        if (part >= .75) b.emission = ClampHuePreserving(b.emission, 3.0);
     }
     return b;
 }
@@ -618,7 +838,7 @@ float3 IceOptics(float3 positionWS, float4 positionCS, float3 normal, float3 sha
     float3 trapped = IceSpaceRadiance(internalDir, positionWS, 220.0)
         + mainLight.color * mainLight.shadowAttenuation * _IceLightGain * pow(saturate(dot(internalDir, mainLight.direction)), 24.0) * 2.0;
     float edge = pow(1.0 - shapeCosine, 4.0);
-    float3 totalInternal = trapped * edge * float3(.55, .82, 1.0) * .45;
+    float3 totalInternal = trapped * edge * float3(.42, .92, 1.0) * .45;
 
     // 부피 산란(단일 산란 근사): 얼음 속 미세 기포가 주광을 흩뜨려, 두꺼운 곳일수록 푸르게 빛난다.
     // 산란량 = 1-exp(-σs·경로), 위상 함수는 전방 산란(g≈.55)과 등방 산란을 섞는다.
@@ -627,8 +847,9 @@ float3 IceOptics(float3 positionWS, float4 positionCS, float3 normal, float3 sha
     float phase = .22 + .78 * pow(saturate(.5 + .5 * forward), 3.0);
     // 우주 전장의 주광은 약하다(프리팹 방향광 0.15). 얼음 면 명암이 읽히도록 인스펙터 배율로 반응을 키운다.
     float3 lightIn = mainLight.color * mainLight.shadowAttenuation * _IceLightGain;
-    // 산란 색은 인스펙터의 흰 정도로 청색에서 청백색으로, 밝기는 _IceBrightness로 조절한다.
-    float3 scatterTint = lerp(float3(.30, .62, .95), float3(.78, .90, 1.0), _IceWhiteness);
+    // 산란 색은 인스펙터의 흰 정도로 빙청에서 서리백으로, 밝기는 _IceBrightness로 조절한다.
+    // Phase 3: 청색(약 210°)이던 기본 색을 청록 쪽(약 183°)으로 옮긴다. 우주 배경 투과·반사가 섞여 화면 색상은 약 200°가 되고 결정 자수정(272°)과 70° 이상 벌어진다.
+    float3 scatterTint = lerp(float3(.04, .70, .74), float3(.80, .97, 1.0), _IceWhiteness);
     // 면마다 명암이 달라야 입체로 읽힌다: 주광을 향한 면은 표면 가까이에서 산란해 밝고, 등진 면은 어둡다.
     // 위를 향한 면은 하늘빛을 더 받는다. 시선·광원 각도만 쓰면 모든 면이 같은 밝기가 되어 평면처럼 보인다.
     float facetLight = .06 + .94 * pow(saturate(dot(shapeNormal, mainLight.direction) * .6 + .4), 3.0);
@@ -641,16 +862,40 @@ float3 IceOptics(float3 positionWS, float4 positionCS, float3 normal, float3 sha
     // 균열·기포·서리: 주광과 주변광을 흩뜨리는 흰 산란체. 피격 순간에는 균열이 더 밝다.
     float diffuse = saturate(dot(normal, mainLight.direction) * .5 + .5);
     float3 scatterLight = ambient + lightIn * diffuse * .6;
-    float3 scattered = float3(.78, .9, .97) * scatterLight * scatterMask * (.25 + .9 * pulse);
+    // 서리 백색 #F2FAFF(선형 .888, .955, 1.0): 균열·서리·모서리·윤곽이 같은 서리색으로 빛난다.
+    const float3 frostWhite = float3(.888, .955, 1.0);
+    float3 scattered = frostWhite * scatterLight * scatterMask * (.25 + .9 * pulse);
 
-    // 모서리 반짝임: 평평한 면이 꺾이는 곳(화면 미분으로 법선이 급히 바뀌는 곳)이 가늘게 빛난다.
+    // 빅뱅 역광(Phase 3 rev): 광원 밝기·진행 광파를 그대로 받아 광파 고점에서 칼날이 반짝이고 역광이 꺼지면 사라진다.
+    float3 backDir;
+    float backEnergy = BurstBacklightEnergy(positionWS, backDir);
+    // 화면 미분 평면 법선(결정 CrystalOptics와 같은 방식, 퇴화하면 모양 법선으로 폴백)과 면별 해시로 칼날 면마다 따로 반짝인다.
+    float3 flatN = cross(ddy(positionWS), ddx(positionWS));
+    float flatLength = length(flatN);
+    flatN = flatLength > 1e-12 ? flatN / flatLength : shapeNormal;
+    flatN *= dot(flatN, shapeNormal) < 0.0 ? -1.0 : 1.0;
+    float facetKey = frac(sin(dot(floor(flatN * 5.0 + .5), float3(127.1, 311.7, 74.7))) * 43758.5453);
+    float shimmer = .5 + .5 * sin(_Time.y * 2.4 + facetKey * 6.2831853 + shapeCosine * 11.0);
+    shimmer *= shimmer; shimmer *= shimmer;
+    // 정반사 정렬(윤곽 쪽 면)과 칼날을 지난 역광의 투과 정렬(정면 쪽 면). 전장 카메라는 빅뱅을 거의 등지고 보므로 둘 다 있어야 모든 면이 반응한다.
+    float mirror = pow(saturate(dot(reflect(-view, flatN), backDir)), 10.0);
+    float through = pow(saturate(dot(refracted, backDir)), 6.0);
+    float towardBurst = smoothstep(-.25, .85, dot(flatN, backDir));
+    float sparkle = (mirror * (.4 + .6 * towardBurst) + through * .45) * (.3 + .7 * shimmer) * lerp(.45, 1.0, step(.4, facetKey));
+    float3 burstGlint = ClampHuePreserving(lerp(float3(.55, .95, 1.0), float3(.92, .99, 1.0), shimmer * mirror)
+        * sparkle * backEnergy * _IceBurstGlint * 6.5, 2.2);
+    float burstLift = 1.0 + saturate(backEnergy * 2.5) * _IceBurstGlint;
+
+    // 모서리 반짝임: 평평한 면이 꺾이는 곳(화면 미분으로 법선이 급히 바뀌는 곳)이 가늘게 빛난다. 빅뱅 광파에 맞춰 함께 맥동한다.
     float crease = saturate(length(fwidth(shapeNormal)) * 2.5 - .15);
-    float3 glint = crease * (lightIn * (.35 + .65 * diffuse) * .5 + float3(.2, .3, .4) * edge) * float3(.8, .92, 1.0);
+    float3 glint = crease * (lightIn * (.35 + .65 * diffuse) * .5 + float3(.18, .36, .40) * edge) * frostWhite * burstLift;
+    // 서리 백색 가장자리(Phase 3): 칼날 윤곽이 얇은 서리 띠로 밝아 전투 줌 30px에서도 결정의 굵은 보라 기둥과 갈린다.
+    float3 frostRim = frostWhite * pow(1.0 - shapeCosine, 2.5) * (.32 + .25 * saturate(frost * 2.0)) * lerp(1.0, burstLift, .5);
 
     // 표면의 미세한 긁힘·녹은 자국이 주광을 약하게 확산 반사해 면의 방향을 드러낸다.
-    float3 sheen = lightIn * saturate(dot(shapeNormal, mainLight.direction)) * float3(.55, .7, .8) * .09 * _IceBrightness;
+    float3 sheen = lightIn * saturate(dot(shapeNormal, mainLight.direction)) * float3(.40, .78, .80) * .09 * _IceBrightness;
 
-    return (transmitted + volume + shine) * (1.0 - fresnel) + reflection + totalInternal + scattered + glint + sheen;
+    return (transmitted + volume + shine) * (1.0 - fresnel) + reflection + totalInternal + scattered + glint + sheen + frostRim + burstGlint;
 }
 
 // 빅뱅 역광이 물방울에 비칠 때의 색조(거의 흰 빛).
@@ -677,13 +922,46 @@ float2 WaterSceneUV(float3 positionWS)
 //      근접(detail 1)은 정확한 출구 굴절, R/G/B 3회 샘플의 약한 분산, 내부 공기 방울, 모세관 잔물결 법선.
 // droplet = (해석적 구 중심 세계 좌표, 세계 반지름). 반환 색은 배경을 포함하므로 알파 1로 그린다.
 
-// 구면 방향 위의 간섭 무늬: 서로 비튼 세 사인파의 합이 0을 지나는 곳이 가는 빛 그물이 된다(자체 구현).
-float WaterCausticNet(float3 d, float time)
+// 2D 셀룰러(보로노이) 경계 거리 F2 - F1(Worley 1996). 셀 점은 시간에 따라 제자리에서 느리게 맴돌아
+// 경계(밝은 집광선)가 모였다 흩어진다. 0이 셀 경계다(자체 구현, 3×3 이웃).
+float WaterVoronoiEdge(float2 x, float time)
 {
-    float3 q = d + .35 * sin(d.yzx * 1.7 + time * float3(.9, -.7, .8));
-    float v = sin(q.x + time) + sin(q.y - time * .8) + sin(q.z + time * .6);
-    float net = 1.0 - saturate(abs(v) * .8);
-    return net * net * net;
+    float2 cell = floor(x), f = frac(x);
+    float f1 = 8.0, f2 = 8.0;
+    [unroll] for (int j = -1; j <= 1; j++)
+    [unroll] for (int i = -1; i <= 1; i++)
+    {
+        float2 g = float2(i, j);
+        float2 h = frac(sin(float2(dot(cell + g, float2(127.1, 311.7)), dot(cell + g, float2(269.5, 183.3)))) * 43758.5453);
+        float2 o = .5 + .38 * sin(time * (.55 + .5 * h) + 6.2831853 * h);
+        float2 r = g + o - f;
+        float d = dot(r, r);
+        f2 = min(f2, max(f1, d));
+        f1 = min(f1, d);
+    }
+    return sqrt(f2) - sqrt(f1);
+}
+
+// 굴절 코스틱(Phase 3 rev2): 직교 사인파 그물 대신 컬 워핑한 2겹 비대칭 보로노이 경계. 셀 경계가 집광선이다.
+// q = 굴절된 내부 광선 좌표(구 반지름 단위의 시선 평면 좌표). dispersion = 색수차 배율(1 ± 소폭)로 위상이 R/G/B마다 어긋난다.
+float WaterCausticLayer(float2 q, float time, float dispersion)
+{
+    q *= dispersion;
+    // 2옥타브 컬 워핑을 셀 크기 단위의 좌표에 건다. 워핑 파장이 셀과 비슷해야 셀 경계(이등분 직선)가 물결처럼 휜다.
+    float2 x = q * 2.2 + float2(time * .07, -time * .05);
+    x += .30 * sin(x.yx * float2(2.1, 1.7) + time * float2(.53, -.47));
+    x += .12 * sin(x.yx * float2(4.7, 3.9) - time * float2(.71, .62));
+    float wide = WaterVoronoiEdge(x, time);
+    // 둘째 겹: 37° 돌리고 배율·흐름을 달리한 셀. 선을 직접 긋지 않고, 첫 겹 집광선이 둘째 겹 경계와 만나는 곳만
+    // 굵고 밝게 해 빛줄기가 군데군데 모였다(밝음) 흩어지는(옅음) 리듬을 만든다.
+    float2 y = float2(.799 * q.x - .602 * q.y, .602 * q.x + .799 * q.y) * 3.1 - float2(time * .05, time * .09);
+    y += .30 * sin(y.yx * float2(1.9, 2.3) - time * float2(.41, .58));
+    float converge = 1.0 - smoothstep(0.0, .30, WaterVoronoiEdge(y, time * 1.3 + 2.1));
+    // rev3: 날카로운 균열선 대신 가우스 단면의 부드러운 집광 띠(폭 .06~.16 셀)와, 두 겹이 만나는 곳에 고이는 둥근 빛 웅덩이.
+    float width = .06 + .10 * converge;
+    float ribbon = exp(-wide * wide / (width * width));
+    float halo = 1.0 - smoothstep(0.0, .42, wide);
+    return ribbon * (.30 + .70 * converge) + halo * halo * converge * .22 + .04 * halo;
 }
 
 float3 WaterOptics(float3 positionWS, float4 droplet, float3 mappedNormal, float3 meshNormal, float3 view,
@@ -706,7 +984,16 @@ float3 WaterOptics(float3 positionWS, float4 droplet, float3 mappedNormal, float
     // 정점 진동이 기울인 법선과, 근접에서만 아주 약한 모세관 잔물결(법선 맵)을 구 법선에 섞는다.
     float3 surfaceNormal = SafeNormalize(lerp(meshNormal, mappedNormal, .3 * detail));
     surfaceNormal *= dot(surfaceNormal, sphereNormal) < 0.0 ? -1.0 : 1.0;
-    float3 normal = SafeNormalize(lerp(sphereNormal, surfaceNormal, .35));
+    // rev3: 출렁이는 표면 법선을 .65 섞어(예전 .35) 반사·굴절·정반사 점이 액체 표면을 따라 흔들린다.
+    float3 normal = SafeNormalize(lerp(sphereNormal, surfaceNormal, .65));
+    // 2방향 교차 모세관 잔물결: 구 표면 방향 위에서 서로 엇갈려 흐르는 두 파열(+근접 고주파 한 겹)의 높이 기울기로 법선을 기울인다.
+    float rippleClock = _Time.y;
+    float3 k1 = float3(9.0, 3.2, -4.1), k2 = float3(-3.6, 8.4, 5.3), k3 = float3(8.2, -10.1, 14.1);
+    float3 ripple = k1 * (.012 * cos(dot(sphereNormal, k1) - rippleClock * 2.6))
+        + k2 * (.010 * cos(dot(sphereNormal, k2) + rippleClock * 2.1))
+        + k3 * (.004 * detail * cos(dot(sphereNormal, k3) - rippleClock * 3.4));
+    ripple -= normal * dot(ripple, normal);
+    normal = SafeNormalize(normal - ripple * lerp(.6, 1.0, detail));
     normal = SafeNormalize(normal - view * min(0.0, dot(normal, view)));
 
     float cosine = saturate(dot(normal, view));
@@ -736,7 +1023,8 @@ float3 WaterOptics(float3 positionWS, float4 droplet, float3 mappedNormal, float
 
     // Beer–Lambert: 경로는 해석적 현 길이(반지름 단위, 0~2). _BaseColor의 보색만큼 흡수해 양식화된 청록이 된다.
     float3 sigma = (1.0 - saturate(_BaseColor.rgb)) * _Absorption;
-    float3 transmittance = exp(-sigma * (chord / radius) * .75);
+    // rev3: 현 길이 계수 .75 → .95로 가운데(긴 현)는 깊은 심청록, 얇은 가장자리는 맑게 대비를 키운다.
+    float3 transmittance = exp(-sigma * (chord / radius) * .95);
 
     // 볼 렌즈 상: 출구 광선이 렌즈 뒤 배경(반지름 × _WaterLensDepth)에 닿는 점의 장면 색.
     float2 lensUV = WaterSceneUV(exitPoint + outward * radius * _WaterLensDepth);
@@ -800,17 +1088,36 @@ float3 WaterOptics(float3 positionWS, float4 droplet, float3 mappedNormal, float
     float3 transmitted = behind * transmittance;
 
     // 어두운 우주를 등지면 굴절만으로는 까만 공이 되므로, 약한 청록 투과광·백청 림·공용 키라이트의 날카로운 점 반사로
-    // 물구슬을 드러낸다. 코스틱 그물은 근접(LOD0)에서만 은은하게 둔다. 밝기는 재질의 _EmissionStrength로 조절한다.
-    float clock = _Time.y * 1.35;
-    float net = 0;
+    // 물구슬을 드러낸다. 밝기는 재질의 _EmissionStrength로 조절한다.
+    // 내부 집광 가중치(Phase 3 rev2): 구 전체에 균일하게 깔지 않는다. 주광·빅뱅 역광은 출구 광선이 광원을 향할 때,
+    // 앞쪽 키라이트는 빛이 구를 지나 모이는 반대편 내벽(출구 법선이 키라이트 반대)에서 가장 밝고 그늘 쪽은 .12까지 부드럽게 준다(근접 무늬는 제곱).
+    float3 burstDir;
+    float burstEnergy = BurstBacklightEnergy(positionWS, burstDir);
+    float3 keyDir = ElementKeyDir();
+    float focus = max(max(smoothstep(-.2, .85, dot(outward, toLight)) * saturate(dot(lightIn, 1.5)),
+        smoothstep(-.1, .85, dot(exitNormal, -keyDir))),
+        saturate(burstEnergy * 2.5) * smoothstep(-.25, .8, dot(outward, burstDir)));
+    focus = .12 + .88 * focus;
+    float clock = _Time.y;
+    // 전투·최소 줌: 그물 무늬 없이 집광 초승달이 물결처럼 미세하게 흔들린다.
+    float shimmer = .8 + .2 * sin(clock * 2.1 + dot(exitNormal, float3(3.1, 2.3, -1.7)) * 3.0);
+    float3 net = float3(.06, .55, .62) * focus * focus * shimmer * .14 * (1.0 - detail);
     [branch] if (detail > .01)
-        net = detail * (WaterCausticNet(exitNormal * 7.0, clock) + .65 * WaterCausticNet(sphereNormal.zxy * 12.5, -clock * 1.3));
+    {
+        // 굴절된 내부 광선 좌표: 현의 중간점(구 반지름 단위)을 시선 평면에 투영한다. 몸이 움직이지 않으면 무늬도 제자리에서 흐른다.
+        float3 mid = (entry + exitPoint) * .5 - center;
+        float3 across = SafeNormalize(cross(view, abs(view.y) < .99 ? float3(0, 1, 0) : float3(1, 0, 0)));
+        float2 q = float2(dot(mid, across), dot(mid, cross(across, view))) / radius + exitNormal.xz * .35;
+        float3 caustic3 = float3(WaterCausticLayer(q, clock, 1.03), WaterCausticLayer(q, clock, 1.0), WaterCausticLayer(q, clock, .97));
+        // 시선과 마주보는 깊은 안쪽이 더 또렷하고, 얇은 가장자리는 Fresnel 반사에 묻힌다.
+        net = lerp(net, float3(.20, .95, 1.05) * caustic3 * focus * focus * (.35 + .65 * cosine) * .50, detail);
+    }
     float rim = 1.0 - cosine;
     rim *= rim * sqrt(rim);
     // Blinn 지수 100(전투)~400(근접): 전투 화면 물방울에서 2~3px 크기의 점 반사가 된다.
-    float gloss = pow(saturate(dot(normal, SafeNormalize(ElementKeyDir() + view))), lerp(100.0, 400.0, detail));
+    float gloss = pow(saturate(dot(normal, SafeNormalize(keyDir + view))), lerp(100.0, 400.0, detail));
     float3 glow = (float3(.012, .15, .21) * (.45 + .55 * cosine)
-        + float3(.10, .95, 1.15) * net * (.35 + .65 * cosine) * .35
+        + net
         + float3(.62, .90, 1.10) * rim * .6) * _EmissionStrength
         + ElementKeyColor() * gloss * 2.6;
 

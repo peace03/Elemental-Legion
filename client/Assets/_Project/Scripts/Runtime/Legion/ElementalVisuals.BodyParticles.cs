@@ -12,6 +12,14 @@ namespace ElementalLegion.Client.Legion
         private const float GoldenAngle = 2.399963f;
         private const float SmokeWispAspect = .64f;
         private static readonly float SmokeWispHalfWidth = Mathf.Sqrt(1 + SmokeWispAspect * SmokeWispAspect) * .5f;
+        // Phase 3 불: 비대칭으로 갈라진 혀 3갈래의 방위(rad)·바깥 기울기·높이 배율. 연소 밀도를 높이고 끝이 갈라져 읽힌다.
+        private static readonly float[] FlameTongueAzimuth = { 0f, 2.25f, 4.1f };
+        private static readonly float[] FlameTongueLean = { .085f, .065f, .05f };
+        private static readonly float[] FlameTongueHeight = { 1f, .82f, .66f };
+        // Phase 3 연기: 시차 층(정점색 R로 셰이더가 플립북을 고른다). 뒤 Cloud02 뭉게 / 가운데 WispySmoke03 / 앞 WispySmoke03b 가닥.
+        // 시선 방향 깊이(m): 뒤 층은 멀리, 앞 가닥은 가까이 두어 카메라가 움직이면 층이 서로 다르게 밀린다.
+        internal const float SmokeBackLayer = .5f, SmokeMidLayer = 1f, SmokeFrontLayer = 0f;
+        private const float SmokeBackDepth = .16f, SmokeFrontDepth = -.12f;
         private static readonly int BodySheet = Shader.PropertyToID("_BodySheet");
         private static readonly List<ParticleSystemVertexStream> bodyFlipbookStreams = new List<ParticleSystemVertexStream>
         {
@@ -202,7 +210,9 @@ namespace ElementalLegion.Client.Legion
             for (int index = 0; index < amount; index++)
             {
                 float phase = Mathf.Repeat(clock + index * .618034f + offsetPhase, 1);
-                float angle = index * GoldenAngle + offsetPhase * 6.283185f + seconds * 1.6f;
+                // 불의 혀는 천천히만 돌아야 갈래가 유지된다(혀 방위는 LiveBodyParticle이 더한다).
+                float angle = live && style == 1 ? offsetPhase * 6.283185f + seconds * .4f
+                    : index * GoldenAngle + offsetPhase * 6.283185f + seconds * 1.6f;
                 bool smokeWisp = live && style == 3 && index % 7 == 6;
                 float aspect = smokeWisp ? SmokeWispAspect : baseAspect;
                 float halfBillboard = smokeWisp ? SmokeWispHalfWidth : baseHalfWidth;
@@ -221,6 +231,17 @@ namespace ElementalLegion.Client.Legion
                     if (style == 1) rotation += tilt;
                     opacity *= tint.a;
                 }
+                else if (style == 2)
+                {
+                    WindDustParticle(index, phase, angle, seconds, out local, out size, out tint);
+                    // rev4: 둥근 광점(방울처럼 읽힘) 대신 흐름 방향으로 늘린 가는 먼지 줄기다. 조금 뒤 위치와의 차이로 화면 속 진행 방향을 잡는다.
+                    WindDustParticle(index, phase + .02f, angle, seconds, out Vector3 ahead, out _, out _);
+                    Vector3 flow = pose.MultiplyVector(ahead - local);
+                    rotation = -Mathf.Atan2(Vector3.Dot(flow, viewUp), Vector3.Dot(flow, viewRight)) * Mathf.Rad2Deg;
+                    aspect = WindStreakAspect;
+                    halfBillboard = Mathf.Sqrt(1 + aspect * aspect) * .5f;
+                    opacity *= tint.a;
+                }
                 else
                 {
                     BodyParticle(style, index, seconds, phase, angle, out local, out size);
@@ -230,6 +251,13 @@ namespace ElementalLegion.Client.Legion
                 }
 
                 Vector3 offset = pose.MultiplyVector(local);
+                if (live && style == 3)
+                {
+                    // 연기 시차 층: 뒤 뭉게는 시선 반대쪽, 앞 가닥은 카메라 쪽으로 민다.
+                    // 반경 맞춤(fit) 전에 더해 시차 이동도 할당 반경 안에 남는다.
+                    float depth = tint.r > .75f ? 0 : tint.r > .25f ? SmokeBackDepth : SmokeFrontDepth;
+                    offset += Vector3.Cross(viewRight, viewUp) * depth;
+                }
                 size *= particleScale;
                 if (hasTrail && index >= tailStart)
                 {
@@ -271,6 +299,62 @@ namespace ElementalLegion.Client.Legion
             }
         }
 
+        // Phase 3 rev3 바람 레이어 3(다층 먼지): 기존 바람 입자 풀(새 오브젝트·드로우콜 없음, bodyParticleCount 안)을
+        // 높이·반경 3층으로 나눠 코어 깔때기와 바깥 나선 띠를 입체로 감싼다. 정점색은 입자 셰이더의 광점 색에 곱해진다.
+        //  0 하단 흡입 먼지 고리: 깔때기 꼭지 둘레(y ≈ -.40)에서 안쪽으로 빨려 들며 빠르게 돈다.
+        //  1 중단 나선 수증기·먼지: 코어 바깥(반경 = 높이에 따라 .24 → .54)을 반시계로 감아 오른다.
+        //  2 상단 미세 파편: 깔때기 입구 높이(y ≈ .30~.50)에서 바깥으로 흩날린다(저채도 민트).
+        //  3·4 rev6 바깥 감김 수증기: 베일 띠 바깥(반경 .40 → .56)을 띠와 같은 반시계로 감아 오르는 넓은 줄기. 오너 피드백
+        //      "바깥이 빈약하다"에 따라 입자 수를 12 → 20으로 늘리고 늘어난 8개를 모두 여기에 쓴다(0~2층은 4개씩 그대로).
+        // rev4 바람 먼지 줄기의 길이/폭 비. 크기(폭)는 rev3 광점의 약 절반이고 길이는 약 1.6배다.
+        private const float WindStreakAspect = 3.4f;
+        // rev7 바깥 입자 가속(rad/s): 0·1·3·4층에 더해 띠·베일과 함께 빨라진다(순 회전 3층·4층 4.17 → 4.77rad/s).
+        // 2층(상단 유출 파편)은 실제 태풍 윗면처럼 느리게 바깥으로 흩어지도록 그대로 둔다.
+        private const float WindDustExtraSpin = .6f;
+        // rev7 하단 흡입 고리의 각운동량 보존(ω ∝ 1/r²): 반경 .36 → .20으로 빨려 들수록 빨라진다.
+        // 수명 동안 감는 총각 3rad(rev6 2.4rad)를 맞추는 계수 = 3 / ((1/.20 - 1/.36) / .16).
+        private const float WindInflowSwirl = .216f;
+
+        private static void WindDustParticle(int index, float age, float angle, float seconds, out Vector3 offset,
+            out float size, out Color tint)
+        {
+            float variance = Mathf.Sin(index * GoldenAngle);
+            float radius, height;
+            switch (index % 5)
+            {
+                case 0:
+                    radius = .36f - .16f * age;
+                    angle += seconds * (1.1f + WindDustExtraSpin) + WindInflowSwirl * (1 / radius - 1 / .36f) / .16f;
+                    height = -.40f + .10f * age + .03f * variance;
+                    size = .042f + .014f * Mathf.Sin(age * Mathf.PI);
+                    tint = new Color(.80f, .84f, .82f, .85f);
+                    break;
+                case 1:
+                    angle += age * Mathf.PI * 2.2f + seconds * WindDustExtraSpin;
+                    height = -.18f + .55f * age;
+                    radius = .24f + .30f * Mathf.Clamp01((height - WindBottom) / (WindTop - WindBottom)) + .03f * variance;
+                    size = .040f + .016f * Mathf.Sin(age * Mathf.PI);
+                    tint = new Color(.90f, .95f, .97f, 1f);
+                    break;
+                case 3:
+                case 4:
+                    angle += age * Mathf.PI * 1.6f + (index % 5 - 3) * Mathf.PI + seconds * WindDustExtraSpin;
+                    height = -.24f + .70f * age + .03f * variance;
+                    radius = .40f + .16f * Mathf.Clamp01((height - WindBottom) / (WindTop - WindBottom)) + .02f * variance;
+                    size = .055f + .02f * Mathf.Sin(age * Mathf.PI);
+                    tint = new Color(.86f, .95f, .95f, .8f);
+                    break;
+                default:
+                    angle += age * 1.2f - seconds * .4f;
+                    height = .30f + .16f * age + .04f * variance;
+                    radius = .40f + .24f * age;
+                    size = .026f + .010f * (1 - age);
+                    tint = new Color(.66f, .90f, .82f, .9f * (1 - .4f * age));
+                    break;
+            }
+            offset = new Vector3(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);
+        }
+
         private static void ReactLiveParticle(int style, float age, Vector4 action, ref Vector3 local,
             ref float size, ref float opacity, ref Color tint)
         {
@@ -303,24 +387,56 @@ namespace ElementalLegion.Client.Legion
             // 주 몸체 셰이더는 정점 색으로 잔불 여부, 열과 입자별 밝기를 받는다.
             if (style == 1)
             {
-                bool ember = index % 5 == 4;
-                radius = ember ? .17f + .21f * age : .08f + .14f * age;
-                height = ember ? .06f + age * 1.02f : -.28f + age * .87f;
-                size = ember ? .085f + variance * .025f : (1.08f - age * .64f) * (1 + .18f * variance);
-                rotation = variance * (ember ? 26 : 10) + Mathf.Sin(angle * 1.2f) * 9;
-                tint = new Color(ember ? 1 : 0, 1 - age * .58f, .69f + variance * .27f, ember ? .88f : 1);
+                // 정점색 R: 0 불꽃 판 / .5 심지 아래 연료 그을음(#2A0E05) / 1 위로 흩어지는 불씨.
+                bool soot = index % 8 == 0;
+                bool ember = !soot && index % 4 == 2;
+                if (soot)
+                {
+                    // 심지 아래에 낮게 깔린 어두운 연료 그을음. 천천히 피어올라 불꽃 밑동을 가린다.
+                    angle += index * GoldenAngle;
+                    radius = .05f + .06f * age;
+                    height = -.38f + age * .22f;
+                    size = (.62f + age * .30f) * (1 + .12f * variance);
+                    rotation = variance * 30 + angle * 12;
+                    tint = new Color(.5f, 1 - age * .5f, .7f, .9f);
+                }
+                else if (ember)
+                {
+                    // 불씨: 바깥으로 흩어지며 날아오른다(Phase 3: 6개로 늘리고 반경 .38 → .47로 더 넓게 흩는다).
+                    angle += index * GoldenAngle;
+                    radius = .15f + .32f * age;
+                    height = .04f + age * 1.1f;
+                    size = .075f + variance * .025f;
+                    rotation = variance * 26 + Mathf.Sin(angle * 1.2f) * 9;
+                    tint = new Color(1, 1 - age * .58f, .69f + variance * .27f, .88f * (1 - .5f * age));
+                }
+                else
+                {
+                    // 비대칭 혀 3갈래: 같은 뿌리에서 올라가며 각자 방위로 벌어지고 높이가 다르다.
+                    int tongue = index % 3;
+                    angle += FlameTongueAzimuth[tongue] + .25f * variance;
+                    radius = .04f + FlameTongueLean[tongue] * (.4f + 1.6f * age);
+                    height = (-.28f + age * .87f) * FlameTongueHeight[tongue];
+                    size = (1.08f - age * .64f) * (1 + .18f * variance) * (1 - .1f * tongue);
+                    rotation = variance * 10 + Mathf.Sin(angle * 1.2f) * 9;
+                    tint = new Color(0, 1 - age * .58f, .69f + variance * .27f, 1);
+                }
             }
             else
             {
-                bool billow = index % 3 == 0;
-                // 겹마다 반대로 돌고 숨 쉬듯 부풀어 뭉게뭉게 피어오른다.
-                angle += age * (2.9f + variance * 1.6f) * (billow ? -.8f : 1);
-                radius = smokeWisp ? .12f + age * .31f : billow ? .18f + age * .24f : .10f + age * .26f;
+                bool billow = !smokeWisp && index % 3 == 0;
+                // 겹마다 반대로 돌고 숨 쉬듯 부풀어 뭉게뭉게 피어오른다. 시차 층마다 속도가 다르다(Phase 3):
+                // 뒤 Cloud02 뭉게는 크고 느리게, 가운데 층은 기존 속도, 앞 가닥은 빠르게 오른다.
+                angle += age * (2.9f + variance * 1.6f) * (billow ? -.5f : smokeWisp ? 1.3f : 1);
+                // 뒤 뭉게는 둘레(.26~.46m)에서 혹처럼 부풀어 둥근 원판이 아닌 울퉁불퉁한 덩어리 윤곽을 만들고, 그늘져 어둡다.
+                radius = smokeWisp ? .12f + age * .31f : billow ? .26f + age * .20f : .10f + age * .26f;
                 radius *= 1 + .12f * Mathf.Sin(angle * 2 + index);
-                height = (smokeWisp ? .12f + age * .65f : -.27f + age * .57f) + variance * .10f;
-                size = (smokeWisp ? .25f + age * .35f : billow ? .48f + age * .50f : .36f + age * .42f) * (1 + variance * .17f);
-                rotation = angle * Mathf.Rad2Deg * (billow ? .7f : 1) + variance * 21;
-                tint = new Color(1, 1, smokeWisp ? .88f : .60f + variance * .33f, smokeWisp ? .70f : 1 - age * .16f);
+                height = (smokeWisp ? .12f + age * .70f : billow ? -.22f + age * .40f : -.27f + age * .57f) + variance * .10f;
+                size = (smokeWisp ? .25f + age * .35f : billow ? .50f + age * .48f : .36f + age * .42f) * (1 + variance * .17f);
+                rotation = angle * Mathf.Rad2Deg * (billow ? .5f : 1) + variance * 21;
+                float layer = billow ? SmokeBackLayer : smokeWisp ? SmokeFrontLayer : SmokeMidLayer;
+                float shade = smokeWisp ? .95f : billow ? .40f + variance * .15f : .60f + variance * .33f;
+                tint = new Color(layer, 1, shade, smokeWisp ? .70f : 1 - age * .16f);
             }
             offset = new Vector3(Mathf.Cos(angle) * radius, height, Mathf.Sin(angle) * radius);
         }

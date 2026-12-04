@@ -53,7 +53,7 @@ Material:
     - _DepthWrite: 0
     - _Distortion: 0.008
     - _Element: 2
-    - _EmissionStrength: 1.1
+    - _EmissionStrength: 2
     - _Flow: 1
     - _FoamStrength: 0
     - _Metallic: 0
@@ -71,7 +71,7 @@ Material:
     - _SurfaceScale: 1.4
     - _Transmission: 0
     m_Colors:
-    - _BaseColor: {r: 0.52, g: 0.84, b: 1, a: 1}
-    - _SecondColor: {r: 0.94, g: 0.98, b: 1, a: 1}
+    - _BaseColor: {r: 0.851, g: 0.902, b: 0.918, a: 1}
+    - _SecondColor: {r: 0.659, g: 0.902, b: 0.824, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

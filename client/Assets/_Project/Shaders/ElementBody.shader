@@ -11,6 +11,8 @@ Shader "ElementalLegion/ElementBody"
         _SurfaceTex("실제 표면 색",2D)="white"{}
         [Normal] _NormalMap("실제 표면 노멀",2D)="bump"{}
         _RoughnessTex("실제 표면 거칠기",2D)="white"{}
+        _EarthSideTex("대지 옆면 흙 단면 색",2D)="grey"{}
+        [Normal] _EarthSideNormal("대지 옆면 흙 단면 노멀",2D)="bump"{}
         _SurfaceScale("표면 반복 배율",Range(.2,12))=2
         _SurfaceExposure("암석·이끼 지도 밝기 배율",Range(.5,3))=1
         _SurfaceSaturation("표면 지도의 채도",Range(0,1))=1
@@ -39,10 +41,12 @@ Shader "ElementalLegion/ElementBody"
         _IceBrightness("사실풍 얼음 몸체 밝기(부피 산란)",Range(0,6))=1
         _IceWhiteness("사실풍 얼음 색의 흰 정도",Range(0,1))=0
         _IceLightGain("사실풍 얼음의 주광 반응 배율",Range(0,12))=1
+        _IceBurstGlint("사실풍 얼음의 빅뱅 역광 패싯 반짝임 배율",Range(0,4))=1
         _WaterLensDepth("물방울 렌즈 뒤 배경 거리(반지름 배수)",Range(.5,12))=3
         _BacklightAlbedoMix("역광에 원소 색을 섞는 비율",Range(0,1))=0
         _CrystalSigma("결정 파장별 흡수 계수 (RGB, 0이면 주 색에서 계산)",Vector)=(0,0,0,0)
         _LensStrength("중력 렌즈 배경 왜곡 세기(0이면 끔)",Range(0,1.5))=1
+        _TriplanarScale("대지 트라이플래너 반복(x 매크로 균열·지층 결, y 근접 마이크로 입자, 1m당)",Vector)=(1.4,5.5,0,0)
     }
     SubShader
     {
@@ -87,6 +91,8 @@ Shader "ElementalLegion/ElementBody"
             TEXTURE2D(_SurfaceTex); SAMPLER(sampler_SurfaceTex);
             TEXTURE2D(_NormalMap); SAMPLER(sampler_NormalMap);
             TEXTURE2D(_RoughnessTex); SAMPLER(sampler_RoughnessTex);
+            TEXTURE2D(_EarthSideTex); SAMPLER(sampler_EarthSideTex);
+            TEXTURE2D(_EarthSideNormal); SAMPLER(sampler_EarthSideNormal);
             TEXTURECUBE(_ReflectionCube);SAMPLER(sampler_ReflectionCube);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor, _SecondColor, _NoiseTex_ST, _SurfaceTex_ST;
@@ -98,13 +104,14 @@ Shader "ElementalLegion/ElementBody"
                 float _ReflectionStrength,_ReflectionMipCount;
                 float _OwnershipTint, _BodyRealism;
                 float _KeyLightGain;
-                float _IceBrightness,_IceWhiteness,_IceLightGain;
+                float _IceBrightness,_IceWhiteness,_IceLightGain,_IceBurstGlint;
                 float _WaterLensDepth;
                 float _DeformationStrength,_FoamStrength;
                 float4 _GroundContactBand;
                 float _BacklightAlbedoMix;
                 float4 _CrystalSigma;
                 float _LensStrength;
+                float4 _TriplanarScale;
             CBUFFER_END
             UNITY_INSTANCING_BUFFER_START(UnitBodyActions)
                 UNITY_DEFINE_INSTANCED_PROP(float4, _UnitBodyAction)
@@ -148,21 +155,32 @@ Shader "ElementalLegion/ElementBody"
             // 전투 줌에서 가는 리본·관이 1px 아래로 가늘어져 점으로 끊기지 않게 지키는 최소 화면 반폭(px). 표현값이다.
             static const float LightRibbonMinPixels=.9;
             static const float DarkFilamentMinPixels=1.8;
+            // 자기장(rev3): 가는 자력선 관(.025m)이 최소·전투 줌에서 1px 아래로 끊기지 않게 지키는 최소 화면 반경(px)과 기본 자기축 기울기(rad, 32°).
+            static const float MagnetTubeMinPixels=.85;
+            static const float MagnetAxisTilt=.5585;
+            // Phase 3 rev7 바람 바깥 공전 배율(오너: 겉이 더 빠르게). 물체 공간 1.196rad/s(rev6) → 띠 3.11·베일 2.63rad/s.
+            // 대기 중 몸체 yaw(spinSpeed 24°/s = .419rad/s)가 반대 방향이라 화면 속 순 회전은 띠 .78 → 2.69, 베일 .78 → 2.21rad/s.
+            // 베일이 띠보다 느린 것은 실제 소용돌이의 차등 회전(최대풍 반경 바깥은 바깥일수록 각속도가 작다)이다.
+            // 띠·베일 6줄(60° 근사 대칭)이 역회전으로 보이려면 프레임당 30° 이상이어야 해 약 5fps 아래에서만 생긴다.
+            static const float WindBandSpin=2.6;
+            static const float WindVeilSpin=2.2;
             // 무중력 물방울의 표면장력 진동(Rayleigh 1879, Lamb 1932): 구면조화 l=2(타원↔구)·l=3(배 모양) 모드의 반지름 변위.
             // 고유진동수 ω_l ∝ sqrt(l(l-1)(l+2)) → ω3/ω2≈1.94, 점성 감쇠 시간 τ_l ∝ 1/((l-1)(2l+1)) → τ3/τ2≈0.36.
             // CPU가 지수로 잦아들게 하는 피격 강도를 세제곱(≈τ2/τ3 제곱)해 l=3 모드가 l=2보다 빨리 감쇠한다.
             float WaterDropletOscillation(float3 d,float t,float3 action)
             {
                 float hit=action.y;
-                float amp2=.032+.030*hit+.018*action.x+.012*action.z;
-                float amp3=.030*hit*hit*hit;
+                // Phase 3 rev3: 기본 진폭을 약 1.9배(.032 → .062, 슬로싱 .011 → .024)로 키우고 l=3 모드에도 상시 진폭 .012를 줘
+                // 방울 외곽 실루엣이 무중력 액체처럼 출렁인다. 합계 ≤ 약 .15m라 아래 .18m 상한 안이다.
+                float amp2=.062+.030*hit+.018*action.x+.012*action.z;
+                float amp3=.012+.030*hit*hit*hit;
                 float w2=t*10.05;   // 약 1.6Hz
                 float w3=w2*1.94;
                 float y20=1.5*d.y*d.y-.5, y22=d.x*d.x-d.z*d.z;
                 float y30=d.y*(2.5*d.y*d.y-1.5), y31=d.x*(5*d.y*d.y-1)*.5;
                 // 공중에서 액체가 느리게 넘실거리는 다축 파동. 진동 모드보다 느려 형태가 흐르듯 바뀐다.
                 float slosh=sin(dot(d,float3(2.6,1.7,-1.1))+t*2.3)+sin(dot(d,float3(-1.4,2.2,2.5))-t*1.7);
-                return amp2*(y20*cos(w2)+.6*y22*sin(w2*.93+1.3))+amp3*(y30*cos(w3+.7)+.7*y31*sin(w3*1.07))+.011*slosh;
+                return amp2*(y20*cos(w2)+.6*y22*sin(w2*.93+1.3))+amp3*(y30*cos(w3+.7)+.7*y31*sin(w3*1.07))+.024*slosh;
             }
             // 번개 방전: 초당 재방전 횟수(_Flow 배율 전)와 잔광 감쇠율. 새 방전은 뿌리에서 끝으로 번진다.
             static const float LightningStrikeRate=6.0;
@@ -272,11 +290,20 @@ Shader "ElementalLegion/ElementBody"
                 }
                 else if(_Element==12 && _BodyRealism>0 && input.color.r>.5)
                 {
-                    // 자력선 관: 0.01m 미세 요동, 공격 때 바깥(수평 반경)으로 부풀어 오른다.
+                    // 자력선 관(Phase 3 rev2): N→S(τ = UV.x 증가)로 흐르는 알펜 파동 횡진동 + 가닥별 비동기 호흡 팽창.
+                    // 장선은 자오면에 있으므로 방위 방향 변위가 장선에 수직인 횡파다. 양 끝(극, 코어 표면)은 sin(πτ)로 고정한다.
+                    // 진폭: 횡파 최대 .042 + 호흡 .016 ≈ .055m(아래 .18m 상한 안). 공격 때 바깥(수평 반경)으로 부풀어 오른다.
                     float clock=_Time.y*_Flow+unitPhase;
+                    float g=input.color.g;
+                    float tau=saturate(input.uv.x);
+                    float anchor=sin(3.14159*tau);
                     float2 outward=p.xz/max(length(p.xz),.02);
-                    displacement=float3(outward.x,0,outward.y)*(.01*sin(clock*2.3+input.uv.x*9+phase)+.06*output.action.x*length(p.xz))
-                        +float3(0,.006*sin(clock*1.9+phase),0);
+                    float wave=tau*9.0-clock*5.2+g*6.283;
+                    float alfven=(.032+.010*sin(clock*1.3+g*11.0))*sin(wave);
+                    float breathe=.016*sin(clock*1.7+g*9.4);
+                    displacement=float3(-outward.y,0,outward.x)*alfven*anchor
+                        +float3(outward.x,0,outward.y)*(breathe*anchor+.06*output.action.x*length(p.xz))
+                        +float3(0,.010*sin(wave*.5+g*4.0)*anchor,0);
                 }
                 else if(_Element==7 && _BodyRealism>0 && input.color.r>.8 && input.color.r<.9)
                     // 궤도 리본: 공격 때 광구에서 더 바깥으로 풀려 나간다.
@@ -292,16 +319,28 @@ Shader "ElementalLegion/ElementBody"
                 float4 tangentOS=input.tangentOS;
                 if(_Element==12)
                 {
-                    // 자기장: 자기축(물체 y) 둘레로 ±12° 천천히 흔들고, 카메라 반대쪽으로 50° 눕힌 뒤 아래 시선 고정을 받는다.
-                    // 전장 카메라(62.5° 내려다봄)에서도 좌우 쌍극자 고리가 늘 옆모습(사과 모양)으로 보이고 N·S 극관이 위아래 가장자리에 온다.
-                    // 한 바퀴 돌리면 좌우 고리가 시선과 나란해져 세로 막대로 접히므로 흔들림만 준다(Phase 2 폴리시).
-                    float sine,cosine;sincos(.21*sin(_Time.y*_Flow*.45+unitPhase),sine,cosine);
+                    // 자기장(Phase 3 rev3 360° 케이지): 카메라 방향 고정 없이 실제 3D 공간에서 자전·세차한다.
+                    // (1) 자기축(물체 y) 둘레 연속 자전 .35rad/s: 자력선 관이 방위 360°에 고르게 있어 돌아도 실루엣이 평면으로 접히지 않는다.
+                    // (2) 3D 원추 세차: 수평 회전축 (cos φ, 0, sin φ)이 φ = .7·시계로 돌고 반각 11°(장동 ±4°, 2.3rad/s)만큼 기운다.
+                    // (3) 기본 자기축 기울기 32°: N극을 세계 +z(전장 카메라 반대쪽)로 눕혀 62.5° 전장 시점에서 N 극관은 위,
+                    //     S 극관은 앞 아래 가장자리에 함께 보인다. 세계 방향 기준이라 유닛 회전·이동 방향과 무관하고,
+                    //     카메라를 돌리면(yaw) 케이지의 다른 옆모습이 깊이 가림과 함께 보인다.
+                    float sine,cosine;
+                    float precessClock=_Time.y*_Flow+unitPhase;
+                    sincos(precessClock*.35,sine,cosine);
                     float2x2 spin=float2x2(cosine,-sine,sine,cosine);
                     p.xz=mul(spin,p.xz);normalOS.xz=mul(spin,normalOS.xz);tangentOS.xz=mul(spin,tangentOS.xz);
-                    const float2x2 tilt=float2x2(.6428,-.7660,.7660,.6428);   // (y,z) → +z(카메라 반대) 쪽으로 50°
-                    p.yz=mul(tilt,p.yz);normalOS.yz=mul(tilt,normalOS.yz);tangentOS.yz=mul(tilt,tangentOS.yz);
+                    float3 precessAxis=float3(cos(precessClock*.7),0,sin(precessClock*.7));
+                    sincos(.19+.07*sin(precessClock*2.3+1.1),sine,cosine);
+                    p=RotateAxis(p,precessAxis,sine,cosine);normalOS=RotateAxis(normalOS,precessAxis,sine,cosine);
+                    tangentOS.xyz=RotateAxis(tangentOS.xyz,precessAxis,sine,cosine);
+                    float3 away=TransformWorldToObjectDir(float3(0,0,1));
+                    float3 tiltAxis=SafeNormalize(cross(float3(0,1,0),float3(away.x,0,away.z)));
+                    sincos(MagnetAxisTilt,sine,cosine);
+                    p=RotateAxis(p,tiltAxis,sine,cosine);normalOS=RotateAxis(normalOS,tiltAxis,sine,cosine);
+                    tangentOS.xyz=RotateAxis(tangentOS.xyz,tiltAxis,sine,cosine);
                 }
-                if(_Element==11 || _Element==12)
+                if(_Element==11)
                 {
                     // 중력: 원반 기울기와 렌즈 호는 카메라 쪽(물체 -z)에서 본 모습으로 구웠다.
                     // 물체 y축으로 돌려 -z가 항상 카메라 쪽 수평 방향을 향하게 한다(유닛 회전과 무관).
@@ -331,11 +370,13 @@ Shader "ElementalLegion/ElementBody"
                     float sine,cosine;sincos(clock*.35*(1+.4*g)+g*6.283,sine,cosine);
                     float2x2 orbit=float2x2(cosine,-sine,sine,cosine);
                     float3 moved=pivot;moved.xz=mul(orbit,pivot.xz);
-                    moved.y+=.025*sin(clock*1.7+g*9.1);
+                    // rev3: 주 방울의 l=2 진동(10.05rad/s)에 맞춰 공전 반경이 탄력 있게 숨 쉬고 위아래로 더 크게 떠오른다.
+                    moved.xz*=1+.07*cos(clock*10.05+g*2.1);
+                    moved.y+=.040*sin(clock*1.7+g*9.1);
                     moved.z-=.07*output.action.z;
                     float3 offset=p-pivot;offset.xz=mul(orbit,offset.xz);
-                    // 방울 자체도 표면장력으로 조금 출렁인다.
-                    offset*=1+.06*sin(clock*5.1+g*12.7)*float3(1,-1,1);
+                    // 방울 자체도 표면장력으로 출렁인다(같은 진동수의 탄성 찌그러짐 ±11%).
+                    offset*=1+.11*sin(clock*10.05+g*12.7)*float3(1,-1,1);
                     p=moved+offset;normalOS.xz=mul(orbit,normalOS.xz);tangentOS.xz=mul(orbit,tangentOS.xz);
                     satellitePivot=moved;
                 }
@@ -345,7 +386,17 @@ Shader "ElementalLegion/ElementBody"
                     float h=saturate(input.uv2.x);
                     float clock=_Time.y*_Flow;
                     float amount=_BodyRealism*_DeformationStrength;
-                    float sine,cosine;sincos(.14*h*sin(clock*1.7+unitPhase-h*2)*amount,sine,cosine);
+                    float sine,cosine;
+                    if(input.uv2.y>.25)
+                    {
+                        // Phase 3: 끊긴 나선 호마다 축 둘레로 강체 공전한다. UV3.y(호 평균 높이)로 속도를 정해 아래 호는 빠르고
+                        // 위 호는 느리다. 한 호 안에서는 속도가 같아 시간이 지나도 호가 비틀려 늘어나지 않는다.
+                        // rev7: 띠(층 1)·베일(층 .5)을 바깥 공전 배율만큼 빠르게 돌린다. 코어 깔때기(층 0)는 이 분기 밖이라 그대로다.
+                        sincos(lerp(1.4,.55,saturate(input.uv3.y))*(input.uv2.y>.75?WindBandSpin:WindVeilSpin)*clock+unitPhase,sine,cosine);
+                        float2x2 orbit=float2x2(cosine,-sine,sine,cosine);
+                        p.xz=mul(orbit,p.xz);normalOS.xz=mul(orbit,normalOS.xz);tangentOS.xz=mul(orbit,tangentOS.xz);
+                    }
+                    sincos(.14*h*sin(clock*1.7+unitPhase-h*2)*amount,sine,cosine);
                     float2x2 twist=float2x2(cosine,-sine,sine,cosine);
                     p.xz=mul(twist,p.xz);normalOS.xz=mul(twist,normalOS.xz);tangentOS.xz=mul(twist,tangentOS.xz);
                     p.xz+=.04*h*h*amount*float2(sin(clock*2.3+unitPhase-h*4),cos(clock*1.9+unitPhase-h*4));
@@ -404,8 +455,10 @@ Shader "ElementalLegion/ElementBody"
                     if(reach>.01 && bend>0)
                     {
                         float3 axis=cross(float3(0,1,0),float3(outward.x,0,outward.y)/reach);
-                        // 원점 중심 회전이라 반지름은 늘지 않는다. 공격·피격 때만 조금 더 크게 여닫는다.
-                        float angle=(.045+.015*max(output.action.x,output.action.y))*bend*sin(_Time.y*_Flow*1.9+phase);
+                        // 원점 중심 회전이라 반지름은 늘지 않는다. 공격 때는 꽃잎이 바깥으로 활짝 젖혀졌다 닫힌다(Phase 3: 전투 줌에서도
+                        // 읽히도록 최대 .5rad). 잎(COLOR.r < .35)은 그 절반만 따라 연다.
+                        float open=.5*output.action.x*(input.color.r<.35?.5:1);
+                        float angle=((.045+.015*max(output.action.x,output.action.y))*sin(_Time.y*_Flow*1.9+phase)+open)*bend;
                         float sine,cosine;sincos(angle,sine,cosine);
                         p=RotateAxis(p,axis,sine,cosine)+axis*(.006*bend*sin(_Time.y*_Flow*1.3+phase*2));
                         normalOS=RotateAxis(normalOS,axis,sine,cosine);
@@ -443,6 +496,13 @@ Shader "ElementalLegion/ElementBody"
                     // 1.65배는 가닥 사이 틈이 메워져 꽉 찬 고리로 뭉쳤다. 밝기·알파 보정(1.65배)은 픽셀 단계가 맡는다.
                     float minimumPixels=DarkFilamentMinPixels*lerp(1.3,1.0,saturate(_LegionElementDetail));
                     output.world+=TransformObjectToWorldDir(normalOS)*max(0,minimumPixels/pixelsPerMeter-input.uv3.y*objectScale);
+                }
+                if(_Element==12 && _BodyRealism>0 && input.color.r>.5)
+                {
+                    // 자력선 관: UV3.y의 관 반경이 화면에서 최소 반경보다 가늘면 법선 방향으로 부풀린다(암흑물질 필라멘트와 같은 방식).
+                    float4 centerCS=TransformWorldToHClip(originWS);
+                    float pixelsPerMeter=_ScreenParams.y*.5*abs(UNITY_MATRIX_P[1][1])/max(centerCS.w,1e-3);
+                    output.world+=TransformObjectToWorldDir(normalOS)*max(0,MagnetTubeMinPixels/pixelsPerMeter-input.uv3.y*objectScale);
                 }
                 bool corona=_Element==7 && input.color.r>.9;
                 if(corona)

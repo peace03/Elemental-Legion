@@ -37,11 +37,11 @@ Material:
     m_Floats:
     - _BodyRealism: 1
     - _Density: 2.08
-    - _DstBlend: 1
+    - _DstBlend: 10
     - _Element: 1
     - _EmissionStrength: 1.55
     - _SoftDepth: 0.24
-    - _SrcBlend: 5
+    - _SrcBlend: 1
     m_Colors:
     - _BaseColor: {r: 1, g: 0.14, b: 0.012, a: 1}
     - _BodySheet: {r: 1, g: 1, b: 0, a: 0}

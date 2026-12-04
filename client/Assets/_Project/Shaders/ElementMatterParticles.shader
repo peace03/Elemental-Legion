@@ -3,6 +3,8 @@ Shader "ElementalLegion/ElementMatterParticles"
     Properties
     {
         _BaseMap("원본 플립북",2D)="white"{}
+        _BaseMap2("연기 뒤 시차 층 플립북(Cloud02)",2D)="white"{}
+        _BaseMap3("연기 앞 가닥 층 플립북(WispySmoke03b)",2D)="white"{}
         [Normal] _NormalMap("연기 플립북 노멀",2D)="bump"{}
         [HDR] _BaseColor("저온·그늘 색",Color)=(1,.17,.015,1)
         [HDR] _SecondColor("고온·산란 색",Color)=(1,.86,.36,1)
@@ -39,10 +41,11 @@ Shader "ElementalLegion/ElementMatterParticles"
             #include "LegionBurstBacklight.hlsl"
             float _LegionElementDetail;
             TEXTURE2D(_BaseMap);SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_BaseMap2);TEXTURE2D(_BaseMap3);
             TEXTURE2D(_NormalMap);SAMPLER(sampler_NormalMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseColor,_SecondColor,_BodySheet,_BaseMap_TexelSize;
-                float _Element,_EmissionStrength,_Density,_SoftDepth,_BodyRealism,_DstBlend;
+                float _Element,_EmissionStrength,_Density,_SoftDepth,_BodyRealism,_DstBlend,_SrcBlend;
             CBUFFER_END
             struct Attributes
             {
@@ -82,14 +85,40 @@ Shader "ElementalLegion/ElementMatterParticles"
                 return output;
             }
 
+            // 채널 비율을 지킨 HDR 상한(ElementBodyRealism.hlsl과 같은 식). 불 심지는 광원 계층 6.0을 넘지 않는다.
+            float3 ClampHuePreserving(float3 c,float limit)
+            {
+                float peak=max(c.r,max(c.g,c.b));
+                return peak>limit?c*(limit/peak):c;
+            }
+
+            // 연기 시차 층(Phase 3): 정점색 R .5 뒤 Cloud02 뭉게 / 1 가운데 WispySmoke03 / 0 앞 WispySmoke03b 가닥.
+            // 선형 색 공간에서는 입자 정점색이 sRGB → 선형으로 바뀌어 .5가 약 .21로 들어온다. 경계를 .1/.75로 둬 두 경우 모두 같은 층을 고른다.
+            // 한 입자 안에서는 층이 같아 분기가 갈라지지 않는다. 미분은 분기 밖에서 구해 넘긴다.
+            float4 SampleSmokeSheet(float2 uv,float layer)
+            {
+                float2 dx=ddx(uv),dy=ddy(uv);
+                [branch] if(layer<.1)return SAMPLE_TEXTURE2D_GRAD(_BaseMap3,sampler_BaseMap,uv,dx,dy);
+                [branch] if(layer<.75)return SAMPLE_TEXTURE2D_GRAD(_BaseMap2,sampler_BaseMap,uv,dx,dy);
+                return SAMPLE_TEXTURE2D_GRAD(_BaseMap,sampler_BaseMap,uv,dx,dy);
+            }
+
             float2 FlowingFrameUV(float2 uv,float2 cellUV,float2 flow)
             {
                 float2 inset=_BaseMap_TexelSize.xy*_BodySheet.xy*.5;
                 return (floor(uv*_BodySheet.xy)+clamp(cellUV+flow,inset,1-inset))/_BodySheet.xy;
             }
 
-            float4 FlameBody(float density, float coverage, float2 cellUV, half4 particle, bool ember)
+            float4 FlameBody(float density, float coverage, float2 cellUV, half4 particle, bool ember, bool soot)
             {
+                if (soot)
+                {
+                    // 심지 아래 연료 그을음 #2A0E05(선형 .023, .0044, .0015): 플립북 밀도 모양으로 빛을 가리는 어두운 층.
+                    // 가장자리만 저온 불빛이 약하게 스민다. 미리 곱한 알파 블렌딩이라 알파가 배경을 가린다.
+                    float sheet = sqrt(saturate(density));
+                    float a = coverage * (1 - exp2(-sheet * _Density * 1.6)) * .85;
+                    return float4(float3(.023, .0044, .0015) + _BaseColor.rgb * .06 * sheet * (1 - sheet), a);
+                }
                 if (ember)
                 {
                     float radius = length((cellUV - .5) * float2(2.4, 1.9));
@@ -104,7 +133,8 @@ Shader "ElementalLegion/ElementMatterParticles"
                 float sheet = sqrt(saturate(density));
                 float heat = smoothstep(.22, .98, sheet * (.78 + root * .47));
                 float3 flame = lerp(_BaseColor.rgb, _SecondColor.rgb, heat * heat);
-                float alpha = coverage * (1 - exp2(-sheet * _Density * 1.35));
+                // 미리 곱한 알파(가산)에서는 sqrt로 부푼 옅은 바탕이 여러 판에 쌓여 사각 윤곽이 드러난다. 아주 옅은 밀도는 잘라 낸다.
+                float alpha = coverage * (1 - exp2(-sheet * _Density * 1.35)) * smoothstep(.02, .10, density);
                 return float4(flame * _EmissionStrength * particle.b * (.60 + .58 * heat), alpha);
             }
 
@@ -146,7 +176,10 @@ Shader "ElementalLegion/ElementMatterParticles"
                 smoke += _SecondColor.rgb * rim * (.45 + .55 * forward);
                 float2 q = (cellUV - .5) * 2;
                 float3 radialWS = normalize(g.tbn[2] * .6 + g.tbn[0] * q.x + g.tbn[1] * q.y);
-                smoke += LegionBurstBacklight(g.world, radialWS, g.viewWS) * max(outerLayer, rim) * .9;
+                // 역광 은테는 저채도 회백으로만 은은하게(Phase 3): 시안 역광의 채도를 75% 빼고 세기를 낮춘다. 발광은 0이다.
+                float3 backlight = LegionBurstBacklight(g.world, radialWS, g.viewWS);
+                backlight = lerp(dot(backlight, float3(.2126, .7152, .0722)).xxx, backlight, .25);
+                smoke += backlight * max(outerLayer, rim) * .6;
                 smoke *= lerp(.75, 1, particle.b) * lerp(.85, 1.12, g.lum);
                 return float4(smoke, coverage * (1 - transmission));
             }
@@ -156,7 +189,12 @@ Shader "ElementalLegion/ElementMatterParticles"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 bool body=_BodySheet.z>.5;
                 bool realisticBody = body && _BodyRealism > 0;
-                bool ember=body&&_Element==1&&input.color.r>.5;
+                bool ember=body&&_Element==1&&input.color.r>.75;
+                bool soot=body&&_Element==1&&input.color.r>.1&&input.color.r<=.75;
+                // 불 본체만 미리 곱한 알파(One, OneMinusSrcAlpha)를 쓴다: 불꽃은 가산, 그을음은 배경을 가린다.
+                bool premultiplied=_SrcBlend==1.0;
+                float occlusion=0;
+                float smokeLayer=body&&_Element==3&&_BodyRealism>0?input.color.r:1;
                 float2 uv=input.uv.xy;
                 float2 nextUV=input.uv.zw;
                 float2 cellUV=body?frac(uv*_BodySheet.xy):uv;
@@ -171,12 +209,12 @@ Shader "ElementalLegion/ElementMatterParticles"
                         float time=_Time.y*2.1+input.color.b*17;
                         flow=.026*float2(sin(cellUV.y*12+time),cos(cellUV.x*10-time));
                         uv=FlowingFrameUV(uv,cellUV,flow);
-                        frame=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
+                        frame=SampleSmokeSheet(uv,smokeLayer);
                         cur=frame.a;
                         if (_BodySheet.w>.5)
                         {
                             nextUV=FlowingFrameUV(input.uv.zw,frac(input.uv.zw*_BodySheet.xy),flow);
-                            frame=lerp(frame,SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,nextUV),input.fogAndBlend.y);
+                            frame=lerp(frame,SampleSmokeSheet(nextUV,smokeLayer),input.fogAndBlend.y);
                         }
                     }
                     else frame=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,uv);
@@ -207,9 +245,12 @@ Shader "ElementalLegion/ElementMatterParticles"
                     color*=body?input.color.b*(ember?1.25:.84):input.color.rgb;
                     if (realisticBody && _Element == 1)
                     {
-                        float4 flame = FlameBody(density, frame.a, cellUV, input.color, ember);
+                        float4 flame = FlameBody(density, frame.a, cellUV, input.color, ember, soot);
                         color = lerp(color, flame.rgb, _BodyRealism);
                         alpha = lerp(alpha, flame.a, _BodyRealism);
+                        // 불꽃 판은 아주 얇게만 가리고(밀도감), 불씨는 순수 가산이다.
+                        occlusion = soot ? 1 : ember ? 0 : .30;
+                        color = ClampHuePreserving(color, 6.0);
                     }
                     color=MixFogColor(color,half3(0,0,0),input.fogAndBlend.x);
                 }
@@ -250,9 +291,9 @@ Shader "ElementalLegion/ElementMatterParticles"
                             gi.d = cur;
                             [branch] if (_LegionElementDetail > .01)
                             {
-                                gi.d.y = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + float2(.04, 0))).a;
-                                gi.d.z = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + float2(0, .04))).a;
-                                gi.d.w = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, FlowingFrameUV(input.uv.xy, cellUV, flow + gi.sunTS.xy * .1)).a;
+                                gi.d.y = SampleSmokeSheet(FlowingFrameUV(input.uv.xy, cellUV, flow + float2(.04, 0)), smokeLayer).a;
+                                gi.d.z = SampleSmokeSheet(FlowingFrameUV(input.uv.xy, cellUV, flow + float2(0, .04)), smokeLayer).a;
+                                gi.d.w = SampleSmokeSheet(FlowingFrameUV(input.uv.xy, cellUV, flow + gi.sunTS.xy * .1), smokeLayer).a;
                             }
                             float4 gas = GasBody(gi, frame.a, cellUV, lit, back, sun.shadowAttenuation, input.color);
                             color = lerp(color, gas.rgb, _BodyRealism);
@@ -268,8 +309,10 @@ Shader "ElementalLegion/ElementMatterParticles"
                 }
                 // 가산 발광에는 산란색 대신 투과량만 적용합니다.
                 color *= 1.0 - input.travelDust.x;
-                color += _DstBlend == 1.0 ? 0.0 : MapTestDustScatter(input.travelDust);
-                return half4(color, saturate(alpha * input.color.a * soft));
+                color += _DstBlend == 1.0 || premultiplied ? 0.0 : MapTestDustScatter(input.travelDust);
+                float coverage = saturate(alpha * input.color.a * soft);
+                if (premultiplied) return half4(color * coverage, coverage * occlusion);
+                return half4(color, coverage);
             }
             ENDHLSL
         }

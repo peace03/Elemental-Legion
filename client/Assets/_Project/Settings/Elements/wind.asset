@@ -34,7 +34,7 @@ MonoBehaviour:
   attackRecoil: 0.18
   attackDuration: 0.22
   projectileSpeed: 24
-  bodyParticleCount: 7
+  bodyParticleCount: 20
   deformationPadding: 0.18
   movementStretch: 0.2
   particleTrailLength: 0.55

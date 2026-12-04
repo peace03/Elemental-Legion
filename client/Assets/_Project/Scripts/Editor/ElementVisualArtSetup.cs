@@ -83,6 +83,8 @@ namespace ElementalLegion.Client.Editor
                 if(style==2)serialized.FindProperty("unitBodyOverride").objectReferenceValue=ConfigureWindLiveBody();
                 ConfigurePhaseOneLiveBody(style);
                 ConfigurePhaseTwoLiveBody(style);
+                ConfigurePhaseThreeLiveBody(style);
+                SortDepthWritingLiveBody(profile.ElementId);
                 serialized.FindProperty("tint").colorValue = style switch
                 {
                     0 => new Color(.72f,.95f,1.1f), 1 => Color.white, 2 => new Color(.8f,.92f,1), 3 => new Color(.68f,.7f,.73f),
@@ -97,7 +99,7 @@ namespace ElementalLegion.Client.Editor
                 Set(serialized, "attackRecoil", .18f);
                 Set(serialized, "attackDuration", .22f);
                 Set(serialized, "projectileSpeed", style == 6 || style == 7 ? 32 : 24);
-                serialized.FindProperty("bodyParticleCount").intValue = style switch { 0 => 14, 1 or 3 => 24, 2 => 7, 6 or 9 => 12, 13 => 10, _ => 8 };
+                serialized.FindProperty("bodyParticleCount").intValue = style switch { 0 => 14, 1 or 3 => 24, 2 => 20, 6 or 9 => 12, 13 => 10, _ => 8 };
                 Set(serialized, "deformationPadding", .18f);
                 // 3D 회오리(2)는 늘이면 깔때기가 납작해지므로 거의 늘이지 않고 상단 지연으로 이동을 보여 준다.
                 // 빛(7)도 .2: 1.15면 가로가 .46배로 눌려 광구가 납작해지고 코로나·궤도 리본이 찌그러졌다(2차 반려 수정 8.7절).
@@ -263,13 +265,16 @@ namespace ElementalLegion.Client.Editor
             if(style==5)ConfigureEarth(material);
         }
 
-        // 대지는 마른 갈색 흙(Poly Haven brown_mud_dry, CC0)을 쓴다. 고체 본체 재질이 이 값을 복사한다.
+        // 대지 윗면은 마른 갈색 흙(Poly Haven brown_mud_dry, CC0), 옆면은 흙 단면(excavated_soil_wall, CC0)을 쓴다. 고체 본체 재질이 이 값을 복사한다.
         private static void ConfigureEarth(Material material)
         {
             const string prefix="Assets/_Project/Art/Elements/Earth/brown_mud_dry_";
             material.SetTexture("_SurfaceTex",RequiredTexture(prefix+"diff_1k.jpg"));
             material.SetTexture("_NormalMap",RequiredTexture(prefix+"nor_gl_1k.jpg"));
             material.SetTexture("_RoughnessTex",RequiredTexture(prefix+"rough_1k.jpg"));
+            // Phase 3 rev4: 절벽 옆면은 실제 파낸 흙벽 사진(Poly Haven excavated_soil_wall, CC0)을 트라이플래너 X·Z 투영에 쓴다.
+            material.SetTexture("_EarthSideTex",RequiredTexture("Assets/_Project/Art/Elements/Earth/excavated_soil_wall_diff_1k.jpg"));
+            material.SetTexture("_EarthSideNormal",RequiredTexture("Assets/_Project/Art/Elements/Earth/excavated_soil_wall_nor_gl_1k.jpg"));
             material.SetColor("_BaseColor",new Color(.9f,.66f,.44f));
             material.SetColor("_SecondColor",new Color(.88f,.7f,.46f));
             material.SetFloat("_BodyRealism",1);
@@ -291,13 +296,15 @@ namespace ElementalLegion.Client.Editor
         {
             Material material=LiveBodyMaterial("windLiveBody");
             material.SetTexture("_NoiseTex",RequiredTexture("Assets/_Project/Art/Elements/Wind/WindFlowNoise.png"));
-            material.SetColor("_BaseColor",new Color(.52f,.84f,1));
-            material.SetColor("_SecondColor",new Color(.94f,.98f,1));
+            // Phase 3 오너 확정: 은백 #D9E6EA + 저채도 민트 하이라이트 #A8E6D2.
+            material.SetColor("_BaseColor",new Color(.851f,.902f,.918f));
+            material.SetColor("_SecondColor",new Color(.659f,.902f,.824f));
             material.SetFloat("_Element",2);
             material.SetFloat("_BodyRealism",1);
             material.SetFloat("_DepthWrite",0);
             material.SetFloat("_CoreOpacity",1);
-            material.SetFloat("_EmissionStrength",1.1f);
+            // Phase 3 rev: 최소·전투 줌에서도 어두운 우주 위로 또렷하도록 은백 밝기를 1.6에서 2.0으로 올린다.
+            material.SetFloat("_EmissionStrength",2f);
             material.SetFloat("_Flow",1);
             material.SetFloat("_AmbientFill",0);
             material.SetFloat("_ReadabilityFill",0);
@@ -357,6 +364,8 @@ namespace ElementalLegion.Client.Editor
                 material.SetFloat("_KeyLightGain",1);
                 // Phase 2 폴리시: 갈라진 흙 노멀을 키워 32px 전투 줌에서도 토양 결이 남는다.
                 material.SetFloat("_NormalStrength",1.6f);
+                // Phase 3 rev2: 물체 공간 트라이플래너 반복(매크로 균열·지층 결 1.4/m, 근접 마이크로 입자 5.5/m).
+                material.SetVector("_TriplanarScale",new Vector4(1.4f,5.5f,0,0));
             }
             else
             {
@@ -371,10 +380,64 @@ namespace ElementalLegion.Client.Editor
             AssetDatabase.SaveAssetIfDirty(material);
         }
 
-        // 깔때기 바깥을 도는 보조 입자는 은은한 가산 광점이다.
+        // Phase 3 rev4 정렬 수정(계획서 9.10절): 원소 본체는 원소마다 한 번의 인스턴싱 묶음으로, 입자는 원소 층마다 한 입자 계로 그려진다.
+        // 반투명 큐(3000)는 묶음 경계 중심의 카메라 거리로만 정렬되므로, 여러 유닛이 섞인 전장에서는 뒤에 있는 결정이 앞의 연기보다
+        // 나중에 그려져 덮을 수 있다. 깊이를 쓰는 반투명 본체(결정·얼음·물)를 Transparent-50(2950)으로 먼저 그리면, 깊이를 쓰지 않는
+        // 부피 원소(연기·불·바람 본체와 모든 본체 입자, 3000)가 그 깊이로 앞뒤를 화소마다 판정해 앞에 있을 때만 덮는다.
+        internal const int DepthWritingTransparentQueue=(int)UnityEngine.Rendering.RenderQueue.Transparent-50;
+        private static void SortDepthWritingLiveBody(string id)
+        {
+            var material=AssetDatabase.LoadAssetAtPath<Material>(M3SceneSetup.MaterialFolder+"/LiveBodies/"+id+"LiveBody.mat");
+            if(material==null||material.renderQueue<=(int)UnityEngine.Rendering.RenderQueue.GeometryLast||material.GetFloat("_DepthWrite")<.5f)return;
+            material.renderQueue=DepthWritingTransparentQueue;
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+        }
+
+        // Phase 3 양호·보강 대상(Docs/Plans/2026-12-02-elements-aaa-visual-overhaul.md 4절·9절). 살아 있는 본체·입자 재질만 바꾼다.
+        // 얼음: 빙청 #87D1EB(결정 자수정과 색상 차 ≥ 70°). 생명: 황금 꽃술 #FFC34A.
+        // 불: 미리 곱한 알파로 불꽃은 가산, 심지 아래 그을음은 배경을 가린다. 연기: Cloud02·WispySmoke03·WispySmoke03b 시차 3층.
+        // 번개는 오너 결정 2(현재 색감 유지)에 따라 재질을 바꾸지 않는다.
+        private static void ConfigurePhaseThreeLiveBody(int style)
+        {
+            Material material;
+            if(style==4)
+            {
+                material=LiveBodyMaterial("iceLiveBody");
+                material.SetColor("_BaseColor",new Color(.53f,.82f,.92f));
+                // Phase 3 rev: 빅뱅 역광·광파에 연동한 패싯 반짝임 배율.
+                material.SetFloat("_IceBurstGlint",1);
+            }
+            else if(style==13)
+            {
+                material=LiveBodyMaterial("lifeLiveBody");
+                material.SetColor("_SecondColor",new Color(1,.765f,.29f));
+            }
+            else if(style==1)
+            {
+                material=LiveBodyMaterial("fireLiveParticles");
+                material.SetFloat("_SrcBlend",(float)UnityEngine.Rendering.BlendMode.One);
+                material.SetFloat("_DstBlend",(float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            }
+            else if(style==3)
+            {
+                material=LiveBodyMaterial("smokeLiveParticles");
+                material.SetTexture("_BaseMap",RequiredTexture("Assets/_Project/Art/Elements/Smoke/WispySmoke03_8x8.png"));
+                material.SetTexture("_BaseMap2",RequiredTexture("Assets/_Project/Art/Elements/Smoke/Cloud02_8x8.png"));
+                material.SetTexture("_BaseMap3",RequiredTexture("Assets/_Project/Art/Elements/Smoke/WispySmoke03b_8x8.png"));
+                material.SetFloat("_EmissionStrength",0);
+            }
+            else return;
+            EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssetIfDirty(material);
+        }
+
+        // 깔때기 바깥을 도는 보조 입자는 은은한 가산 광점이다(Phase 3: 은백·민트 바람색).
         private static void ConfigureWindMotes()
         {
             Material material=LiveBodyMaterial("windLiveParticles");
+            material.SetColor("_BaseColor",new Color(.66f,.88f,.82f));
+            material.SetColor("_SecondColor",new Color(.88f,.94f,.93f));
             material.SetFloat("_Element",7);
             material.SetFloat("_EmissionStrength",1);
             material.SetFloat("_Density",.8f);
