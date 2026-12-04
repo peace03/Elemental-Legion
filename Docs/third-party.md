@@ -2,8 +2,8 @@
 
 ## 원소 사실풍 확장 CC0 에셋 (2026-12-02)
 
-- **Unity Labs Paris 연기·구름 플립북 (CC0):** Houdini 시뮬레이션 VFX 이미지 시퀀스 배포본에서 `WispySmoke03-flipbooks.zip`(3,626,957B, SHA-256 `489e3158a5c082fa87d5f768bb4bd3065b595c0a0768ba63706d46cce883c69b`), `WispySmoke03b-flipbooks.zip`(3,180,122B, SHA-256 `c44a90dc82742b686cd2272fcb613ffca587e26c11b8106aaf5860391802c6e2`), `Cloud02-flipbooks.zip`(3,433,127B, SHA-256 `99ce5ed3ec21646dd4a0644c2149978ed4f2fd9ab2ef269b5cfcc89a7a9cc036`) 안의 `8x8` TGA 시트(1024×1024 RGBA, 64프레임)를 각각 무손실 PNG로 변환해 `client/Assets/_Project/Art/Elements/Smoke/WispySmoke03_8x8.png`, `WispySmoke03b_8x8.png`, `Cloud02_8x8.png`에 저장했다. `WispySmoke03`·`WispySmoke03b`는 연기·바람 원소 입자 표현에 사용하고, `Cloud02_8x8.png`는 현재 사용하지 않고 보관 중이다. CC0이라 고지 의무는 없다. [배포 글](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)
-- **Poly Haven 대지 달 암석·먼지 (CC0):** [Moon Rock 01](https://polyhaven.com/a/moon_rock_01) 1K FBX(321,388B, SHA-256 `b972e8eb36bb5a1da5c7fa4c4c4f6562c283d5fe209fbf12a5d29018fcb74b83`) 및 1K JPG 색상·OpenGL 노멀·거칠기 3장, [Moon Rock 03](https://polyhaven.com/a/moon_rock_03) 1K FBX(189,244B, SHA-256 `205e932fa3f0c6f76a96cb1fc83c80e24a9cf6fd56937ad669f66a43db1ecc8f`) 및 1K JPG 3장, [Moon Dusted 01](https://polyhaven.com/a/moon_dusted_01) 1K JPG 3장을 `client/Assets/_Project/Art/Elements/Earth/`에 저장했다. `Tools/Art/element_earth_rocks.py`로 `moon_rock_01_1k.fbx`를 원점 중심·반경 ~0.65m로 정규화하고 UV를 보존해 `EarthDetail.fbx`(7,000 삼각형)와 `EarthBattle.fbx`(1,500 삼각형)를 생성했다. [Poly Haven CC0 조건](https://polyhaven.com/license)
+- **Unity Labs Paris 연기·구름 플립북 (CC0):** Houdini 시뮬레이션 VFX 이미지 시퀀스 배포본에서 `WispySmoke03-flipbooks.zip`(3,626,957B, SHA-256 `489e3158a5c082fa87d5f768bb4bd3065b595c0a0768ba63706d46cce883c69b`), `WispySmoke03b-flipbooks.zip`(3,180,122B, SHA-256 `c44a90dc82742b686cd2272fcb613ffca587e26c11b8106aaf5860391802c6e2`), `Cloud02-flipbooks.zip`(3,433,127B, SHA-256 `99ce5ed3ec21646dd4a0644c2149978ed4f2fd9ab2ef269b5cfcc89a7a9cc036`) 안의 `8x8` TGA 시트(1024×1024 RGBA, 64프레임)를 각각 무손실 PNG로 변환해 `client/Assets/_Project/Art/Elements/Smoke/WispySmoke03_8x8.png`, `WispySmoke03b_8x8.png`, `Cloud02_8x8.png`에 저장했다. Phase 3(2026-12-03)부터 연기 본체는 세 시트를 시차 3층으로 함께 쓴다: `Cloud02`(뒤 뭉게 층), `WispySmoke03`(가운데 층), `WispySmoke03b`(앞 가닥 층). `WispySmoke03b`는 바람 원소 먼지 입자(`windLiveParticles`·`windParticles`)도 쓴다. CC0이라 고지 의무는 없다. [배포 글](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)
+- **Poly Haven 대지 달 암석·먼지 (CC0):** [Moon Rock 01](https://polyhaven.com/a/moon_rock_01) 1K FBX(321,388B, SHA-256 `b972e8eb36bb5a1da5c7fa4c4c4f6562c283d5fe209fbf12a5d29018fcb74b83`) 및 1K JPG 색상·OpenGL 노멀·거칠기 3장, [Moon Rock 03](https://polyhaven.com/a/moon_rock_03) 1K FBX(189,244B, SHA-256 `205e932fa3f0c6f76a96cb1fc83c80e24a9cf6fd56937ad669f66a43db1ecc8f`) 및 1K JPG 3장, [Moon Dusted 01](https://polyhaven.com/a/moon_dusted_01) 1K JPG 3장을 `client/Assets/_Project/Art/Elements/Earth/`에 저장했다. 처음에는 `Tools/Art/element_earth_rocks.py`로 `moon_rock_01_1k.fbx`를 정규화해 대지 FBX를 만들었다. **2026-12-03 정정:** 현재 `EarthDetail.fbx`·`EarthBattle.fbx`는 Phase 2 부유 대지섬 스크립트 `Tools/Art/element_earth_island.py`가 만든 자체 메시이고, 대지 재질은 아래 `brown_mud_dry` 질감을 쓴다. Moon Rock·Moon Dusted 파일은 저장소에 남아 있지만 현재 원소 재질·메시가 참조하지 않는다. [Poly Haven CC0 조건](https://polyhaven.com/license)
 - **ambientCG 생명 잎·이끼 질감 (CC0 1.0):** [Leaf 001](https://ambientcg.com/a/Leaf001) `Leaf001_1K-JPG.zip`(5,098,282B, SHA-256 `9f5fbaf05e0f5049bc6d17681ee522ab87e3f642990d91c027643440acecdda8`)에서 1024×1024 `Color`, `NormalGL`, `Roughness`, `Opacity`, `AmbientOcclusion`, `Displacement` JPG 6장을, [Moss 002](https://ambientcg.com/a/Moss002) `Moss002_1K-JPG.zip`(10,391,949B, SHA-256 `727d4e3134f604837c2e11aa3bf12417a022d3c668a6d7339efa572fdbb056bb`)에서 1024×1024 `Color`, `NormalGL`, `Roughness`, `AmbientOcclusion` JPG 4장을 추출해 `client/Assets/_Project/Art/Elements/Life/`에 저장했다. [ambientCG CC0 조건](https://docs.ambientcg.com/license/)
 - **Poly Haven 부패 녹 질감 (CC0):** [Rust Coarse 01](https://polyhaven.com/a/rust_coarse_01) 1K JPG `diff`(845,196B, SHA-256 `369f69eb86a7dcc4e5b6e30b1f3a4da5ce6ba50cf417de937efb4f09101f88d4`), `nor_gl`(763,053B, SHA-256 `08ae69576b453b0970f5982d359897f09aae41c7cb18c19c02de37324160625c`), `rough`(712,003B, SHA-256 `f5b4a23044af1b49284e6adb082f49e6ea1a33c3753d5641e36f72de1ebf323e`) 3장을 `client/Assets/_Project/Art/Elements/Decay/`에 저장했다. [Poly Haven CC0 조건](https://polyhaven.com/license)
 
@@ -13,9 +13,17 @@
   - [`brown_mud_dry_diff_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_diff_1k.jpg): 920,456B, SHA-256 `a56281b644de614787340f3db45e28d2f72ec32fc19a442f99002bae0ab11398`
   - [`brown_mud_dry_nor_gl_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_nor_gl_1k.jpg): 1,539,092B, SHA-256 `4dd82ecb3e810d4de49d34c7d6cc30152129434a58b3bd786bc9952bc8874877`
   - [`brown_mud_dry_rough_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_dry/brown_mud_dry_rough_1k.jpg): 390,385B, SHA-256 `31fb99629f533924b1150a7dac8d9432de85450bb45cda5033e3eb723f8dda04`
-- 사용: `earthLiveBody`·`earthSolidBody`·`earth` 머티리얼의 색·노멀(NormalMap)·거칠기(선형). 흙덩이 FBX(`EarthDetail`·`EarthBattle`)는 `Tools/Art/element_earth_soil.py`로 직접 만들었다. 깊은 틈 속흙·겉흙 톤 대비와 부스러기 모션은 `ElementBodyRealism.hlsl`·`ElementBody.shader`의 대지 분기에서 프로젝트 코드로 더한다.
+- 사용: `earthLiveBody`·`earthSolidBody`·`earth` 머티리얼의 색·노멀(NormalMap)·거칠기(선형). 대지 FBX(`EarthDetail`·`EarthBattle`)는 Phase 2부터 `Tools/Art/element_earth_island.py`(부유 대지섬)로 직접 만든다(이전 흙덩이 스크립트 `element_earth_soil.py`는 더 쓰지 않는다). 깊은 틈 속흙·겉흙 톤 대비와 부스러기 모션은 `ElementBodyRealism.hlsl`·`ElementBody.shader`의 대지 분기에서 프로젝트 코드로 더한다.
 - 후보 중 따뜻한 갈색 알갱이와 작은 흙뭉치가 가장 뚜렷해 채택했다(`brown_mud_03`·`brown_mud`는 젖은 암갈색 진흙). 이전에 쓰던 `rock_boulder_cracked`는 돌처럼 보여 제거했다.
 - 검증: Unity 6000.6.0f1 D3D11 배치 렌더(전투 줌), `fxc` vs_5_0·ps_5_0 컴파일.
+
+## 대지 원소 절벽 옆면 흙 단면 질감 (CC0, 2026-12-04)
+
+- **Poly Haven [Excavated Soil Wall](https://polyhaven.com/a/excavated_soil_wall)**(작성자 Amal Kumar, 실측 2m × 2m), **CC0** — [Poly Haven CC0 조건](https://polyhaven.com/license). 상업 이용·수정이 가능하고 고지 의무는 없다. 공식 API(`https://api.polyhaven.com/files/excavated_soil_wall`)의 1K JPG 2장을 수정 없이 `client/Assets/_Project/Art/Elements/Earth/`에 저장했고 MD5가 API 값과 일치했다(확인일 2026-12-04).
+  - [`excavated_soil_wall_diff_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/excavated_soil_wall/excavated_soil_wall_diff_1k.jpg): 639,659B, MD5 `d54b94d47cbe687a0a41853b2f9b29db`, SHA-256 `5840562eda67d0be4bdc48bba953abce9ffbe394a358e0911f4875bf9f0ed72a`
+  - [`excavated_soil_wall_nor_gl_1k.jpg`](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/excavated_soil_wall/excavated_soil_wall_nor_gl_1k.jpg): 1,320,275B, MD5 `102de7c8d31a1c845082b8163e85938a`, SHA-256 `6af85127ddad29aa2ba5d9cdcba9de60a0d0f08dea9b2b8d5742ef5b4f5d8c50`
+- 사용: `earthLiveBody`·`earthSolidBody`·`earth` 머티리얼의 `_EarthSideTex`(색)·`_EarthSideNormal`(OpenGL 노멀). 대지 트라이플래너의 X·Z(절벽 옆면) 투영에만 쓰고, 윗면(Y)은 기존 `brown_mud_dry`를 쓴다. 거칠기 맵은 넣지 않았다(기존 `brown_mud_dry_rough` 유지).
+- 후보 비교(같은 날 Poly Haven 썸네일): `dirt`·`forest_ground_05`는 회갈색으로 평평했고, `cracked_red_ground`·`red_mud_stones`는 붉은 기가 강해 층리 램프와 어긋났다. 파낸 흙벽의 세로 긁힘과 흙덩이가 퇴적 절벽 옆면에 가장 가까워 채택했다.
 
 ## 원소 8종 사실풍 개편의 재사용 자산과 참고 기법 (2026-12-02)
 
@@ -29,6 +37,16 @@
   - 물 코스틱: Shadertoy *Tileable Water Caustic*(`MdlXz8`)의 간섭 원리만 참고. **Shadertoy 원본 코드는 복사하지 않았다**(기본 라이선스 CC BY-NC-SA). [원본 페이지](https://www.shadertoy.com/view/MdlXz8)
   - 자기장 쌍극자 장선 r = L cos²λ, SIS 중력 렌즈: 교과서·학술 공식.
   - 바람 실사화(확인일 2026-12-02): Battlefield 2042·Just Cause 4의 바람·회오리 표현에서 알려진 원리(다층 볼륨 쉘, 서로 교차 스크롤하는 난류 노이즈 침식, 공기 굴절 왜곡)만 참고해 `ElementBody` 셰이더를 새로 작성했다. 원본 코드·에셋은 사용하지 않았다.
+
+## 원소 Phase 3 재사용 자산 (2026-12-03)
+
+- 새 외부 파일·패키지(유료·무료 모두)는 들이지 않았다. 저장소에 이미 있는 CC0 자산과 자체 생성 자산만 다시 썼다. 출처·해시는 위 CC0 에셋 절과 Unity Labs 화염 플립북 절과 같다.
+  - Unity Labs `Cloud02`·`WispySmoke03`·`WispySmoke03b`(CC0): 연기 본체 시차 3층(뒤 뭉게·가운데·앞 가닥). `Cloud02`는 이번에 처음 사용한다.
+  - Unity Labs `Flame02`(CC0): 불 본체의 비대칭 혀 2~3갈래, 심지 아래 그을음 층, 불씨. 그을음은 같은 플립북 밀도 모양을 어둡게 칠한다.
+  - ambientCG `Leaf001`(CC0): 생명 잎의 밝기 결만 쓰고 색은 셰이더에서 `#1E8A55`로 고정한다.
+  - 자체 생성 `WindFlowNoise`(`Tools/Art/element_wind_noise.py`): 바람 침식·세로 속도선.
+- 바람·얼음 FBX는 자체 Blender 스크립트 `Tools/Art/element_wind_vortex.py`(원뿔 + 끊긴 나선 호)·`Tools/Art/element_ice_cluster.py`(가늘고 비대칭인 칼날)로 다시 만들었다. 기존 `.meta`(GUID·가져오기 설정)는 그대로 두었다.
+- 확인일: 2026-12-03.
 
 ## 태양 셰이더 (2026-12-01)
 
