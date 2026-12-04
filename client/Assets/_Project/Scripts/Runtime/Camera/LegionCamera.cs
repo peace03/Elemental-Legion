@@ -25,8 +25,12 @@ namespace ElementalLegion.Client.Camera
         [SerializeField, Min(1), Tooltip("화면 가장자리에서 카메라가 이동하는 속도(m/s)입니다.")] private float edgeScrollSpeed = 180;
         [SerializeField, Range(0f, .5f), Tooltip("맵 끝에서 화면 가장자리부터 맵 밖이 보여도 되는 비율입니다. 0이면 화면 가운데 줄의 끝까지 맵 안에 둡니다.")]
         private float mapEdgeOverscan = .12f;
+        [SerializeField, Range(0f, .5f), Tooltip("미니맵에서 고른 위치를 화면이 따라가는 시간 상수(초)입니다. 이 시간에 남은 거리의 약 63%를 옮깁니다. 0이면 즉시 이동합니다.")]
+        private float minimapFollowSeconds = .1f;
         private Vector3 target, confirmed, placedOffset;
         private Vector3? inspectionCenter;
+        // inspectionCenter가 있을 때만 유효한 목표점. 미니맵과 가장자리 스크롤이 함께 사용한다.
+        private Vector3 inspectionGoal;
         private Vector2 visionHalfSize;
         private float visionPadding, mapSize;
         private float requestedViewSize;
@@ -99,9 +103,9 @@ namespace ElementalLegion.Client.Camera
         {
             if (!initialized || !float.IsFinite(position.X) || !float.IsFinite(position.Y)) return;
             followBlendAt = -1;
-            var center = ClampToMap(new Vector3(position.X, 0, position.Y));
-            inspectionCenter = center;
-            Place(center);
+            // 목표점만 바꾸고 화면은 UpdateCamera에서 따라간다.
+            inspectionCenter ??= transform.position - placedOffset;
+            inspectionGoal = ClampToMap(new Vector3(position.X, 0, position.Y));
         }
 
         internal void CenterOnLegion()
@@ -134,8 +138,11 @@ namespace ElementalLegion.Client.Camera
 
             // 미니맵으로 화면을 옮길 때와 같은 보기 위치를 사용해 커서를 떼도 그 위치를 유지한다.
             Vector2 movement = direction.normalized * (edgeScrollSpeed * EdgeScrollScale * seconds);
+            // 화면과 목표점을 같은 만큼 옮긴다. 가장자리 이동은 지연 없이 반응하고, 진행 중인 미니맵 이동도 이어진다.
+            var step = new Vector3(movement.x, 0, movement.y);
             Vector3 center = inspectionCenter ?? (transform.position - placedOffset);
-            inspectionCenter = ClampToMap(center + new Vector3(movement.x, 0, movement.y));
+            inspectionGoal = ClampToMap((inspectionCenter.HasValue ? inspectionGoal : center) + step);
+            inspectionCenter = ClampToMap(center + step);
         }
 
         private static int EdgeDirection(float position, float lower, float upper, float width)
@@ -192,7 +199,15 @@ namespace ElementalLegion.Client.Camera
             float response = 1f - Mathf.Exp(-deltaTime / followSeconds);
             zoomTilt = Mathf.Lerp(zoomTilt, targetTilt, response);
             if (Mathf.Abs(zoomTilt - targetTilt) < .0001f) zoomTilt = targetTilt;
-            Vector3 center = inspectionCenter ?? ClampToVision(Vector3.Lerp(transform.position - placedOffset, target, response));
+            Vector3 center;
+            if (inspectionCenter.HasValue)
+            {
+                float glide = minimapFollowSeconds > 0 ? 1f - Mathf.Exp(-deltaTime / minimapFollowSeconds) : 1f;
+                center = Vector3.Lerp(inspectionCenter.Value, inspectionGoal, glide);
+                if ((center - inspectionGoal).sqrMagnitude < .0001f) center = inspectionGoal;
+                inspectionCenter = center;
+            }
+            else center = ClampToVision(Vector3.Lerp(transform.position - placedOffset, target, response));
             Place(center, size, zoomTilt);
         }
 
@@ -297,7 +312,10 @@ namespace ElementalLegion.Client.Camera
             if (!usePerspective && view.orthographicSize != size) view.orthographicSize = size;
             transform.SetPositionAndRotation(center + placedOffset, Quaternion.LookRotation(-placedOffset, Vector3.up));
             if (opening || mapSize <= 0f) return;
-            Vector3 shift = KeepViewInsideMap(center);
+            Vector3 goal = inspectionGoal;
+            Vector3 shift = KeepViewInsideMap(center, ref goal);
+            // 맵 끝 밖을 가리키는 목표점이 남으면 반대로 움직일 때 멈춘 구간이 생긴다.
+            inspectionGoal = goal;
             if (shift == Vector3.zero) return;
             transform.position += shift;
             // 미니맵·가장자리 이동의 기준점도 함께 옮겨 반대로 이동할 때 멈춘 구간이 생기지 않게 한다.
@@ -307,8 +325,9 @@ namespace ElementalLegion.Client.Camera
         /// <summary>
         /// 화면 위·아래·좌·우 가운데 줄에서 <see cref="mapEdgeOverscan"/>만큼 안쪽 지점이 맵 안에 들도록 카메라를 평행 이동할 거리를 구한다.
         /// 회전과 확대는 유지하므로 맵 끝에서는 군단이 화면 중심에서 조금 벗어난다.
+        /// 같은 범위를 목표점 <paramref name="goal"/>에도 적용한다.
         /// </summary>
-        private Vector3 KeepViewInsideMap(Vector3 center)
+        private Vector3 KeepViewInsideMap(Vector3 center, ref Vector3 goal)
         {
             float edge = Mathf.Clamp(mapEdgeOverscan, 0f, .5f);
             if (!GroundOffset(new Vector2(.5f, edge), center, out Vector3 bottom)
@@ -316,6 +335,7 @@ namespace ElementalLegion.Client.Camera
                 || !GroundOffset(new Vector2(edge, .5f), center, out Vector3 left)
                 || !GroundOffset(new Vector2(1f - edge, .5f), center, out Vector3 right))
                 return Vector3.zero;
+            goal = new Vector3(ClampSpan(goal.x, left.x, right.x), 0f, ClampSpan(goal.z, bottom.z, top.z));
             float x = ClampSpan(center.x, left.x, right.x), z = ClampSpan(center.z, bottom.z, top.z);
             return new Vector3(x - center.x, 0f, z - center.z);
         }
@@ -394,6 +414,7 @@ namespace ElementalLegion.Client.Camera
             closeZoomPitch = Mathf.Clamp(closeZoomPitch, 15f, 80f);
             zoomStep = Mathf.Clamp(zoomStep, .05f, .5f);
             followSeconds = Mathf.Max(.01f, followSeconds);
+            minimapFollowSeconds = Mathf.Max(0, minimapFollowSeconds);
             edgeScrollWidth = Mathf.Max(1, edgeScrollWidth);
             edgeScrollSpeed = Mathf.Max(1, edgeScrollSpeed);
         }
