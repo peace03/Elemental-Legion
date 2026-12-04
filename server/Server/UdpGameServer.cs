@@ -28,6 +28,7 @@ public sealed partial class UdpGameServer : IDisposable
         public bool SentGameplay;
         public bool Resumed;
         public long NextOpeningEcho;
+        public long? LastPongAt;
         public byte[]? AccountKey;
         public bool TrafficReported, GameplayReported;
         public readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -115,7 +116,8 @@ public sealed partial class UdpGameServer : IDisposable
                     if (kind is PacketKind.LobbyChatSend or PacketKind.LobbyOpening or PacketKind.OpeningReady) return;
                     if (kind == PacketKind.Ping)
                     {
-                        if (Protocol.TryReadPing(reader, out long stamp))
+                        if (Protocol.TryReadPing(reader, out long stamp) &&
+                            AllowPing(ref session.LastPongAt, session.Clock.ElapsedMilliseconds))
                         { Protocol.WritePong(writer, stamp); Send(session, DeliveryMethod.ReliableOrdered); }
                         return;
                     }
@@ -129,6 +131,17 @@ public sealed partial class UdpGameServer : IDisposable
             }
             catch (ReplicationOverflowException) { manager.DisconnectPeerForce(peer); }
         };
+    }
+
+    // 정상 클라이언트의 핑 주기는 최소 250ms(기본 1초)라 100ms면 지연 흔들림에도 여유가 있다.
+    private const long MinPongIntervalMs = 100;
+
+    /// <summary>연결별 Pong 빈도를 제한한다. 직접 접속과 중계 방이 함께 쓰며, 초과 핑은 조용히 버린다.</summary>
+    internal static bool AllowPing(ref long? lastPongAt, long nowMs)
+    {
+        if (nowMs - lastPongAt < MinPongIntervalMs) return false;
+        lastPongAt = nowMs;
+        return true;
     }
 
     public void Start(int? port = null)
