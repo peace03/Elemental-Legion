@@ -133,7 +133,7 @@ namespace ElementalLegion.Client.Tests
             var tooltip = new BuildingTooltip(ui, (RectTransform)parent.transform, rules, names);
             tooltip.ConfigureCard(ui, () => { });
             var building = new BuildingView(8, 1, BuildingKind.Collector, WorldPoint.Zero, 2, 91, 91, -1, 0, 0,
-                FacilityUpgradeBranch.None, 0, 0, true);
+                default, 0, true);
             GameplayFrame frame = CreateFrame(building);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, 3);
@@ -209,7 +209,7 @@ namespace ElementalLegion.Client.Tests
             tooltip.ConfigureCard(ui, () => { }, upgradeFacility: (id, branch, rank) => requested = (id, branch, rank));
             tooltip.Layout(348, 465, new Vector2(-16, -70));
             var building = new BuildingView(8, 1, BuildingKind.Collector, WorldPoint.Zero, 2, 91, 91, -1, 0, 0,
-                FacilityUpgradeBranch.A, 1, 160);
+                new FacilityUpgradeRanks(1, 0), 160);
             GameplayFrame frame = CreateFrame(building);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.BaseLevel)).SetValue(frame, 2);
@@ -223,6 +223,12 @@ namespace ElementalLegion.Client.Tests
             Assert.That(action.interactable, Is.True);
             action.onClick.Invoke();
             Assert.That(requested, Is.EqualTo((8, FacilityUpgradeBranch.A, (byte)2)));
+            // 주기 갈래를 올린 뒤에도 생산량 갈래를 따로 살 수 있다.
+            var amountAction = card.Find("시설 업그레이드 2").GetComponent<UnityEngine.UI.Button>();
+            Assert.That(amountAction.gameObject.activeSelf && amountAction.interactable, Is.True);
+            Assert.That(CardText(card), Does.Contain("생성 주기 1/4단계").And.Contain("생산량 0/4단계"));
+            amountAction.onClick.Invoke();
+            Assert.That(requested, Is.EqualTo((8, FacilityUpgradeBranch.B, (byte)1)));
 
             typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 2);
             tooltip.ShowWorld(building, 100, Vector2.zero, frame, true);
@@ -246,8 +252,8 @@ namespace ElementalLegion.Client.Tests
             tooltip.ConfigureCard(ui, () => { });
             tooltip.Layout(348, 465, new Vector2(-16, -70));
             var tower = new BuildingView(8, 1, BuildingKind.NatureTower, WorldPoint.Zero, 2, 75, 75, rules.ElementIndex("water"), 0,
-                upgradeBranch: FacilityUpgradeBranch.A, upgradeRank: 1);
-            Assert.That(rules.TryGetFacilityUpgrade(tower.Kind, tower.UpgradeBranch, tower.UpgradeRank, out var upgrade), Is.True);
+                upgradeRanks: new FacilityUpgradeRanks(1, 0));
+            Assert.That(rules.TryGetFacilityUpgrade(tower.Kind, FacilityUpgradeBranch.A, tower.UpgradeRanks.A, out var upgrade), Is.True);
             GameplayFrame frame = CreateFrame(tower);
             var playerId = typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId));
             var card = (RectTransform)parent.transform.Find("Building tooltip");

@@ -176,9 +176,9 @@ namespace ElementalLegion.Shared.Sim
             {
                 if (building.NextProductionTick == 0 || building.NextProductionTick > world.Tick || building.ProductionPausedAtTick >= 0) continue;
                 PlayerState owner = world.PlayerById[building.OwnerId];
-                int cycleAmount = world.Rules.CollectorProductionAmount(building.UpgradeBranch, building.UpgradeRank);
+                int cycleAmount = world.Rules.CollectorProductionAmount(building.UpgradeRanks);
                 int produced = (int)Math.Min(cycleAmount, long.MaxValue - owner.Cores);
-                building.NextProductionTick = world.Tick + world.Rules.CollectorProductionTicks(building.UpgradeBranch, building.UpgradeRank);
+                building.NextProductionTick = world.Tick + world.Rules.CollectorProductionTicks(building.UpgradeRanks);
                 if (produced == 0) continue;
                 owner.GainCores(produced);
                 world.Events.Add(new SimEvent(SimEventKind.CoresProduced, owner.Id, 0, 0, building.Position, produced,

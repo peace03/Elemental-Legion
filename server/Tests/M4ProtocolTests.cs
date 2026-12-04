@@ -316,8 +316,7 @@ public sealed class M4ProtocolTests
         GameplayFrame ownerFrame = RoundTrip(owner, rules);
         GameplayFrame observerFrame = RoundTrip(observer, rules);
         var upgraded = Assert.Single(ownerFrame.Buildings.ToArray(), item => item.Id == collectorId);
-        Assert.Equal(FacilityUpgradeBranch.B, upgraded.UpgradeBranch);
-        Assert.Equal(1, upgraded.UpgradeRank);
+        Assert.Equal(new FacilityUpgradeRanks(0, 1), upgraded.UpgradeRanks);
         Assert.True(upgraded.NextProductionTick > ownerFrame.Tick);
         Assert.Contains(ownerFrame.Events.ToArray(), item => item.Data.Kind == SimEventKind.CommandApplied && item.Data.Detail == (int)CommandKind.UpgradeFacility);
         var rejected = Assert.Single(observerFrame.Events.ToArray(), item => item.Data.Kind == SimEventKind.CommandRejected);
@@ -326,10 +325,9 @@ public sealed class M4ProtocolTests
         Assert.Equal(visible, observer.Buildings.Any(building => building.Id == collectorId));
         var seen = observerFrame.Buildings.ToArray().SingleOrDefault(item => item.Id == collectorId);
         Assert.Equal(visible ? collectorId : 0, seen.Id);
-        Assert.Equal(FacilityUpgradeBranch.None, seen.UpgradeBranch);
-        Assert.Equal(0, seen.UpgradeRank);
+        Assert.Equal(default, seen.UpgradeRanks);
         Assert.Equal(0, seen.NextProductionTick);
-        Assert.All(observer.Buildings, item => Assert.Equal(0, item.UpgradeRank));
+        Assert.All(observer.Buildings, item => Assert.Equal(0, item.UpgradeRanks.Total));
 
         while (owner.Tick < upgraded.NextProductionTick) world.Step();
         var receipt = Assert.Single(RoundTrip(owner, rules).Events.ToArray(), item => item.Data.Kind == SimEventKind.CoresProduced);
@@ -441,6 +439,22 @@ public sealed class M4ProtocolTests
     }
 
     [Fact]
+    public void OwnerFrameCarriesEveryBranchRankOfTheSameFacility()
+    {
+        var rules = GameRulesTests.Rules();
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 220), baseLevel: 3, cores: 2000, natureForge: true));
+        var world = new SimulationWorld(rules, setup, 1);
+        int forgeId = Assert.Single(world.GetView(1).Buildings, building => building.Kind == BuildingKind.NatureForge).Id;
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(1, forgeId, FacilityUpgradeBranch.A, 1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(2, forgeId, FacilityUpgradeBranch.B, 1)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(3, forgeId, FacilityUpgradeBranch.A, 2)));
+        world.Step();
+        GameplayFrame frame = RoundTrip(world.GetView(1), rules);
+        Assert.Equal(new FacilityUpgradeRanks(2, 1), Assert.Single(frame.Buildings.ToArray(), item => item.Id == forgeId).UpgradeRanks);
+    }
+
+    [Fact]
     public void WireRejectsForeignUpgradeFieldsAndProductionMetadata()
     {
         var rules = InstantCollectorRules();
@@ -460,7 +474,10 @@ public sealed class M4ProtocolTests
         // 마지막 시설 뒤에는 빈 핵·영역·전향 후보·사건 개수만 있다.
         int productionOffset = intact.Length - 16 - sizeof(long);
         byte[] forged = (byte[])intact.Clone();
-        forged[productionOffset - 3] = (byte)FacilityUpgradeBranch.A;
+        // 남의 시설에 붙은 갈래별 단계(A 또는 B)는 하나만 있어도 거절한다.
+        forged[productionOffset - 3] = 1;
+        Assert.False(Reads(forged));
+        forged = (byte[])intact.Clone();
         forged[productionOffset - 2] = 1;
         Assert.False(Reads(forged));
         forged = (byte[])intact.Clone();
@@ -561,8 +578,7 @@ public sealed class M4ProtocolTests
         Pump(() => applied.Count == 3 && second.Gameplay.State.Tick >= first.Gameplay.State.Tick, host, first, second);
         Assert.Equal(3UL, applied[^1]);
         var upgraded = Assert.Single(first.Gameplay.State.Buildings.ToArray(), building => building.Id == pending.Id);
-        Assert.Equal(FacilityUpgradeBranch.B, upgraded.UpgradeBranch);
-        Assert.Equal(1, upgraded.UpgradeRank);
+        Assert.Equal(new FacilityUpgradeRanks(0, 1), upgraded.UpgradeRanks);
         Assert.Equal(before - upgrade.Cost, first.Gameplay.State.CoreBalance);
 
         long paid = (long)rules.BuildingCost(BuildingKind.NatureForge) + upgrade.Cost;

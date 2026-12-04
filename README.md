@@ -34,7 +34,7 @@ Unity에서 `Assets/_Project/Scenes/Bootstrap.unity`를 열고 Play를 누른 �
 
 Cloudflare 중계 주소가 들어 있는 Windows 빌드에서는 친구가 게임에서 **방 만들기**를 누르고 다른 친구가 **방 찾기**에서 참가한다. 중계는 Cloudflare에서 실행되므로 빌드를 전달한 사람의 PC를 꺼도 친구들이 방을 열 수 있다. 방 서버는 방을 만든 사람의 게임이 자동으로 실행한다.
 
-개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 통신 버전을 이름에 붙여 `elemental-legion-online-v37`과 같은 Worker를 배포한다. 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Unity 편집기는 이 파일을 읽고, Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 통신 버전을 올리면 기존 배포판은 그 빌드에 포함된 주소로 계속 접속한다. 중계와 Windows 빌드는 같은 게임 데이터와 통신 버전으로 배포한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 통신 버전을 이름에 붙여 `elemental-legion-online-v38`과 같은 Worker를 배포한다. 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Unity 편집기는 이 파일을 읽고, Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 통신 버전을 올리면 기존 배포판은 그 빌드에 포함된 주소로 계속 접속한다. 중계와 Windows 빌드는 같은 게임 데이터와 통신 버전으로 배포한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 #### 5번 실행기로 직접 중계하는 테스트
 
@@ -65,7 +65,7 @@ dotnet run --project server/Server -c Release -- --revoke-account <계정-ID> --
 
 ## 구형 월드 저장 변환
 
-일반 로더는 저장 형식 2, 스키마 5와 현재 데이터 해시를 검사한다. 이관하려면 서버를 종료하고 아래 명령에 월드 파일이 **직접 들어 있는 폴더**, 새 출력 폴더, 옛 JSON을 지정한다. 계정 파일과 서버 실행 파일은 별도로 보관한다.
+일반 로더는 저장 형식 2, 스키마 6과 현재 데이터 해시를 검사한다. 이관하려면 서버를 종료하고 아래 명령에 월드 파일이 **직접 들어 있는 폴더**, 새 출력 폴더, 옛 JSON을 지정한다. 계정 파일과 서버 실행 파일은 별도로 보관한다.
 
 ```powershell
 dotnet run --project server/Server -c Release -- --migrate-world "<원본-worlds-폴더>" --migration-output "<새-worlds-폴더>" --source-data "<옛-gamedata.json>" --target-data shared/Data/gamedata.json
@@ -76,6 +76,8 @@ dotnet run --project server/Server -c Release -- --migrate-world "<원본-worlds
 시설 개편 전의 스키마 3 저장은 원본 JSON 해시가 저장 래퍼와 월드의 해시에 모두 일치하고, 목표 JSON의 변경이 시설 개편과 아래 호환 범위에 속할 때 이관한다. 기존 맵 크기·중립 자리·자원·원시핵 레벨을 보존하고, 완공한 포집기는 기본 주기부터 생산한다. 출력 파일에는 새 데이터 해시를 기록한다.
 
 이전 스키마 4를 이관하면 저장된 맵 크기·기지와 시설 좌표·중립과 핵의 상태를 배치 0으로 유지한다. 배치 0은 기존 중립 재생성과 맵 핵의 근거리·공용 공급 방식을 사용한다. 새 방은 배치 1에서 시작하며 새 중립 위치와 맵 핵 위치를 무작위로 고른다. 중립·맵 핵의 도보 간격, 탐색 핵의 빈도·유지 시간, PvP 즉시 전향 설정 변경과 빠른 전송 필드 추가도 이관 범위에 포함된다. 이미 진행 중이던 전향 후보의 확보·구출은 이어진다.
+
+스키마 5 저장은 게임 데이터가 같거나 아래 호환 범위만 바뀌었을 때 스키마 6으로 이관한다. 시설마다 선택했던 갈래의 단계를 그 갈래에 옮기고 다른 갈래는 0단계로 둔다. 지불한 비용·생산 타이머와 다른 상태는 그대로다. 스키마 4 이관도 같은 변환을 거친다.
 
 신규 2인 방의 기준 크기가 달라진 경우에도 이관을 지원한다. 이관한 방은 저장 당시의 맵 크기와 좌표에서 이어 간다.
 

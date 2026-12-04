@@ -76,8 +76,9 @@ namespace ElementalLegion.Shared.Net
                 writer.Put(building.GhostEndTick);
                 writer.Put(building.ConstructionEndTick);
                 bool own = building.OwnerId == view.PlayerId;
-                writer.Put(own ? (byte)building.UpgradeBranch : (byte)FacilityUpgradeBranch.None);
-                writer.Put(own ? building.UpgradeRank : (byte)0);
+                FacilityUpgradeRanks ranks = own ? building.UpgradeRanks : default;
+                writer.Put(ranks.A);
+                writer.Put(ranks.B);
                 writer.Put((byte)(building.Abandoned ? 1 : 0));
                 writer.Put(own ? building.NextProductionTick : 0);
             }
@@ -243,8 +244,7 @@ namespace ElementalLegion.Shared.Net
                 int id=reader.GetInt(),player=reader.GetInt();BuildingKind kind=(BuildingKind)reader.GetByte();Vector2 position=Point(reader);float radius=reader.GetFloat();
                 float health=reader.GetFloat(),maxHealth=reader.GetFloat();int element=reader.GetByte();long ghostEnd=reader.GetLong();
                 long constructionEnd = reader.GetLong();
-                var branch = (FacilityUpgradeBranch)reader.GetByte();
-                byte rank = reader.GetByte();
+                var ranks = new FacilityUpgradeRanks(reader.GetByte(), reader.GetByte());
                 byte abandoned = reader.GetByte();
                 long nextProduction = reader.GetLong();
                 if(id<=previous||player<=0||kind>BuildingKind.Dome||!ValidPoint(position,rules)||!Protocol.Finite(radius)||radius<=0||radius>rules.MapSize||
@@ -254,13 +254,13 @@ namespace ElementalLegion.Shared.Net
                     constructionEnd - tick > rules.BuildingConstructionTicks(kind))) return false;
                 if (element == Protocol.NoTowerElement) element = -1;
                 if (!ConstructionSystem.ValidTowerElement(rules, kind, element)) return false;
-                if (rank == 0 ? branch != FacilityUpgradeBranch.None :
-                    player != owner || constructionEnd != 0 || !rules.TryGetFacilityUpgrade(kind, branch, rank, out _) ||
-                    frame.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(rank)) return false;
+                // 갈래별 단계는 자기 완공 시설에만 있고, 각 갈래가 시설에 있는 단계이며 원시핵 레벨 잠금을 지켜야 한다.
+                if (ranks.Total != 0 && (player != owner || constructionEnd != 0) ||
+                    !rules.ValidFacilityUpgradeRanks(kind, ranks, frame.BaseLevel)) return false;
                 bool producing = player == owner && kind == BuildingKind.Collector && ghostEnd == 0 && constructionEnd == 0 && abandoned == 0;
-                if (producing ? nextProduction <= tick || nextProduction - tick > rules.CollectorProductionTicks(branch, rank) : nextProduction != 0) return false;
+                if (producing ? nextProduction <= tick || nextProduction - tick > rules.CollectorProductionTicks(ranks) : nextProduction != 0) return false;
                 previous=id;frame.BuildingBuffer[index]=new BuildingView(id,player,kind,position,radius,health,maxHealth,element,ghostEnd,constructionEnd,
-                    branch,rank,nextProduction,abandoned != 0);
+                    ranks,nextProduction,abandoned != 0);
             }
             if(!Count(reader,MaxObjects,24,out frame.CoreCount))return false;previous=0;
             for(int index=0;index<frame.CoreCount;index++)

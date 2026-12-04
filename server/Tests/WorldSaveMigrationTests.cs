@@ -705,6 +705,8 @@ public sealed class WorldSaveMigrationTests
         var checkpoint = (JObject)original["Save"]!["World"]!;
         string hash = new GameDataDocument(originalJson).Sha256;
         original["DataHash"] = checkpoint["DataHash"] = hash;
+        JToken currentBuildings = checkpoint["Buildings"]!.DeepClone();
+        ToSchemaFiveBuildings(checkpoint);
         checkpoint["SchemaVersion"] = 4;
         checkpoint.Remove("LayoutVersion");
         File.WriteAllText(input.Primary, original.ToString(Formatting.None));
@@ -717,9 +719,77 @@ public sealed class WorldSaveMigrationTests
         var restored = SimulationWorld.RestoreCheckpoint(input.Rules, saved.World);
         Assert.Null(restored.MapLayout);
         JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(destination, "world-test.json")))["Save"]!["World"]!;
-        foreach (string key in new[] { "Players", "Units", "Buildings", "Cores", "Ecology" })
+        foreach (string key in new[] { "Players", "Units", "Cores", "Ecology" })
             Assert.True(JToken.DeepEquals(checkpoint[key], migrated[key]), key);
+        Assert.True(JToken.DeepEquals(currentBuildings, migrated["Buildings"]));
         Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
+    }
+
+    [Fact]
+    public void SchemaFiveMigrationMovesTheChosenBranchRankWithoutChangingOtherState()
+    {
+        using var directory = new TestDirectory();
+        GameRules rules = GameRulesTests.Rules();
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 220), baseLevel: 3, cores: 500,
+            natureForge: true, energyForge: true));
+        var world = new SimulationWorld(rules, setup, 7);
+        BuildingView[] forges = world.GetView(1).Buildings.Where(building => building.Kind is BuildingKind.NatureForge or BuildingKind.EnergyForge)
+            .OrderBy(building => building.Kind).ToArray();
+        Assert.Equal(2, forges.Length);
+        foreach (var command in new[] {
+                     SimCommand.UpgradeFacility(1, forges[0].Id, FacilityUpgradeBranch.B, 1),
+                     SimCommand.UpgradeFacility(2, forges[0].Id, FacilityUpgradeBranch.B, 2),
+                     SimCommand.UpgradeFacility(3, forges[1].Id, FacilityUpgradeBranch.A, 1) })
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, command));
+        world.Step();
+        string source = directory.Child("before"), output = directory.PathFor("after");
+        new FileWorldStore(source, rules).Save(new WorldSave("test", world.CaptureCheckpoint(),
+            new() { ["00112233445566778899aabbccddeeff"] = 1 }, 2));
+        string primary = Path.Combine(source, "world-test.json");
+        JObject wrapper = JObject.Parse(File.ReadAllText(primary));
+        var checkpoint = (JObject)wrapper["Save"]!["World"]!;
+        JObject expected = (JObject)checkpoint.DeepClone();
+        ToSchemaFiveBuildings(checkpoint);
+        checkpoint["SchemaVersion"] = 5;
+        File.WriteAllText(primary, wrapper.ToString(Formatting.None));
+        byte[] sourceBytes = File.ReadAllBytes(primary);
+        // 스키마 6 로더는 스키마 5 저장을 직접 열지 않는다.
+        Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("test"));
+
+        Assert.Equal(0, WorldSaveMigration.Run(source, output, TargetData, TargetData));
+
+        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-test.json")))["Save"]!["World"]!;
+        Assert.True(JToken.DeepEquals(expected, migrated));
+        WorldSave saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("test"));
+        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
+        Assert.True(restored.TryResumeGhost(1));
+        BuildingView[] after = restored.GetView(1).Buildings.Where(building => building.Id == forges[0].Id || building.Id == forges[1].Id)
+            .OrderBy(building => building.Kind).ToArray();
+        Assert.Equal(new FacilityUpgradeRanks(0, 2), after[0].UpgradeRanks);
+        Assert.Equal(new FacilityUpgradeRanks(1, 0), after[1].UpgradeRanks);
+        Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
+
+        // 스키마 5 형식이 아닌 값은 출력 없이 거절한다.
+        foreach (JObject building in checkpoint["Buildings"]!)
+            if ((int)building["Id"]! == forges[0].Id) building["UpgradeBranch"] = 0;
+        File.WriteAllText(primary, wrapper.ToString(Formatting.None));
+        Assert.Throws<ArgumentException>(() => WorldSaveMigration.Run(source, directory.PathFor("rejected"), TargetData, TargetData));
+        Assert.False(Directory.Exists(directory.PathFor("rejected")));
+    }
+
+    // 스키마 6의 갈래별 단계를 스키마 5의 선택 갈래·단계 필드로 되돌린다. 테스트 fixture는 한 갈래만 올린 시설만 쓴다.
+    private static void ToSchemaFiveBuildings(JObject checkpoint)
+    {
+        foreach (JObject building in checkpoint["Buildings"]!)
+        {
+            int a = (int)building["UpgradeRankA"]!, b = (int)building["UpgradeRankB"]!;
+            Assert.True(a == 0 || b == 0);
+            building.Remove("UpgradeRankA");
+            building.Remove("UpgradeRankB");
+            building.Add("UpgradeBranch", a != 0 ? (int)FacilityUpgradeBranch.A : b != 0 ? (int)FacilityUpgradeBranch.B : 0);
+            building.Add("UpgradeRank", Math.Max(a, b));
+        }
     }
 
     [Fact]
@@ -857,7 +927,7 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(world.GetView(1).CoreBalance, view.CoreBalance);
         Assert.Equal(1, view.ReservedPopulation);
         BuildingView producer = Assert.Single(view.Buildings, building => building.Id == collector.Id);
-        Assert.Equal(0, producer.UpgradeRank);
+        Assert.Equal(default, producer.UpgradeRanks);
         Assert.Equal(view.Tick + rules.CollectorIntervalTicks, producer.NextProductionTick);
         Assert.Equal(input, File.ReadAllBytes(pathToSave));
 
@@ -1078,7 +1148,7 @@ public sealed class WorldSaveMigrationTests
         if (world["Candidates"] is JArray candidates)
             foreach (JObject candidate in candidates) candidate.Remove("TrainingAttackBonus");
         foreach (JObject building in world["Buildings"]!)
-            foreach (string field in new[] { "UpgradeBranch", "UpgradeRank", "NextProductionTick", "ProductionPausedAtTick", "PaidCores" })
+            foreach (string field in new[] { "UpgradeRankA", "UpgradeRankB", "NextProductionTick", "ProductionPausedAtTick", "PaidCores" })
                 building.Remove(field);
     }
 

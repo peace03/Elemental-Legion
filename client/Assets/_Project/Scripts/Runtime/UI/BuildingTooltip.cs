@@ -26,16 +26,17 @@ namespace ElementalLegion.Client.UI
         private UnityEngine.UI.Button demolish;
         private TMP_Text demolitionLabel;
         private Action<int> demolishFacility;
-        private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[2];
-        private readonly TMP_Text[] actionLabels = new TMP_Text[2];
+        // 시설은 갈래마다 버튼 한 줄을 쓰고, 원시핵은 첫 줄만 쓴다.
+        private readonly UnityEngine.UI.Button[] actions = new UnityEngine.UI.Button[FacilityUpgradeRanks.BranchCount];
+        private readonly TMP_Text[] actionLabels = new TMP_Text[FacilityUpgradeRanks.BranchCount];
         private TMP_Text progression, feedback;
         private Action upgradeBase;
         private Action<int, FacilityUpgradeBranch, byte> upgradeFacility;
         private Action reportInsufficientCores;
-        private readonly FacilityUpgradeBranch[] actionBranches = new FacilityUpgradeBranch[2];
-        private readonly bool[] actionLacksCores = new bool[2];
-        private byte nextRank, lastRank;
-        private FacilityUpgradeBranch lastBranch;
+        private readonly FacilityUpgradeBranch[] actionBranches = new FacilityUpgradeBranch[FacilityUpgradeRanks.BranchCount];
+        private readonly byte[] actionRanks = new byte[FacilityUpgradeRanks.BranchCount];
+        private readonly bool[] actionLacksCores = new bool[FacilityUpgradeRanks.BranchCount];
+        private FacilityUpgradeRanks lastRanks;
         private int lastBaseLevel, lastProductionSeconds, requestEntity;
         private long lastCoreBalance;
         private bool lastOwned, lastPinned, waiting;
@@ -248,7 +249,7 @@ namespace ElementalLegion.Client.UI
                 return;
             }
             if (lastKind == BuildingKind.Base) upgradeBase?.Invoke();
-            else upgradeFacility?.Invoke(lastEntity, actionBranches[slot], nextRank);
+            else upgradeFacility?.Invoke(lastEntity, actionBranches[slot], actionRanks[slot]);
         }
 
         private void RequestDemolition()
@@ -270,7 +271,7 @@ namespace ElementalLegion.Client.UI
                 ghost != lastGhost || remembered != lastRemembered || building.IsUnderConstruction != lastUnderConstruction ||
                 building.Abandoned != lastAbandoned ||
                 own != lastOwned || pinned != lastPinned || level != lastBaseLevel || cores != lastCoreBalance ||
-                building.UpgradeRank != lastRank || building.UpgradeBranch != lastBranch || productionSeconds != lastProductionSeconds ||
+                building.UpgradeRanks != lastRanks || productionSeconds != lastProductionSeconds ||
                 !root.gameObject.activeSelf)
             {
                 if (!root.gameObject.activeSelf || building.Id != lastEntity || !own || !pinned) feedback.text = string.Empty;
@@ -293,14 +294,13 @@ namespace ElementalLegion.Client.UI
                 lastPinned = pinned;
                 lastBaseLevel = level;
                 lastCoreBalance = cores;
-                lastRank = building.UpgradeRank;
-                lastBranch = building.UpgradeBranch;
+                lastRanks = building.UpgradeRanks;
                 lastProductionSeconds = productionSeconds;
                 title.text = IsTower(building.Kind) && building.TowerElement >= 0 && building.TowerElement < elements.Length
                     ? $"{Name(building.Kind)}\n<size=14>{elements[building.TowerElement]}</size>" : Name(building.Kind);
                 detail.text = own && building.Kind == BuildingKind.Collector
-                    ? $"{rules.CollectorProductionTicks(building.UpgradeBranch, building.UpgradeRank) * rules.DeltaTime:0.##}초마다 " +
-                      $"{rules.CollectorProductionAmount(building.UpgradeBranch, building.UpgradeRank)}핵 생성" +
+                    ? $"{rules.CollectorProductionTicks(building.UpgradeRanks) * rules.DeltaTime:0.##}초마다 " +
+                      $"{rules.CollectorProductionAmount(building.UpgradeRanks)}핵 생성" +
                       (productionSeconds >= 0 ? $" · 다음 생성 {productionSeconds}초" : string.Empty)
                     : IsTower(building.Kind) ? TowerDescription(rules, building, own) : Function(rules, building.Kind);
                 text.Clear();
@@ -362,19 +362,25 @@ namespace ElementalLegion.Client.UI
                 return;
             }
 
-            byte rank = building.UpgradeRank;
-            string current = rank == 0 ? "기본" : DescribeEffect(building.Kind, building.UpgradeBranch, rank);
-            progression.text = $"{rank}/{GameRules.MaxFacilityUpgradeRank}단계 · {current}" +
-                (rank == GameRules.MaxFacilityUpgradeRank ? " · 최대 단계" : string.Empty);
-            if (rank == GameRules.MaxFacilityUpgradeRank)
+            // 갈래는 서로 독립이므로 갈래마다 현재 단계와 다음 단계 버튼을 따로 보여 준다.
+            text.Clear();
+            for (int slot = 0; slot < actions.Length; slot++)
             {
-                HideActions();
-                return;
+                FacilityUpgradeBranch branch = FacilityUpgradeRanks.Branch(slot);
+                byte rank = building.UpgradeRanks[branch];
+                if (slot > 0) text.Append('\n');
+                text.Append(BranchName(building.Kind, branch)).Append(' ').Append(rank).Append('/')
+                    .Append(GameRules.MaxFacilityUpgradeRank).Append("단계");
+                if (rank > 0) text.Append(" · ").Append(DescribeEffect(building.Kind, branch, rank));
+                if (rank >= GameRules.MaxFacilityUpgradeRank)
+                {
+                    text.Append(" · 최대 단계");
+                    actions[slot].gameObject.SetActive(false);
+                    continue;
+                }
+                ConfigureFacilityAction(slot, building.Kind, branch, (byte)(rank + 1), level, cores, operational);
             }
-            nextRank = (byte)(rank + 1);
-            ConfigureFacilityAction(0, building.Kind, rank == 0 ? FacilityUpgradeBranch.A : building.UpgradeBranch, level, cores, operational);
-            if (rank == 0) ConfigureFacilityAction(1, building.Kind, FacilityUpgradeBranch.B, level, cores, operational);
-            else actions[1].gameObject.SetActive(false);
+            progression.SetText(text);
         }
 
         private void HideActions()
@@ -382,11 +388,16 @@ namespace ElementalLegion.Client.UI
             foreach (var action in actions) action.gameObject.SetActive(false);
         }
 
-        private void ConfigureFacilityAction(int slot, BuildingKind kind, FacilityUpgradeBranch branch, int level,
+        private void ConfigureFacilityAction(int slot, BuildingKind kind, FacilityUpgradeBranch branch, byte nextRank, int level,
             long cores, bool operational)
         {
-            if (!rules.TryGetFacilityUpgrade(kind, branch, nextRank, out FacilityUpgrade upgrade)) return;
+            if (!rules.TryGetFacilityUpgrade(kind, branch, nextRank, out FacilityUpgrade upgrade))
+            {
+                actions[slot].gameObject.SetActive(false);
+                return;
+            }
             actionBranches[slot] = branch;
+            actionRanks[slot] = nextRank;
             int required = GameRules.FacilityUpgradeRequiredLevel(nextRank);
             bool unlocked = level >= required;
             bool lacksCores = cores < upgrade.Cost;
@@ -402,6 +413,14 @@ namespace ElementalLegion.Client.UI
             actions[slot].gameObject.SetActive(true);
             actions[slot].interactable = eligible && (!lacksCores || reportInsufficientCores != null);
             actionLabels[slot].text = condition == null ? caption : $"{caption}\n<size=11>{condition}</size>";
+        }
+
+        private static string BranchName(BuildingKind kind, FacilityUpgradeBranch branch)
+        {
+            bool a = branch == FacilityUpgradeBranch.A;
+            if (kind == BuildingKind.Collector) return a ? "생성 주기" : "생산량";
+            if (IsTower(kind)) return a ? "사거리" : "공격력";
+            return a ? "양성비 할인" : "원소 공격력";
         }
 
         private string DescribeEffect(BuildingKind kind, FacilityUpgradeBranch branch, int rank)
@@ -493,8 +512,7 @@ namespace ElementalLegion.Client.UI
 
         internal static float TowerRange(GameRules rules, BuildingView building, bool own)
         {
-            if (own && building.UpgradeBranch == FacilityUpgradeBranch.A &&
-                rules.TryGetFacilityUpgrade(building.Kind, building.UpgradeBranch, building.UpgradeRank, out FacilityUpgrade upgrade))
+            if (own && rules.TryGetFacilityUpgrade(building.Kind, FacilityUpgradeBranch.A, building.UpgradeRanks.A, out FacilityUpgrade upgrade))
                 return (float)upgrade.Effect;
             return rules.TowerRange;
         }
@@ -504,8 +522,7 @@ namespace ElementalLegion.Client.UI
             if (building.TowerElement < 0 || building.TowerElement >= rules.Elements.Count)
                 return Function(rules, building.Kind);
             rules.GetTowerCombatStats(building.Kind, building.TowerElement,
-                own ? building.UpgradeBranch : FacilityUpgradeBranch.None, own ? building.UpgradeRank : 0,
-                out float range, out float damage);
+                own ? building.UpgradeRanks : default, out float range, out float damage);
             return $"{(own ? "사거리" : "기본 사거리")} {range:0.##}m · 공격력 {damage:0.##}\n가장 가까운 적 또는 중립 원소를 공격합니다.";
         }
 

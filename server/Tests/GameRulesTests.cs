@@ -76,10 +76,12 @@ public sealed class GameRulesTests
     {
         GameRules rules = Rules();
         int water = rules.ElementIndex("water"), fire = rules.ElementIndex("fire"), light = rules.ElementIndex("light");
-        Assert.Equal(7, rules.TrainingCost(water, water, FacilityUpgradeBranch.A, 1));
-        Assert.Equal(8, rules.TrainingCost(water, fire, FacilityUpgradeBranch.A, 1));
-        Assert.Equal(9, rules.TrainingCost(light, water, FacilityUpgradeBranch.A, 4));
-        Assert.Equal(17, rules.TrainingCost(light, water, FacilityUpgradeBranch.B, 4));
+        Assert.Equal(7, rules.TrainingCost(water, water, new FacilityUpgradeRanks(1, 0)));
+        Assert.Equal(8, rules.TrainingCost(water, fire, new FacilityUpgradeRanks(1, 0)));
+        Assert.Equal(9, rules.TrainingCost(light, water, new FacilityUpgradeRanks(4, 0)));
+        Assert.Equal(17, rules.TrainingCost(light, water, new FacilityUpgradeRanks(0, 4)));
+        // 공격력 갈래를 함께 올려도 할인은 A 단계만 따른다.
+        Assert.Equal(9, rules.TrainingCost(light, water, new FacilityUpgradeRanks(4, 4)));
     }
 
     [Fact]

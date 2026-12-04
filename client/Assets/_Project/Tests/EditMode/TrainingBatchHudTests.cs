@@ -132,7 +132,7 @@ namespace ElementalLegion.Client.Tests
             var buttons = Field<Button[]>("train");
             var tabs = Field<Button[]>("trainingTabs");
             int quantity = 1;
-            void AssertPrices(ElementGroup group, FacilityUpgradeBranch branch = FacilityUpgradeBranch.None, int rank = 0)
+            void AssertPrices(ElementGroup group, FacilityUpgradeRanks ranks = default)
             {
                 for (int index = 0; index < buttons.Length; index++)
                 {
@@ -145,7 +145,7 @@ namespace ElementalLegion.Client.Tests
                     Assert.That(icon, Is.Not.Null, element.Id);
                     Assert.That(icon.raycastTarget, Is.False);
                     var label = price.Find("Training cost").GetComponent<TMP_Text>();
-                    long expected = (long)rules.TrainingCost(index, frame.MainElement, branch, rank) * quantity;
+                    long expected = (long)rules.TrainingCost(index, frame.MainElement, ranks) * quantity;
                     Assert.That(label.text, Is.EqualTo(expected.ToString("N0")), element.Id);
                     Assert.That(label.raycastTarget, Is.False);
                 }
@@ -163,9 +163,10 @@ namespace ElementalLegion.Client.Tests
             AssertPrices(ElementGroup.Energy);
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[1] = new BuildingView(2, 1, BuildingKind.EnergyForge, default, 1, 100, 100,
-                -1, 0, 0, FacilityUpgradeBranch.A, 3);
+                -1, 0, 0, new FacilityUpgradeRanks(3, 2));
             hud.Apply(frame);
-            AssertPrices(ElementGroup.Energy, FacilityUpgradeBranch.A, 3);
+            // 공격력 갈래를 함께 올려도 가격은 할인 갈래 단계를 따른다.
+            AssertPrices(ElementGroup.Energy, new FacilityUpgradeRanks(3, 2));
 
             buildings[1] = default;
             hud.Apply(frame);
@@ -298,8 +299,8 @@ namespace ElementalLegion.Client.Tests
             Field<Button[]>("trainingQuantities")[1].onClick.Invoke();
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1, 100, 100,
-                -1, 0, 0, FacilityUpgradeBranch.A, 3);
-            int discounted = rules.TrainingCost(0, frame.MainElement, FacilityUpgradeBranch.A, 3) * 2;
+                -1, 0, 0, new FacilityUpgradeRanks(3, 0));
+            int discounted = rules.TrainingCost(0, frame.MainElement, new FacilityUpgradeRanks(3, 0)) * 2;
             Set("CoreBalance", discounted);
             hud.Apply(frame);
             Assert.That(Field<TMP_Text>("trainingConfirmLabel").text, Does.Contain($"{discounted}핵"));
@@ -317,11 +318,11 @@ namespace ElementalLegion.Client.Tests
 
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1, 100, 100,
-                -1, 0, 0, FacilityUpgradeBranch.A, 3, abandoned: true);
+                -1, 0, 0, new FacilityUpgradeRanks(3, 0), abandoned: true);
             hud.Apply(frame);
             Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
             buildings[2] = new BuildingView(3, 1, BuildingKind.NatureForge, default, 1, 100, 100,
-                -1, 0, 0, FacilityUpgradeBranch.B, 2);
+                -1, 0, 0, new FacilityUpgradeRanks(1, 2));
             typeof(GameplayFrame).GetField("BuildingCount", Hidden).SetValue(frame, 3);
             hud.Apply(frame);
             Assert.That(rules.TryGetFacilityUpgrade(BuildingKind.NatureForge, FacilityUpgradeBranch.B, 2, out var upgrade), Is.True);

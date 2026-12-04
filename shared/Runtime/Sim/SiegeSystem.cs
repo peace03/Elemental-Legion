@@ -104,7 +104,7 @@ namespace ElementalLegion.Shared.Sim
                 if (tower.TowerElement < 0 || tower.Health <= 0 || tower.IsUnderConstruction || tower.Abandoned) continue;
                 tower.AttackRemaining -= world.Rules.DeltaTime;
                 if (tower.AttackRemaining > 0) continue;
-                world.Rules.GetTowerCombatStats(tower.Kind, tower.TowerElement, tower.UpgradeBranch, tower.UpgradeRank,
+                world.Rules.GetTowerCombatStats(tower.Kind, tower.TowerElement, tower.UpgradeRanks,
                     out float range, out float baseDamage);
                 world.Grid.Query(tower.Position, range, world.Query);
                 UnitState closest = null;

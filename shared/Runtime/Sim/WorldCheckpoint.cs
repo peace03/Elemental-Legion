@@ -11,7 +11,7 @@ namespace ElementalLegion.Shared.Sim
     [JsonObject(MemberSerialization.OptIn)]
     public sealed class WorldCheckpoint
     {
-        public const int CurrentSchema = 5;
+        public const int CurrentSchema = 6;
         [JsonProperty(Required = Required.Always)] public int SchemaVersion { get; private set; }
         [JsonProperty(Required = Required.Always)] public string DataHash { get; private set; }
         [JsonProperty(Required = Required.Always)] public long Tick { get; private set; }
@@ -124,7 +124,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     Id = building.Id, Owner = building.OwnerId, Kind = building.Kind, Position = building.Position,
                     TowerElement = building.TowerElement, Health = building.Health, AttackRemaining = building.AttackRemaining,
-                    UpgradeBranch = building.UpgradeBranch, UpgradeRank = building.UpgradeRank,
+                    UpgradeRankA = building.UpgradeRanks.A, UpgradeRankB = building.UpgradeRanks.B,
                     NextProductionTick = building.NextProductionTick, ProductionPausedAtTick = building.ProductionPausedAtTick,
                     ConstructionEndTick = building.ConstructionEndTick, KillerOwner = building.KillerOwner,
                     KillerSource = building.KillerSource, KillerElement = building.KillerElement, KillerSquad = building.KillerSquad,
@@ -386,12 +386,12 @@ namespace ElementalLegion.Shared.Sim
                 ValidateFacility(rules, player, saved);
                 long paidCores = saved.PaidCores ?? RecoverPaidCores(rules, player, saved,
                     LayoutVersion == 0 && Ecology == null && bases.TryGetValue(player.Id, out int baseId) ? baseId : 0);
-                Check(paidCores >= 0 && paidCores <= (saved.UpgradeRank + 1L) * int.MaxValue &&
+                Check(paidCores >= 0 && paidCores <= (saved.Ranks.Total + 1L) * int.MaxValue &&
                     (saved.Kind != BuildingKind.Base || paidCores == 0), "시설 실지불 비용");
                 var building = new BuildingState(saved.Id, saved.Owner, saved.Kind, saved.Position, rules, saved.TowerElement)
                 {
                     Health = saved.Health, AttackRemaining = saved.AttackRemaining, ConstructionEndTick = saved.ConstructionEndTick,
-                    UpgradeBranch = saved.UpgradeBranch, UpgradeRank = saved.UpgradeRank,
+                    UpgradeRanks = saved.Ranks,
                     NextProductionTick = saved.NextProductionTick, ProductionPausedAtTick = saved.ProductionPausedAtTick,
                     KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource, KillerElement = saved.KillerElement, KillerSquad = saved.KillerSquad,
                     FreeOrigin = saved.FreeOrigin, Abandoned = saved.Abandoned, PaidCores = paidCores
@@ -549,13 +549,15 @@ namespace ElementalLegion.Shared.Sim
             if (item.Cost == baseCost && item.AttackBonus == 0) return true;
             if (item.Cost < 0 || item.Cost > Math.Max(1, baseCost) || !ValidTrainingAttackBonus(item.AttackBonus)) return false;
             BuildingKind forge = rules.Elements[item.Element].Group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
+            // 할인(A)과 공격력(B) 갈래는 독립적으로 오르므로 지불액과 보너스를 각 갈래의 도달 가능한 단계에서 따로 확인한다.
+            bool costValid = item.Cost == baseCost, bonusValid = item.AttackBonus == 0;
             for (int rank = 1; rank <= GameRules.MaxFacilityUpgradeRank && GameRules.FacilityUpgradeRequiredLevel(rank) <= player.BaseLevel; rank++)
             {
-                if (item.AttackBonus == 0 && item.Cost == rules.TrainingCost(item.Element, player.MainElement, FacilityUpgradeBranch.A, rank)) return true;
-                if (item.Cost == baseCost && rules.TryGetFacilityUpgrade(forge, FacilityUpgradeBranch.B, rank, out FacilityUpgrade upgrade) &&
-                    item.AttackBonus == (float)(upgrade.Effect / 100d)) return true;
+                costValid |= item.Cost == rules.TrainingCost(item.Element, player.MainElement, new FacilityUpgradeRanks((byte)rank, 0));
+                bonusValid |= rules.TryGetFacilityUpgrade(forge, FacilityUpgradeBranch.B, rank, out FacilityUpgrade upgrade) &&
+                    item.AttackBonus == (float)(upgrade.Effect / 100d);
             }
-            return false;
+            return costValid && bonusValid;
         }
 
         private static long RecoverPaidCores(GameRules rules, PlayerState player, BuildingData saved, int baseId)
@@ -564,8 +566,12 @@ namespace ElementalLegion.Shared.Sim
                 IsLegacyOpeningForge(saved.Kind, saved.Id - baseId, saved.Position, player.BasePosition, rules.MapSize,
                     rules.BaseRadius + rules.BuildingRadius(saved.Kind) + rules.SlotSpacing);
             long paid = saved.Kind == BuildingKind.Base || saved.FreeOrigin || initialForge ? 0 : rules.BuildingCost(saved.Kind);
-            for (int rank = 1; rank <= saved.UpgradeRank; rank++)
-                if (rules.TryGetFacilityUpgrade(saved.Kind, saved.UpgradeBranch, rank, out FacilityUpgrade upgrade)) paid += upgrade.Cost;
+            for (int index = 0; index < FacilityUpgradeRanks.BranchCount; index++)
+            {
+                FacilityUpgradeBranch branch = FacilityUpgradeRanks.Branch(index);
+                for (int rank = 1; rank <= saved.Ranks[branch]; rank++)
+                    if (rules.TryGetFacilityUpgrade(saved.Kind, branch, rank, out FacilityUpgrade upgrade)) paid += upgrade.Cost;
+            }
             return paid;
         }
 
@@ -583,9 +589,8 @@ namespace ElementalLegion.Shared.Sim
 
         private void ValidateFacility(GameRules rules, PlayerState player, BuildingData saved)
         {
-            Check(saved.UpgradeRank == 0 ? saved.UpgradeBranch == FacilityUpgradeBranch.None :
-                saved.ConstructionEndTick == 0 && rules.TryGetFacilityUpgrade(saved.Kind, saved.UpgradeBranch, saved.UpgradeRank, out _) &&
-                GameRules.FacilityUpgradeRequiredLevel(saved.UpgradeRank) <= player.BaseLevel, "시설 업그레이드 단계");
+            Check((saved.Ranks.Total == 0 || saved.ConstructionEndTick == 0) &&
+                rules.ValidFacilityUpgradeRanks(saved.Kind, saved.Ranks, player.BaseLevel), "시설 업그레이드 단계");
             if (saved.Kind != BuildingKind.Collector || saved.ConstructionEndTick != 0 || saved.Abandoned)
             {
                 Check(saved.NextProductionTick == 0 && saved.ProductionPausedAtTick == -1, "비생산 시설 타이머");
@@ -595,7 +600,7 @@ namespace ElementalLegion.Shared.Sim
             long reference = paused ? saved.ProductionPausedAtTick : Tick;
             Check((paused ? reference >= 0 && reference <= Tick : saved.ProductionPausedAtTick == -1) &&
                 saved.NextProductionTick > reference &&
-                saved.NextProductionTick - reference <= rules.CollectorProductionTicks(saved.UpgradeBranch, saved.UpgradeRank), "포집기 생산 타이머");
+                saved.NextProductionTick - reference <= rules.CollectorProductionTicks(saved.Ranks), "포집기 생산 타이머");
         }
 
         internal static void ValidateTrainingTimer(WorldState world, PlayerState player)
@@ -772,9 +777,10 @@ namespace ElementalLegion.Shared.Sim
             public float Health;
             public double AttackRemaining;
             public long ConstructionEndTick;
-            public FacilityUpgradeBranch UpgradeBranch;
-            public byte UpgradeRank;
+            // 스키마 6부터 갈래별 단계를 따로 저장한다. 스키마 5의 UpgradeBranch/UpgradeRank는 이관 때 변환한다.
+            public byte UpgradeRankA, UpgradeRankB;
             public long NextProductionTick, ProductionPausedAtTick;
+            internal FacilityUpgradeRanks Ranks => new FacilityUpgradeRanks(UpgradeRankA, UpgradeRankB);
         }
 
         [JsonObject(ItemRequired = Required.Always)]

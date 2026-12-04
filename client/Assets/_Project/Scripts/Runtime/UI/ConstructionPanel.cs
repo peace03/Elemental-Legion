@@ -494,7 +494,7 @@ namespace ElementalLegion.Client.UI
             string description = BuildingTooltip.Function(rules, kind);
             if (BuildingTooltip.IsTower(kind) && SelectedTowerElement(kind) is int element && element >= 0)
             {
-                rules.GetTowerCombatStats(kind, element, FacilityUpgradeBranch.None, 0, out float range, out float damage);
+                rules.GetTowerCombatStats(kind, element, default, out float range, out float damage);
                 description = $"사거리 {range:0.##}m · 공격력 {damage:0.##}\n범위 안의 가장 가까운 적 또는 중립 원소를 공격합니다.";
             }
             detail.text = $"{terms}{(reason == null ? string.Empty : $" · {reason}")}\n{description}";

@@ -165,21 +165,28 @@ namespace ElementalLegion.Shared.Sim
         private SimCommand? UpgradeFacility(WorldView view)
         {
             int reserve = TrainingPrice(view, view.MainElement);
-            BuildingView selected = default;
+            int selectedId = 0;
+            FacilityUpgradeBranch selectedBranch = FacilityUpgradeBranch.None;
+            byte selectedRank = 0;
             foreach (BuildingView building in view.Buildings)
             {
                 if (building.OwnerId != playerId || building.IsUnderConstruction || building.GhostEndTick != 0) continue;
-                byte rank = (byte)(building.UpgradeRank + 1);
-                FacilityUpgradeBranch branch = building.UpgradeRank == 0 ? FacilityUpgradeBranch.A : building.UpgradeBranch;
-                if (!rules.TryGetFacilityUpgrade(building.Kind, branch, rank, out FacilityUpgrade upgrade) ||
-                    view.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(rank) ||
-                    view.CoreBalance < upgrade.Cost + (long)reserve) continue;
-                if (building.Kind == BuildingKind.Collector)
-                    return SimCommand.UpgradeFacility(++sequence, building.Id, branch, rank);
-                if (selected.Id == 0) selected = building;
+                // 갈래는 독립적으로 오르므로 A부터 살 수 있는 다음 단계를 찾는다.
+                for (int index = 0; index < FacilityUpgradeRanks.BranchCount; index++)
+                {
+                    FacilityUpgradeBranch branch = FacilityUpgradeRanks.Branch(index);
+                    byte rank = (byte)(building.UpgradeRanks[branch] + 1);
+                    if (rank > GameRules.MaxFacilityUpgradeRank ||
+                        !rules.TryGetFacilityUpgrade(building.Kind, branch, rank, out FacilityUpgrade upgrade) ||
+                        view.BaseLevel < GameRules.FacilityUpgradeRequiredLevel(rank) ||
+                        view.CoreBalance < upgrade.Cost + (long)reserve) continue;
+                    if (building.Kind == BuildingKind.Collector)
+                        return SimCommand.UpgradeFacility(++sequence, building.Id, branch, rank);
+                    if (selectedId == 0) (selectedId, selectedBranch, selectedRank) = (building.Id, branch, rank);
+                    break;
+                }
             }
-            return selected.Id == 0 ? (SimCommand?)null : SimCommand.UpgradeFacility(++sequence, selected.Id,
-                selected.UpgradeRank == 0 ? FacilityUpgradeBranch.A : selected.UpgradeBranch, (byte)(selected.UpgradeRank + 1));
+            return selectedId == 0 ? (SimCommand?)null : SimCommand.UpgradeFacility(++sequence, selectedId, selectedBranch, selectedRank);
         }
 
         private int TrainingPrice(WorldView view, int element)
@@ -187,7 +194,7 @@ namespace ElementalLegion.Shared.Sim
             BuildingKind kind = rules.Elements[element].Group == ElementGroup.Nature ? BuildingKind.NatureForge : BuildingKind.EnergyForge;
             foreach (BuildingView building in view.Buildings)
                 if (building.OwnerId == playerId && building.Kind == kind && !building.IsUnderConstruction)
-                    return rules.TrainingCost(element, view.MainElement, building.UpgradeBranch, building.UpgradeRank);
+                    return rules.TrainingCost(element, view.MainElement, building.UpgradeRanks);
             return rules.TrainingCost(element, view.MainElement);
         }
 

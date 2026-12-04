@@ -24,8 +24,9 @@ namespace ElementalLegion.Shared.Sim
                     break;
                 }
             if (forge == null) return CommandFailure.NotUnlocked;
-            int cost = world.Rules.TrainingCost(element, player.MainElement, forge.UpgradeBranch, forge.UpgradeRank);
-            float attackBonus = world.Rules.TrainingAttackBonus(kind, forge.UpgradeBranch, forge.UpgradeRank);
+            // 할인(A)과 공격력(B) 갈래를 함께 올렸으면 둘 다 이 주문에 적용한다.
+            int cost = world.Rules.TrainingCost(element, player.MainElement, forge.UpgradeRanks);
+            float attackBonus = world.Rules.TrainingAttackBonus(kind, forge.UpgradeRanks);
             long totalCost = (long)cost * count;
             if (player.Cores < totalCost) return CommandFailure.InsufficientCores;
             if (!world.TryReserveUnitSlots(count)) return CommandFailure.PopulationCap;

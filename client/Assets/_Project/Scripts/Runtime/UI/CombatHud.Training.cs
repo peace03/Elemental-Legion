@@ -212,7 +212,7 @@ namespace ElementalLegion.Client.UI
             {
                 if (rules.Elements[index].Group != trainingGroup) continue;
                 ref var price = ref trainingPrices[index];
-                long cost = (long)rules.TrainingCost(index, frame.MainElement, forge.UpgradeBranch, forge.UpgradeRank) * quantity;
+                long cost = (long)rules.TrainingCost(index, frame.MainElement, forge.UpgradeRanks) * quantity;
                 if (cost == price.DisplayedCost) continue;
                 price.DisplayedCost = cost;
                 price.Label.text = cost.ToString("N0");
@@ -272,7 +272,7 @@ namespace ElementalLegion.Client.UI
             ElementDefinition definition = rules.Elements[element];
             if (definition.Effect == EffectKind.Heal) return (true, definition.Heal, definition.Range);
             float bonus = TryGetTrainingForge(frame, definition.Group, out BuildingView forge)
-                ? rules.TrainingAttackBonus(forge.Kind, forge.UpgradeBranch, forge.UpgradeRank) : 0;
+                ? rules.TrainingAttackBonus(forge.Kind, forge.UpgradeRanks) : 0;
             return (false, definition.Attack * (1 + bonus), definition.Range);
         }
 
@@ -314,7 +314,7 @@ namespace ElementalLegion.Client.UI
         internal static bool TryGetForgePrice(GameRules rules, GameplayFrame frame, int element, out int price)
         {
             bool found = TryGetTrainingForge(frame, rules.Elements[element].Group, out BuildingView forge);
-            price = rules.TrainingCost(element, frame.MainElement, forge.UpgradeBranch, forge.UpgradeRank);
+            price = rules.TrainingCost(element, frame.MainElement, forge.UpgradeRanks);
             return found;
         }
 

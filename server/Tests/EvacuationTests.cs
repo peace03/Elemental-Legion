@@ -73,8 +73,7 @@ public sealed class EvacuationTests
         BuildingState collector = state.Buildings.Last();
         Vector2 collectorOffset = collector.Position - origin;
         collector.Health -= 7;
-        collector.UpgradeBranch = FacilityUpgradeBranch.B;
-        collector.UpgradeRank = 1;
+        collector.UpgradeRanks = new FacilityUpgradeRanks(0, 1);
         float collectorHealth = collector.Health;
         long productionTick = collector.NextProductionTick;
         state.AddBuilding(owner, BuildingKind.NatureTower, origin + new Vector2(20, 0),
@@ -111,8 +110,7 @@ public sealed class EvacuationTests
         Assert.Equal(baseLevel, view.BaseLevel);
         Assert.Equal(destination + collectorOffset, collector.Position);
         Assert.Equal(collectorHealth, collector.Health);
-        Assert.Equal(FacilityUpgradeBranch.B, collector.UpgradeBranch);
-        Assert.Equal(1, collector.UpgradeRank);
+        Assert.Equal(new FacilityUpgradeRanks(0, 1), collector.UpgradeRanks);
         Assert.Equal(productionTick, collector.NextProductionTick);
         Assert.Equal(destination + unfinishedOffset, unfinished.Position);
         Assert.Equal(constructionEnd, unfinished.ConstructionEndTick);

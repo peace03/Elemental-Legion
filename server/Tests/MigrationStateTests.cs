@@ -37,8 +37,7 @@ public sealed class MigrationStateTests
         Assert.True(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.B, 4, out FacilityUpgrade upgrade));
         Assert.Equal(balance - upgrade.Cost, view.CoreBalance);
         collector = Assert.Single(view.Buildings, item => item.Kind == BuildingKind.Collector);
-        Assert.Equal(4, collector.UpgradeRank);
-        Assert.Equal(FacilityUpgradeBranch.B, collector.UpgradeBranch);
+        Assert.Equal(new FacilityUpgradeRanks(0, 4), collector.UpgradeRanks);
 
         long due = collector.NextProductionTick;
         while (view.Tick < due - 1) replacement.Step();
@@ -48,7 +47,7 @@ public sealed class MigrationStateTests
         Assert.Equal(view.CoreBalance, restarted.GetView(1).CoreBalance);
         Assert.True(restarted.TryResumeGhost(1));
         restarted.Step();
-        int amount = rules.CollectorProductionAmount(FacilityUpgradeBranch.B, 4);
+        int amount = rules.CollectorProductionAmount(new FacilityUpgradeRanks(0, 4));
         Assert.Equal(view.CoreBalance + amount, restarted.GetView(1).CoreBalance);
         Assert.Single(restarted.GetView(1).Events, item => item.Kind == SimEventKind.CoresProduced);
         var afterPayment = SimulationWorld.RestoreCheckpoint(rules, restarted.CaptureCheckpoint());

@@ -126,8 +126,8 @@ namespace ElementalLegion.Shared.Sim
         public int TowerElement { get; }
         public long GhostEndTick { get; }
         public long ConstructionEndTick { get; }
-        public FacilityUpgradeBranch UpgradeBranch { get; }
-        public byte UpgradeRank { get; }
+        /// <summary>소유자에게만 공개하는 갈래별 강화 단계다. 다른 관측자에게는 모두 0이다.</summary>
+        public FacilityUpgradeRanks UpgradeRanks { get; }
         public long NextProductionTick { get; }
         public bool Abandoned { get; }
         public bool IsUnderConstruction => ConstructionEndTick != 0;
@@ -136,18 +136,18 @@ namespace ElementalLegion.Shared.Sim
             : this(id, ownerId, kind, position, radius, 1, 1, -1, 0) { }
         public BuildingView(int id, int ownerId, BuildingKind kind, Vector2 position, float radius, float health, float maxHealth,
             int towerElement, long ghostEndTick, long constructionEndTick = 0,
-            FacilityUpgradeBranch upgradeBranch = FacilityUpgradeBranch.None, byte upgradeRank = 0, long nextProductionTick = 0, bool abandoned = false)
+            FacilityUpgradeRanks upgradeRanks = default, long nextProductionTick = 0, bool abandoned = false)
         {
             Id = id; OwnerId = ownerId; Kind = kind; Position = position; Radius = radius;
             Health = health; MaxHealth = maxHealth; TowerElement = towerElement; GhostEndTick = ghostEndTick;
             ConstructionEndTick = constructionEndTick;
-            UpgradeBranch = upgradeBranch; UpgradeRank = upgradeRank; NextProductionTick = nextProductionTick;
+            UpgradeRanks = upgradeRanks; NextProductionTick = nextProductionTick;
             Abandoned = abandoned;
         }
         internal BuildingView(BuildingState state, long ghostEndTick, bool own)
             : this(state.Id,state.OwnerId,state.Kind,state.Position,state.Radius,state.Health,state.MaxHealth,
                 state.TowerElement,ghostEndTick,state.ConstructionEndTick,
-                own ? state.UpgradeBranch : FacilityUpgradeBranch.None, own ? state.UpgradeRank : (byte)0,
+                own ? state.UpgradeRanks : default,
                 own && ghostEndTick == 0 && !state.IsUnderConstruction ? state.NextProductionTick : 0, state.Abandoned) { }
     }
 
