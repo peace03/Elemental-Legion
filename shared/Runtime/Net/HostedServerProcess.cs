@@ -14,6 +14,8 @@ namespace ElementalLegion.Shared.Net
     public sealed class HostedServerProcess : IDisposable
     {
         private const string HostArgument = "--host-room";
+        /// <summary>방 서버 자체의 시작 시한(20초)보다 길어야 자식이 보낸 실패를 시간 초과로 덮지 않는다.</summary>
+        public const double DefaultStartupSeconds = 30;
         private IChild process;
 
         private HostedServerProcess(IChild process)
@@ -38,7 +40,7 @@ namespace ElementalLegion.Shared.Net
             }.ToString(Newtonsoft.Json.Formatting.None);
         }
 
-        public static async Task<HostedServerProcess> StartAsync(string executable, string launchInput, bool standby, CancellationToken stop, double timeoutSeconds = 8, string tracePath = null)
+        public static async Task<HostedServerProcess> StartAsync(string executable, string launchInput, bool standby, CancellationToken stop, double timeoutSeconds = DefaultStartupSeconds, string tracePath = null)
         {
             if (string.IsNullOrEmpty(executable) || !Path.IsPathRooted(executable) || !File.Exists(executable))
                 throw new ArgumentException("설치된 방 서버 실행 파일이 필요합니다.", nameof(executable));
