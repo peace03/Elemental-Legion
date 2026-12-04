@@ -176,6 +176,7 @@ namespace ElementalLegion.Client.Editor
             Set(visuals, "coreQuad", Resources.GetBuiltinResource<Mesh>("Quad.fbx"));
             Set(visuals, "coreRingMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreRing.mat"));
             Set(visuals, "coreLightMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreLight.mat"));
+            Set(visuals, "coreElectronMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreElectron.mat"));
             Set(visuals, "coreHaloMaterial", AssetDatabase.LoadAssetAtPath<Material>("Assets/_Project/Materials/CoreHalo.mat"));
         }
 

@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 
 namespace ElementalLegion.Client.Legion
 {
-    /// <summary>바닥 원소핵: 공통 중심선을 도는 크기가 다른 동심 고리 6개, 푸른 중심광, 바닥 후광. 표현만 담당한다.</summary>
+    /// <summary>바닥 원소핵: 공통 중심선을 도는 크기가 다른 동심 실 고리 6개와 그 위를 도는 흰 빛, 푸른 중심광, 바닥 후광. 표현만 담당한다.</summary>
     public sealed partial class ElementalVisuals
     {
         internal const int CoreRingCount = 6;
@@ -14,9 +14,12 @@ namespace ElementalLegion.Client.Legion
         [Header("바닥 원소핵")]
         [SerializeField, Tooltip("지름 1 기준의 얇은 고리 메시입니다. 축은 +Z입니다.")] private Mesh coreRingMesh;
         [SerializeField, Tooltip("중심광과 바닥 후광에 쓰는 사각 메시입니다.")] private Mesh coreQuad;
-        [SerializeField, Tooltip("은백색 고리 재질입니다. 금속 색과 최소 선 두께를 여기서 조절합니다.")] private Material coreRingMaterial;
+        [SerializeField, Tooltip("흰 실 고리 재질입니다. 색, 실 굵기, 최소 화면 두께를 여기서 조절합니다.")] private Material coreRingMaterial;
         [SerializeField, Tooltip("중심광 재질입니다. 밝기와 최소 화면 크기를 여기서 조절합니다.")] private Material coreLightMaterial;
         [SerializeField, Tooltip("바닥 후광 재질입니다. 밝기와 최소 화면 크기를 여기서 조절합니다.")] private Material coreHaloMaterial;
+        [SerializeField, Tooltip("고리를 따라 도는 빛의 재질입니다. 색, 밝기, 최소 화면 크기를 여기서 조절합니다.")] private Material coreElectronMaterial;
+        [SerializeField, Range(.02f, .5f), Tooltip("고리를 따라 도는 빛의 지름(m)입니다.")] private float coreElectronSize = .14f;
+        [SerializeField, Range(0f, 3f), Tooltip("빛이 고리를 도는 기준 속도(바퀴/초)입니다. 고리마다 정해진 비율로 다르게 돕니다.")] private float coreElectronSpeed = .55f;
         [SerializeField, Range(.4f, 3f), Tooltip("가장 바깥 고리의 지름(m)입니다.")] private float coreSize = 1.45f;
         [SerializeField, Range(.2f, 3f), Tooltip("지면에서 원소핵 중심까지의 높이(m)입니다.")] private float coreHeight = .85f;
         [SerializeField, Range(.2f, 2f), Tooltip("가장 안쪽 고리의 지름(m)입니다. 사이 고리는 같은 간격으로 작아집니다. 중심광보다 커야 합니다.")] private float coreInnerSize = .5f;
@@ -36,6 +39,7 @@ namespace ElementalLegion.Client.Legion
         // 평상시, 경고 켜짐, 경고 꺼짐
         private const int CoreStates = 3;
         private Matrix4x4[] coreRings;
+        private Matrix4x4[] coreElectrons;
         private readonly Matrix4x4[][] coreLights = new Matrix4x4[CoreStates][];
         private readonly Matrix4x4[][] coreHalos = new Matrix4x4[CoreStates][];
         private readonly int[] coreStateCounts = new int[CoreStates];
@@ -44,11 +48,12 @@ namespace ElementalLegion.Client.Legion
 
         private void InitializeCores(float tickSeconds)
         {
-            if (coreRingMesh == null || coreQuad == null || coreRingMaterial == null || coreLightMaterial == null || coreHaloMaterial == null)
+            if (coreRingMesh == null || coreQuad == null || coreRingMaterial == null || coreLightMaterial == null || coreHaloMaterial == null || coreElectronMaterial == null)
                 throw new InvalidOperationException("ElementalVisuals의 원소핵 메시·재질 참조가 없습니다.");
             coreTickSeconds = tickSeconds;
             coreProperties = new MaterialPropertyBlock();
             coreRings = new Matrix4x4[GameplayCodec.MaxObjects * CoreRingCount];
+            coreElectrons = new Matrix4x4[GameplayCodec.MaxObjects * CoreRingCount];
             for (int state = 0; state < CoreStates; state++)
             {
                 coreLights[state] = new Matrix4x4[GameplayCodec.MaxObjects];
@@ -72,6 +77,16 @@ namespace ElementalLegion.Client.Legion
         /// <summary>0번이 가장 바깥이며 안쪽으로 같은 간격만큼 작아진다.</summary>
         internal static float CoreRingDiameter(float outer, float inner, int ring) =>
             Mathf.Lerp(outer, inner, ring / (float)(CoreRingCount - 1));
+
+        // 속도 비율과 시작 위치를 불규칙하게 둔다. 일정한 차이를 두면 빛이 주기적으로 한 줄에 모인다.
+        private static readonly double[] CoreElectronRates = { 1, 1.37, .81, 1.19, .67, 1.53 };
+        private static readonly double[] CoreElectronStarts = { 0, .47, .81, .23, .62, .09 };
+
+        /// <summary>
+        /// 빛이 고리를 돈 위치(0~1바퀴). 고리마다 속도와 시작 위치가 달라 한데 뭉치지 않는다.
+        /// </summary>
+        internal static float CoreElectronTurn(double time, int id, int ring, float speed) =>
+            (float)((time * speed * CoreElectronRates[ring] + CoreElectronStarts[ring] + id * .382) % 1);
 
         /// <summary>
         /// 핵별 고리 주기 안의 시각(초)과 전체 회전각(도). 접속 시간이나 개체 번호가 커져도
@@ -105,9 +120,14 @@ namespace ElementalLegion.Client.Legion
                 CorePhase(time, core.Id, coreAlignSeconds, coreSpinDegrees, out float local, out float yaw);
                 Quaternion axis = Quaternion.Euler(-coreAxisElevation, yaw, 0);
                 for (int ring = 0; ring < CoreRingCount; ring++)
-                    coreRings[rings++] = Matrix4x4.TRS(center,
-                        axis * CoreRingRotation(local, coreAlignSeconds, coreRingTurns, ring, coreRingTilt),
-                        Vector3.one * CoreRingDiameter(coreSize, coreInnerSize, ring));
+                {
+                    Quaternion rotation = axis * CoreRingRotation(local, coreAlignSeconds, coreRingTurns, ring, coreRingTilt);
+                    float diameter = CoreRingDiameter(coreSize, coreInnerSize, ring);
+                    float angle = CoreElectronTurn(time, core.Id, ring, coreElectronSpeed) * Mathf.PI * 2;
+                    coreElectrons[rings] = Matrix4x4.TRS(center + rotation * new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0) * (diameter * .5f),
+                        Quaternion.identity, Vector3.one * coreElectronSize);
+                    coreRings[rings++] = Matrix4x4.TRS(center, rotation, Vector3.one * diameter);
+                }
                 float remaining = Mathf.Max(0, (float)((core.EndTick - tick) * coreTickSeconds));
                 int state = remaining >= coreWarningSeconds ? 0 : CoreBlinkOn(remaining, coreWarningSeconds, coreBlinkHz) ? 1 : 2;
                 int index = coreStateCounts[state]++;
@@ -115,6 +135,7 @@ namespace ElementalLegion.Client.Legion
                 coreHalos[state][index] = Matrix4x4.TRS(new Vector3(center.x, ground + .05f, center.z), flat, Vector3.one * coreHaloSize);
             }
             DrawCoreInstances(coreRingMesh, coreRingMaterial, coreRings, rings, null);
+            DrawCoreInstances(coreQuad, coreElectronMaterial, coreElectrons, rings, null);
             for (int state = 0; state < CoreStates; state++)
             {
                 if (coreStateCounts[state] == 0) continue;

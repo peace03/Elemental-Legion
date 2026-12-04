@@ -5145,6 +5145,9 @@ MonoBehaviour:
   coreRingMaterial: {fileID: 2100000, guid: 3e5d80dd4d79e194e80b9e780b1c018a, type: 2}
   coreLightMaterial: {fileID: 2100000, guid: e12c0cab57b8c1b43a48207961059788, type: 2}
   coreHaloMaterial: {fileID: 2100000, guid: dd6aa89597313344799a2bcb0c462c0f, type: 2}
+  coreElectronMaterial: {fileID: 2100000, guid: c0a6e232cb944a2baf9837e94a513a19, type: 2}
+  coreElectronSize: 0.14
+  coreElectronSpeed: 0.55
   coreSize: 1.45
   coreHeight: 0.85
   coreInnerSize: 0.5
