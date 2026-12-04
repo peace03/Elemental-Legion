@@ -51,6 +51,26 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void CenterLightGrowsOnlyNearMaximumZoomOut()
+        {
+            var data = new SerializedObject(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Prefabs/LegionClient.prefab").GetComponent<ElementalVisuals>());
+            float near = data.FindProperty("coreLightSize").floatValue, far = data.FindProperty("coreLightFarSize").floatValue;
+            Vector2 view = data.FindProperty("coreLightFarView").vector2Value;
+            // 중간(13m) 이하는 그대로, 최대 축소(16:9 22.49m, 21:9 17.26m)는 최대 크기다.
+            foreach (float size in new[] { 5f, 6.7f, 13f })
+                Assert.That(ElementalVisuals.CoreLightDiameter(near, far, view, size), Is.EqualTo(near));
+            foreach (float size in new[] { 17.26f, 22.49f })
+                Assert.That(ElementalVisuals.CoreLightDiameter(near, far, view, size), Is.EqualTo(far).Within(.0001f));
+            float last = near;
+            for (float size = 13; size < 23; size += .05f)
+            {
+                float next = ElementalVisuals.CoreLightDiameter(near, far, view, size);
+                Assert.That(next - last, Is.InRange(0f, (far - near) * .05f), $"{size}m에서 튑니다.");
+                last = next;
+            }
+        }
+
+        [Test]
         public void ElectronsSpreadAndMoveSmoothly()
         {
             const double week = 7 * 24 * 3600, frame = 1.0 / 60;
