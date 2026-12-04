@@ -28,6 +28,8 @@ namespace ElementalLegion.Client.UI
         private readonly TMP_Text[] buildLabels = new TMP_Text[Kinds.Length];
         private readonly int[] counts = new int[Kinds.Length];
         private readonly int[] previousCounts = new int[Kinds.Length];
+        // 양성소는 보유·건설 중인 수에 따라 다음 한 채의 건설비가 오른다. 서버의 Build와 같은 규칙이다.
+        private int NextCost(BuildingKind kind) => rules.BuildingCost(kind, counts[Array.IndexOf(Kinds, kind)]);
         private readonly int[][] towerElements = new int[2][];
         private readonly TMP_Dropdown[] towerOptions = new TMP_Dropdown[2];
         private readonly TMP_Text[] towerOptionLabels = new TMP_Text[2];
@@ -65,7 +67,7 @@ namespace ElementalLegion.Client.UI
             Action<BuildingKind, int, int, int> request, Action upgradeRequested, Action closeRequested = null,
             Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null, SolarFlareWindowEffect flarePrefab = null,
             bool tactical = false, Action<string> playUiCue = null, Action<int> demolishFacility = null,
-            Action reportInsufficientCores = null, Action reportBaseLevelLock = null)
+            Action reportInsufficientCores = null, Action reportBaseLevelLock = null, Action<int> trainAtForge = null)
         {
             this.ui = ui;
             this.rules = rules;
@@ -109,7 +111,7 @@ namespace ElementalLegion.Client.UI
             status.textWrappingMode = TextWrappingModes.Normal;
             if (tactical) BuildTacticalLayout(elements);
             worldInfo = new WorldInfoCards(ui, (RectTransform)parent, rules, elements, upgradeRequested, upgradeFacility,
-                flarePrefab, demolishFacility, reportInsufficientCores);
+                flarePrefab, demolishFacility, reportInsufficientCores, trainAtForge);
             Layout(348, 465, new Vector2(-16, -70));
             LayoutWorldInfo(348, 465, new Vector2(-16, -70));
             panel.gameObject.SetActive(false);
@@ -243,7 +245,7 @@ namespace ElementalLegion.Client.UI
                 reportBaseLevelLock?.Invoke();
                 return;
             }
-            if (observation.CoreBalance < rules.BuildingCost(kind))
+            if (observation.CoreBalance < NextCost(kind))
             {
                 reportInsufficientCores?.Invoke();
                 return;
@@ -275,8 +277,12 @@ namespace ElementalLegion.Client.UI
             if (CancelPlacement()) playUiCue?.Invoke("menu_cancel_back");
         }
 
+        /// <summary>시설 정보 카드를 띄우지 않는 창(양성 창)이 열린 동안 이번 프레임에 클릭한 건물이다. 없으면 Id가 0이다.</summary>
+        internal BuildingView ClickedBuilding { get; private set; }
+
         internal (CombatCursorIcon Icon, Transform UiTarget) TickPointer(ElementalVisuals visuals, bool inputAllowed, bool worldInfoAllowed = true)
         {
+            ClickedBuilding = default;
             Mouse mouse = Mouse.current;
             if (!inputAllowed || mouse == null || observation == null || visuals == null)
             {
@@ -317,8 +323,12 @@ namespace ElementalLegion.Client.UI
             else if (worldInfoAllowed)
                 return (worldInfo.TickPointer(visuals, observation, cursor, ray, uiTarget, click), uiTarget);
             else HideWorldInfo();
-            CombatCursorIcon icon = ray.HasValue
-                ? WorldInfoCards.PickVisibleTarget(visuals, observation, ray.Value, out _, out _) : CombatCursorIcon.Default;
+            CombatCursorIcon icon = CombatCursorIcon.Default;
+            if (ray.HasValue)
+            {
+                icon = WorldInfoCards.PickVisibleTarget(visuals, observation, ray.Value, out BuildingView hit, out _);
+                if (click && hit.Id != 0) ClickedBuilding = hit;
+            }
             return (icon, uiTarget);
         }
 
@@ -449,19 +459,20 @@ namespace ElementalLegion.Client.UI
             {
                 BuildingKind kind = Kinds[index];
                 bool isTower = BuildingTooltip.IsTower(kind);
-                int cost = rules.BuildingCost(kind);
+                int cost = NextCost(kind);
                 bool unlocked = rules.IsBuildingUnlocked(observation.BaseLevel, kind);
-                int limit = kind == BuildingKind.Collector ? rules.CollectorSlots : 1;
+                int limit = kind == BuildingKind.Collector ? rules.CollectorSlots : rules.ForgeLimit(kind);
                 bool full = isTower ? towers >= slots : counts[index] >= limit;
                 bool lacksCores = observation.CoreBalance < cost;
                 int unlockLevel = unlocked ? 0 : FindUnlockLevel(kind, observation.BaseLevel);
                 build[index].interactable = unlocked ? !full && (!lacksCores || reportInsufficientCores != null)
                     : unlockLevel > 0 && reportBaseLevelLock != null;
                 availability[index] = !unlocked ? (unlockLevel > 0 ? $"본진 {unlockLevel}단계 해금" : "해금되지 않음") :
-                    full ? (isTower ? "위성 슬롯 가득 참" : kind == BuildingKind.Collector ? "포집기 한도 가득 참" : "설치됨") :
+                    full ? (isTower ? "위성 슬롯 가득 참" : kind == BuildingKind.Collector ? "포집기 한도 가득 참" :
+                        limit > 1 ? $"{limit}채 모두 설치됨" : "설치됨") :
                     lacksCores ? $"핵 {cost - observation.CoreBalance}개 부족" : null;
                 if (tactical) SetTacticalCard(index, cost, !unlocked, unlockLevel,
-                    !isTower && kind != BuildingKind.Collector && counts[index] > 0 && unlocked,
+                    !isTower && kind != BuildingKind.Collector && full && unlocked,
                     unlocked && !full && lacksCores);
                 else
                 {
@@ -490,7 +501,7 @@ namespace ElementalLegion.Client.UI
             int facility = Array.IndexOf(Kinds, kind);
             legacyFacilityPortrait.sprite = facilityIcons[facility].sprite;
             string reason = availability[facility];
-            string terms = BuildingTooltip.BuildTerms(rules, kind);
+            string terms = BuildingTooltip.BuildTerms(rules, kind, NextCost(kind));
             string description = BuildingTooltip.Function(rules, kind);
             if (BuildingTooltip.IsTower(kind) && SelectedTowerElement(kind) is int element && element >= 0)
             {
