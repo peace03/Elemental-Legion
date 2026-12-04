@@ -42,7 +42,7 @@ public sealed class BatchTrainingProtocolTests
         var fog=new FogStateReplica(rules);var fogSender=new FogReplicationState(rules);fogSender.Prepare(view);
         for(int part=0;part<fogSender.ChunkCount;part++){fogSender.WriteChunk(writer,part);fog.TryAccept(new NetDataReader(writer.CopyData()));}
         Assert.True(receiver.TryPublish(fog,out var frame));
-        Assert.Equal((byte)2,frame.TrainingTargetSquad);Assert.Equal(5,frame.TrainingQueue.Count);
+        Assert.Equal((byte)2,frame.TrainingLanes[0].TargetSquad);Assert.Equal(5,frame.TrainingQueue.Count);
         Assert.Equal(new byte[]{2,2,2,4,4},frame.TrainingQueue.Select(order=>order.TargetSquad));
         Assert.Equal(4,frame.Squads[1].ReservedPopulation);Assert.Equal(2,frame.Squads[3].ReservedPopulation);
         Assert.Equal(frame.ReservedPopulation,frame.Squads.ToArray().Sum(squad=>squad.ReservedPopulation));

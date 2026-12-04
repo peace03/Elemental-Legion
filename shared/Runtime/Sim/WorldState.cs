@@ -118,6 +118,15 @@ namespace ElementalLegion.Shared.Sim
         }
     }
 
+    /// <summary>양성소 하나의 대기열과 진행 타이머다. 첫 주문이 양성 중이다.</summary>
+    internal sealed class TrainingLane
+    {
+        internal readonly List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)> Queue =
+            new List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)>();
+        internal long StartTick, EndTick, PausedAtTick = -1;
+        internal int Element => Queue.Count == 0 ? -1 : Queue[0].Element;
+    }
+
     /// <summary>플레이어가 소유한 자원·군단·양성 예약과 명령 수명을 관리한다.</summary>
     internal sealed class PlayerState
     {
@@ -158,16 +167,15 @@ namespace ElementalLegion.Shared.Sim
         internal byte MoveSpeedRank;
         internal bool BaseDestroyed;
         internal int BuildingCount, BattleWins;
-        internal readonly List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)> TrainingQueue =
-            new List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)>();
-        internal int TrainingElement => TrainingQueue.Count == 0 ? -1 : TrainingQueue[0].Element;
+        // 응집로(자연, 0)와 점화로(에너지, 1)가 각자 대기열과 타이머를 갖고 병렬로 양성한다. 색인은 (int)ElementGroup이다.
+        internal readonly TrainingLane[] TrainingLanes = { new TrainingLane(), new TrainingLane() };
+        internal int TrainingCount => TrainingLanes[0].Queue.Count + TrainingLanes[1].Queue.Count;
         internal int CandidateReservations;
         internal readonly int[] CandidateSquadReservations = new int[4];
-        internal int ReservedPopulation => TrainingQueue.Count + CandidateReservations;
+        internal int ReservedPopulation => TrainingCount + CandidateReservations;
         internal BuildingState Dome;
         // 획득 비율용 합계가 long 한계에 닿아도 실제 획득·양성은 계속하고 통계 증가만 멈춘다.
-        internal long TrainingStartTick, TrainingEndTick, TrainedCount, ConvertedCount, GarrisonArrivals;
-        internal long TrainingPausedAtTick = -1;
+        internal long TrainedCount, ConvertedCount, GarrisonArrivals;
         internal ulong NextTrainingOrderId = 1;
         internal int RallyThroughUnitId;
         internal bool Rallies(UnitState unit) => unit.IsReinforcing;

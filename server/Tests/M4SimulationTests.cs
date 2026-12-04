@@ -251,7 +251,7 @@ public sealed class M4SimulationTests
         WorldView view = world.GetView(2);
         Assert.False(view.NatureForge);
         Assert.True(view.IsTraining);
-        Assert.Equal(rules.ElementIndex("light"), view.TrainingElement);
+        Assert.Equal(rules.ElementIndex("light"), view.TrainingLanes[1].Element);
         Assert.Equal(1, view.ReservedPopulation);
         Assert.Empty(view.TrainingQueue);
         Assert.Equal(75, view.CoreBalance);

@@ -45,8 +45,7 @@ namespace ElementalLegion.Shared.Sim
                     AppliedSequence = player.AppliedSequence, RateWindow = player.RateWindow,
                     CommandsInWindow = player.CommandsInWindow, MovementCommandsInWindow = player.MovementCommandsInWindow,
                     ProtectionEndTick = player.ProtectionEndTick,
-                    TrainingStartTick = player.TrainingStartTick, TrainingEndTick = player.TrainingEndTick,
-                    TrainingPausedAtTick = player.TrainingPausedAtTick, NextTrainingOrderId = player.NextTrainingOrderId,
+                    NextTrainingOrderId = player.NextTrainingOrderId,
                     RallyThroughUnitId = player.RallyThroughUnitId, FormationDirty = player.FormationDirty,
                     ElementMask = player.ElementMask, BaseDestroyed = player.BaseDestroyed
                 };
@@ -115,9 +114,8 @@ namespace ElementalLegion.Shared.Sim
                     saved.ProtectionEndTick <= state.Tick + (long)Math.Ceiling(rules.SpawnProtectionSeconds * rules.TickRate) &&
                     saved.RallyThroughUnitId >= 0 && saved.RallyThroughUnitId < state.NextId &&
                     (saved.ElementMask >> rules.Elements.Count) == 0 && !saved.BaseDestroyed, "승계 플레이어");
-                WorldCheckpoint.Check(saved.TrainingStartTick == player.TrainingStartTick && saved.TrainingEndTick == player.TrainingEndTick &&
-                    saved.TrainingPausedAtTick == player.TrainingPausedAtTick && saved.NextTrainingOrderId == player.NextTrainingOrderId,
-                    "승계 양성 타이머와 체크포인트 일치");
+                // 시설별 양성 타이머는 체크포인트에만 있다. 주문 번호만 체크포인트와 맞춰 본다.
+                WorldCheckpoint.Check(saved.NextTrainingOrderId == player.NextTrainingOrderId, "승계 양성 주문 번호와 체크포인트 일치");
                 WorldCheckpoint.Check(player.GhostEndTick == 0 || saved.Direction == Vector2.Zero, "유령 이동");
                 foreach (SquadState squad in player.Squads)
                     WorldCheckpoint.Check(squad.AppliedSequence <= saved.LastSequence &&
@@ -130,8 +128,6 @@ namespace ElementalLegion.Shared.Sim
                 player.CommandsInWindow = saved.CommandsInWindow;
                 player.MovementCommandsInWindow = saved.MovementCommandsInWindow;
                 player.ProtectionEndTick = saved.ProtectionEndTick;
-                player.TrainingStartTick = saved.TrainingStartTick;
-                player.TrainingEndTick = saved.TrainingEndTick;
                 player.RallyThroughUnitId = saved.RallyThroughUnitId;
                 WorldCheckpoint.Check(player.FormationDirty == saved.FormationDirty, "승계 진형 상태 일치");
                 player.ElementMask = saved.ElementMask;
@@ -215,7 +211,7 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.DisallowNull)] public int MovementCommandsInWindow;
             public Vector2 Direction;
             public ulong LastSequence, AppliedSequence, ElementMask, NextTrainingOrderId;
-            public long RateWindow, ProtectionEndTick, TrainingStartTick, TrainingEndTick, TrainingPausedAtTick;
+            public long RateWindow, ProtectionEndTick;
             public bool FormationDirty, BaseDestroyed;
         }
 

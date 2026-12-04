@@ -21,19 +21,21 @@ public sealed class TrainingBotTests
         world.Step();
         Assert.Equal(65, view.CoreBalance);
         Assert.Equal(3, view.ReservedPopulation);
-        Assert.Equal(water, view.TrainingElement);
-        Assert.Equal(new[] { fire, light }, view.TrainingQueue.Select(order => order.Element));
-        Assert.Equal(1 + 6 * rules.TickRate, view.TrainingEndTick);
-        while (view.Tick < view.TrainingEndTick - 1) world.Step();
+        // 응집로(물·불)와 점화로(빛)는 각자 대기열에서 동시에 양성한다.
+        Assert.Equal(water, view.TrainingLanes[0].Element);
+        Assert.Equal(light, view.TrainingLanes[1].Element);
+        Assert.Equal(1, view.TrainingLanes[1].StartTick);
+        Assert.Equal(new[] { fire }, view.TrainingQueue.Select(order => order.Element));
+        Assert.Equal(1 + 6 * rules.TickRate, view.TrainingLanes[0].EndTick);
+        while (view.Tick < view.TrainingLanes[0].EndTick - 1) world.Step();
         Assert.Equal(0, view.Population);
         world.Step();
-        Assert.Equal(fire, view.TrainingElement);
-        Assert.Equal(2, view.ReservedPopulation);
-        Assert.Equal(8 * rules.TickRate, view.TrainingEndTick - view.TrainingStartTick);
+        Assert.Equal(fire, view.TrainingLanes[0].Element);
+        Assert.Equal(8 * rules.TickRate, view.TrainingLanes[0].EndTick - view.TrainingLanes[0].StartTick);
         while (view.IsTraining) world.Step();
         Assert.Equal(65, view.CoreBalance);
         Assert.Equal(0, view.ReservedPopulation);
-        Assert.Equal(new[] { water, fire, light }, view.Units.Select(unit => unit.Element));
+        Assert.Equal(new[] { water, fire, light }.OrderBy(element => element), view.Units.Select(unit => unit.Element).OrderBy(element => element));
         Assert.All(view.Units, unit => Assert.True(unit.Garrison));
     }
 
@@ -47,7 +49,7 @@ public sealed class TrainingBotTests
         world.TryEnqueue(1, SimCommand.Train(2, "fire"));
         world.TryEnqueue(1, SimCommand.Train(3, "fire"));
         world.Step();
-        long due = view.TrainingEndTick;
+        long due = view.TrainingLanes[0].EndTick;
 
         world.TryEnqueue(1, SimCommand.CancelTraining(4, 3));
         world.TryEnqueue(1, SimCommand.CancelTraining(5, 3));
@@ -56,7 +58,7 @@ public sealed class TrainingBotTests
         Assert.Equal(82, view.CoreBalance);
         Assert.Equal(2, view.ReservedPopulation);
         Assert.Equal(2UL, Assert.Single(view.TrainingQueue).Id);
-        Assert.Equal(due, view.TrainingEndTick);
+        Assert.Equal(due, view.TrainingLanes[0].EndTick);
         Assert.Equal(2, view.Events.Count(e => e.Kind == SimEventKind.CommandRejected &&
             e.Detail == (int)CommandFailure.TrainingNotWaiting));
     }

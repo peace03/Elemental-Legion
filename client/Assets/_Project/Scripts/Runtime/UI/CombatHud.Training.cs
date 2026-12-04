@@ -332,16 +332,23 @@ namespace ElementalLegion.Client.UI
             return false;
         }
 
+        private static float TrainingAmount(long tick, TrainingLaneView lane) =>
+            !lane.Active ? 0 : lane.EndTick == lane.StartTick ? 1 : Mathf.Clamp01((float)(tick - lane.StartTick) / (lane.EndTick - lane.StartTick));
+
+        private string TrainingLaneStatus(GameplayFrame frame, ElementGroup group)
+        {
+            TrainingLaneView lane = frame.TrainingLanes[(int)group];
+            string forge = group == ElementGroup.Nature ? "응집로" : "점화로";
+            if (!lane.Active) return $"{forge} 대기";
+            double remaining = Math.Max(0, lane.EndTick - frame.Tick) * rules.DeltaTime;
+            return $"{forge} {names[lane.Element]}→{TrainingDestination(lane.TargetSquad)} {remaining:0.0}초";
+        }
+
         private void RefreshTraining()
         {
             GameplayFrame frame = observation;
             if (frame == null || trainingPanel != null && CurrentPanel != HudPanelKind.Training) return;
-            if (frame.TrainingElement >= 0)
-            {
-                double remaining = Math.Max(0, frame.TrainingEndTick - frame.Tick) * rules.DeltaTime;
-                composition.text = $"양성 중 · {names[frame.TrainingElement]} → {TrainingDestination(frame.TrainingTargetSquad)} · {remaining:0.0}초";
-            }
-            else composition.text = "양성 대기";
+            composition.text = $"{TrainingLaneStatus(frame, ElementGroup.Nature)}   {TrainingLaneStatus(frame, ElementGroup.Energy)}";
             if (trainingPanel == null)
             {
                 for (int index = 0; index < train.Length; index++)
@@ -354,18 +361,17 @@ namespace ElementalLegion.Client.UI
                 return;
             }
 
-            float amount = frame.TrainingElement < 0 ? 0 : frame.TrainingEndTick == frame.TrainingStartTick ? 1 :
-                Mathf.Clamp01((float)(frame.Tick - frame.TrainingStartTick) / (frame.TrainingEndTick - frame.TrainingStartTick));
             if (useElementalHudFrame)
             {
-                RefreshTacticalTrainingProgress(frame, amount);
+                RefreshTacticalTrainingProgress(frame);
                 if (lastTrainingChoice[(int)ElementGroup.Nature] < 0 && rules.Elements[frame.MainElement].Group == ElementGroup.Nature)
                 {
                     lastTrainingChoice[(int)ElementGroup.Nature] = frame.MainElement;
                     if (trainingGroup == ElementGroup.Nature) RefreshTrainingChoices();
                 }
             }
-            else trainingProgress.anchorMax = new Vector2(amount, 1);
+            // 기본 패널의 진행 막대는 지금 고른 원소 계열의 양성소를 따른다. 두 시설의 상태는 위 문구에 함께 나온다.
+            else trainingProgress.anchorMax = new Vector2(TrainingAmount(frame.Tick, frame.TrainingLanes[(int)trainingGroup]), 1);
             for (int index = 0; index < labels.Length; index++)
                 labels[index].text = !useElementalHudFrame && index == frame.MainElement ? $"{names[index]} (주력)" : names[index];
             RefreshTrainingPrices();

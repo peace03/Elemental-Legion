@@ -25,10 +25,10 @@ public sealed class ReinforcementTests
         Assert.Equal(68, view.CoreBalance);
         Assert.Equal(4, view.ReservedPopulation);
         Assert.Equal(3, view.TrainingQueue.Count);
-        Assert.Equal(1, view.TrainingTargetSquad);
+        Assert.Equal(1, view.TrainingLanes[0].TargetSquad);
         Assert.All(view.TrainingQueue, order => Assert.Equal(1, order.TargetSquad));
         AssertCounts(view);
-        long firstDue = view.TrainingEndTick;
+        long firstDue = view.TrainingLanes[0].EndTick;
         for (int count = 1; count <= 4; count++)
         {
             long due = firstDue + (count - 1) * 6 * rules.TickRate;
@@ -40,7 +40,7 @@ public sealed class ReinforcementTests
             AssertCounts(view);
         }
         Assert.False(view.IsTraining);
-        Assert.Equal(0, view.TrainingTargetSquad);
+        Assert.Equal(0, view.TrainingLanes[0].TargetSquad);
     }
 
     [Fact]
@@ -178,17 +178,17 @@ public sealed class ReinforcementTests
         world.TryEnqueue(1, SimCommand.Train(1, "water", 2, 2));
         world.Step();
         for (int i = 0; i < 17; i++) world.Step();
-        long remaining = world.GetView(1).TrainingEndTick - world.GetView(1).Tick;
+        long remaining = world.GetView(1).TrainingLanes[0].EndTick - world.GetView(1).Tick;
         var disk = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
         for (int i = 0; i < 20; i++) disk.Step();
         Assert.True(disk.TryResumeGhost(1));
-        Assert.Equal(remaining, disk.GetView(1).TrainingEndTick - disk.GetView(1).Tick);
-        Assert.Equal(2, disk.GetView(1).TrainingTargetSquad);
+        Assert.Equal(remaining, disk.GetView(1).TrainingLanes[0].EndTick - disk.GetView(1).Tick);
+        Assert.Equal(2, disk.GetView(1).TrainingLanes[0].TargetSquad);
         Assert.Equal(2, Assert.Single(disk.GetView(1).TrainingQueue).TargetSquad);
         world.TryEnqueue(1, SimCommand.Train(2, "water", 2, 3));
         var migrated = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
         world.Step(); migrated.Step();
-        Assert.Equal(world.GetView(1).TrainingEndTick, migrated.GetView(1).TrainingEndTick);
+        Assert.Equal(world.GetView(1).TrainingLanes[0].EndTick, migrated.GetView(1).TrainingLanes[0].EndTick);
         Assert.Equal(new byte[] { 2, 3, 3 }, migrated.GetView(1).TrainingQueue.Select(o => o.TargetSquad));
         AssertCounts(migrated.GetView(1));
         while (world.GetView(1).IsTraining) world.Step();
@@ -325,7 +325,7 @@ public sealed class ReinforcementTests
         world.TryEnqueue(1, SimCommand.Train(1, "water", 2, 1));
         world.Step();
         JObject saved = JObject.FromObject(world.CaptureCheckpoint());
-        saved["Players"]![0]!["Training"]![0]!["TargetSquad"] = target;
+        saved["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![0]!["TargetSquad"] = target;
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
         world.TryEnqueue(1, SimCommand.Train(2, "water", 2, 2));
         JObject pending = JObject.FromObject(world.CaptureMigrationState());
@@ -341,7 +341,7 @@ public sealed class ReinforcementTests
         world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 1));
         world.Step();
         JObject saved = JObject.FromObject(world.CaptureCheckpoint());
-        ((JObject)saved["Players"]![0]!["Training"]![0]!).Remove("TargetSquad");
+        ((JObject)saved["Players"]![0]!["TrainingLanes"]![0]!["Orders"]![0]!).Remove("TargetSquad");
         Assert.Throws<JsonSerializationException>(() => saved.ToObject<WorldCheckpoint>());
         saved = JObject.FromObject(world.CaptureCheckpoint());
         saved["DataHash"] = new string('0', 64);

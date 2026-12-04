@@ -336,6 +336,10 @@ namespace ElementalLegion.Client.UI
                 .overflowMode = TextOverflowModes.Overflow;
             progress = ui.Label(ownContent, "Training progress", "", 16, 194, 104, 354, 26, ObservatoryUi.Gold);
             progress.alignment = TextAlignmentOptions.MidlineRight;
+            // 응집로·점화로 진행을 한 줄에 함께 보이도록 길면 글자를 줄인다.
+            progress.enableAutoSizing = true;
+            progress.fontSizeMin = 11;
+            progress.fontSizeMax = 16;
             for (int index = 0; index < dashboardSquads.Length; index++)
             {
                 RectTransform squad = ObservatoryUi.Panel(ownContent, "Squad", 10, 133 + index * 41, 538, 35,
@@ -482,10 +486,17 @@ namespace ElementalLegion.Client.UI
             session.text = $"전투 승리 {frame.BattleWins:N0}회 (적 본진 격파)\n" +
                 $"양성 {frame.TrainedCount:N0}기  ·  전향 {frame.ConvertedCount:N0}기\n" +
                 $"새 아군 중 전향 {ratio} (초기 {rules.StartUnitCount}기 제외)";
-            progress.text = frame.TrainingElement < 0 ? "양성 대기" :
-                $"양성 중   {names[frame.TrainingElement]}   {Math.Max(0, (frame.TrainingEndTick - frame.Tick) * rules.DeltaTime):0.0}초";
+            progress.text = $"{LaneProgress(frame, rules, names, ElementGroup.Nature)}  ·  {LaneProgress(frame, rules, names, ElementGroup.Energy)}";
             ObserveJourney(frame.Journey);
             ObserveStandings(frame);
+        }
+
+        private static string LaneProgress(GameplayFrame frame, GameRules rules, string[] names, ElementGroup group)
+        {
+            TrainingLaneView lane = frame.TrainingLanes[(int)group];
+            string forge = group == ElementGroup.Nature ? "응집로" : "점화로";
+            return !lane.Active ? $"{forge} 대기" :
+                $"{forge} {names[lane.Element]} {Math.Max(0, (lane.EndTick - frame.Tick) * rules.DeltaTime):0.0}초";
         }
 
         private void ObserveDashboardRoster(GameplayFrame frame, GameRules rules, string[] names)

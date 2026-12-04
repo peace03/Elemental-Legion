@@ -19,7 +19,7 @@ public sealed class DiskTrainingPauseTests
         var world = TrainingWorld(rules);
         for (int i = 0; i < 40; i++) world.Step();
         var before = world.GetView(1);
-        long remaining = before.TrainingEndTick - before.Tick;
+        long remaining = before.TrainingLanes[0].EndTick - before.Tick;
         long balance = before.CoreBalance;
         var ids = before.TrainingQueue.Select(order => order.Id).ToArray();
         var restored = SimulationWorld.RestoreCheckpoint(rules, RoundTrip(world.CaptureCheckpoint()));
@@ -32,7 +32,7 @@ public sealed class DiskTrainingPauseTests
             JsonConvert.SerializeObject(restored.CaptureMigrationState()))!);
         Assert.False(restored.TryResumeGhost(2));
         Assert.True(restored.TryResumeGhost(1));
-        Assert.Equal(remaining, restored.GetView(1).TrainingEndTick - restored.GetView(1).Tick);
+        Assert.Equal(remaining, restored.GetView(1).TrainingLanes[0].EndTick - restored.GetView(1).Tick);
         for (int i = 1; i < remaining; i++) restored.Step();
         Assert.Equal(0, restored.Metrics.Trained);
         restored.Step();
@@ -72,9 +72,6 @@ public sealed class DiskTrainingPauseTests
     }
 
     [Theory]
-    [InlineData("TrainingStartTick")]
-    [InlineData("TrainingEndTick")]
-    [InlineData("TrainingPausedAtTick")]
     [InlineData("NextTrainingOrderId")]
     public void MigrationRejectsTimerAndIdDisagreementWithItsCheckpoint(string field)
     {
@@ -123,21 +120,21 @@ public sealed class DiskTrainingPauseTests
     {
         var rules = GameRulesTests.Rules();
         var empty = JObject.FromObject(new SimulationWorld(rules, WorldCoreTests.Setup(), 1).CaptureCheckpoint());
-        empty["Players"]![0]!["TrainingEndTick"] = 1;
+        empty["Players"]![0]!["TrainingLanes"]![0]!["EndTick"] = 1;
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, empty.ToObject<WorldCheckpoint>()!));
         var paused = SimulationWorld.RestoreCheckpoint(rules, TrainingWorld(rules).CaptureCheckpoint());
         for (int i = 0; i < 150; i++) paused.Step();
         var json = JObject.FromObject(paused.CaptureCheckpoint());
-        json["Players"]![0]!["TrainingPausedAtTick"] = paused.GetView(1).Tick + 1;
+        json["Players"]![0]!["TrainingLanes"]![0]!["PausedAtTick"] = paused.GetView(1).Tick + 1;
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, json.ToObject<WorldCheckpoint>()!));
     }
 
     [Theory]
     [InlineData("SchemaVersion", 1)]
-    [InlineData("Players[0].TrainingStartTick", -1)]
-    [InlineData("Players[0].TrainingEndTick", 1)]
+    [InlineData("Players[0].TrainingLanes[0].StartTick", -1)]
+    [InlineData("Players[0].TrainingLanes[0].EndTick", 1)]
     [InlineData("Players[0].NextTrainingOrderId", 1)]
-    [InlineData("Players[0].TrainingPausedAtTick", 1)]
+    [InlineData("Players[0].TrainingLanes[0].PausedAtTick", 1)]
     public void CheckpointRejectsInvalidSchemaTimersAndOrderIds(string path, long value)
     {
         var rules = GameRulesTests.Rules();
@@ -181,7 +178,8 @@ public sealed class DiskTrainingPauseTests
         var view = world.GetView(2);
         Assert.False(view.NatureForge);
         Assert.Equal(75, view.CoreBalance);
-        Assert.Equal(rules.ElementIndex("light"), view.TrainingElement);
+        Assert.Equal(rules.ElementIndex("light"), view.TrainingLanes[1].Element);
+        Assert.False(view.TrainingLanes[0].Active);
         Assert.Equal(1, view.ReservedPopulation);
         for (int tick = 0; tick < 100; tick++) world.Step();
         Assert.Equal(0, view.TrainedCount);
@@ -191,8 +189,8 @@ public sealed class DiskTrainingPauseTests
         Assert.True(world.TryResumeGhost(2));
         view = world.GetView(2);
         Assert.Equal(75, view.CoreBalance);
-        long remaining = view.TrainingEndTick - view.Tick;
-        Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(view.TrainingElement, view.MainElement) * rules.TickRate), remaining);
+        long remaining = view.TrainingLanes[1].EndTick - view.Tick;
+        Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(view.TrainingLanes[1].Element, view.MainElement) * rules.TickRate), remaining);
         for (int tick = 0; tick < remaining - 1; tick++) world.Step();
         Assert.Equal(0, view.TrainedCount);
         world.Step();

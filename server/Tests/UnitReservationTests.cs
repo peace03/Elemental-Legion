@@ -280,9 +280,10 @@ public sealed class UnitReservationTests
         Assert.Equal(1, Reservations(restored));
         AssertBudget(restored);
         var player = json["Players"]![0]!;
-        JToken extra = player["Training"]![0]!.DeepClone();
+        var orders = (JArray)player["TrainingLanes"]![0]!["Orders"]!;
+        JToken extra = orders[0]!.DeepClone();
         extra["Id"] = 2;
-        ((JArray)player["Training"]!).Add(extra);
+        orders.Add(extra);
         player["NextTrainingOrderId"] = 3;
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, json.ToObject<WorldCheckpoint>()!));
         AssertBudget(world);

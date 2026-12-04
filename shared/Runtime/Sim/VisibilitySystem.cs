@@ -97,19 +97,21 @@ namespace ElementalLegion.Shared.Sim
                 }
                 view.BasePosition = player.BasePosition; view.Population = player.Population; view.PopulationCap = player.PopulationCap;
                 view.OwnBuildingCount = player.BuildingCount; view.BattleWins = player.BattleWins; view.Standings = world.StandingView;
-                view.MainElement = player.MainElement; view.CoreBalance = player.Cores; view.IsTraining = player.TrainingElement >= 0;
+                view.MainElement = player.MainElement; view.CoreBalance = player.Cores; view.IsTraining = player.TrainingCount > 0;
                 view.Journey = player.Journey;
                 view.ReservedPopulation = player.ReservedPopulation; view.BaseLevel = player.BaseLevel;
                 view.NatureForge = player.NatureForge; view.EnergyForge = player.EnergyForge;
-                view.TrainingElement = player.TrainingElement;
-                view.TrainingTargetSquad = player.TrainingQueue.Count == 0 ? (byte)0 : player.TrainingQueue[0].TargetSquad;
-                view.TrainingStartTick = player.TrainingStartTick;
-                view.TrainingEndTick = player.TrainingEndTick;
                 view.TrainingQueueBuffer.Clear();
-                for (int index = 1; index < player.TrainingQueue.Count; index++)
+                for (int laneIndex = 0; laneIndex < player.TrainingLanes.Length; laneIndex++)
                 {
-                    var order = player.TrainingQueue[index];
-                    view.TrainingQueueBuffer.Add(new TrainingOrderView(order.Id, order.Element, order.TargetSquad));
+                    TrainingLane lane = player.TrainingLanes[laneIndex];
+                    view.TrainingLaneBuffer[laneIndex] = lane.Queue.Count == 0 ? TrainingLaneView.Idle :
+                        new TrainingLaneView(lane.Element, lane.Queue[0].TargetSquad, lane.StartTick, lane.EndTick);
+                    for (int index = 1; index < lane.Queue.Count; index++)
+                    {
+                        var order = lane.Queue[index];
+                        view.TrainingQueueBuffer.Add(new TrainingOrderView(order.Id, order.Element, order.TargetSquad));
+                    }
                 }
                 view.TrainedCount=player.TrainedCount;view.ConvertedCount=player.ConvertedCount;view.GarrisonCount=0;
                 view.RallyingCount = 0;

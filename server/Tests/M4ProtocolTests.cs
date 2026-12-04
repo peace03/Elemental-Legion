@@ -141,25 +141,29 @@ public sealed class M4ProtocolTests
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "light"));
         world.TryEnqueue(1, SimCommand.Train(3, "fire"));
+        world.TryEnqueue(1, SimCommand.Train(4, "life"));
         world.Step();
         var first = RoundTrip(world.GetView(1), rules);
         var other = RoundTrip(world.GetView(2), rules);
-        Assert.Equal(new[] { rules.ElementIndex("light"), rules.ElementIndex("fire") }, first.TrainingQueue.Select(order => order.Element));
-        Assert.Equal(new ulong[] { 2, 3 }, first.TrainingQueue.Select(order => order.Id));
-        Assert.Equal(3, first.ReservedPopulation);
+        // 응집로(물→불)와 점화로(빛→생명)가 따로 진행하고, 대기 주문은 응집로 다음 점화로 순서로 온다.
+        Assert.Equal(rules.ElementIndex("water"), first.TrainingLanes[0].Element);
+        Assert.Equal(rules.ElementIndex("light"), first.TrainingLanes[1].Element);
+        Assert.Equal(new[] { rules.ElementIndex("fire"), rules.ElementIndex("life") }, first.TrainingQueue.Select(order => order.Element));
+        Assert.Equal(new ulong[] { 3, 4 }, first.TrainingQueue.Select(order => order.Id));
+        Assert.Equal(4, first.ReservedPopulation);
         Assert.Empty(other.TrainingQueue);
         Assert.Equal(0, other.ReservedPopulation);
 
         var writer = new NetDataWriter();
-        Protocol.WriteCancelTraining(writer, 4, 2);
+        Protocol.WriteCancelTraining(writer, 5, 3);
         byte[] packet = writer.CopyData();
         Assert.False(Protocol.TryReadCommand(new NetDataReader(packet[..^1]), rules, out _));
         Assert.True(Protocol.TryReadCommand(new NetDataReader(packet), rules, out var cancel));
-        Assert.Equal(2UL, cancel.TrainingOrderId);
+        Assert.Equal(3UL, cancel.TrainingOrderId);
         world.TryEnqueue(1, cancel);
         world.Step();
         first = RoundTrip(world.GetView(1), rules);
-        Assert.Equal(3UL, Assert.Single(first.TrainingQueue).Id);
+        Assert.Equal(4UL, Assert.Single(first.TrainingQueue).Id);
         Assert.Contains(first.Events.ToArray(), entry => entry.Data.Kind == SimEventKind.CommandApplied &&
             entry.Data.Detail == (int)CommandKind.CancelTraining);
         Protocol.WriteCancelTraining(writer, 4, 4);

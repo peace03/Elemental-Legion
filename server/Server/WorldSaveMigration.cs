@@ -85,12 +85,12 @@ public static class WorldSaveMigration
                             current["SchemaVersion"] = 5;
                             current["LayoutVersion"] = 0;
                             current["DataHash"] = targetRules.DataHash;
-                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current);
+                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current, targetRules);
                         }
                         else if (schema == 5 && schemaFiveRulesMatch)
                         {
                             // 스키마 5의 선택 갈래 단계를 갈래별 단계로 옮긴다. 다른 상태는 그대로 둔다.
-                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current);
+                            WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current, targetRules);
                             current["DataHash"] = targetRules.DataHash;
                         }
                         else if (schema == WorldCheckpoint.CurrentSchema && currentRulesMatch)

@@ -30,7 +30,7 @@ v38부터 시설은 갈래(A·B)마다 단계를 따로 가진다. 서로 다른
 
 ## 메시지와 채널
 
-디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=6`을 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 갈래별 단계(`UpgradeRankA`, `UpgradeRankB`), 플레이어 공용 이동속도 단계(`MoveSpeedRank`), 생산 타이머, 양성 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 6과 현재 데이터 해시를 확인한다. 스키마 5 저장은 이관 명령으로 선택 갈래의 단계를 해당 갈래에 옮기고 다른 갈래는 0단계로 둔다. 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
+디스크 저장은 파일 래퍼 `Format=2`와 `WorldCheckpoint.SchemaVersion=6`을 사용한다. 맵 크기·배치 버전, 지역 수급 일정, 공성·철수 상태와 시설의 실제 위치를 저장한다. 시설의 갈래별 단계(`UpgradeRankA`, `UpgradeRankB`), 플레이어 공용 이동속도 단계(`MoveSpeedRank`), 생산 타이머, 응집로·점화로별 양성 대기열(`TrainingLanes[2]`: `Orders`, `StartTick`, `EndTick`, `PausedAtTick`)과 주문의 지불액·공격 보너스도 저장한다. 디스크 재시작 후 유령 상태에서 양성과 포집기 생산을 정지하고, 같은 계정이 복귀하면 남은 시간부터 이어 간다. 디스크 유령화는 진행 중인 이동·철수 시전을 취소한다. 호스트 승계는 진행 중인 시전과 대기 명령, 무작위 배정에 쓰는 서버 난수 상태도 복원한다. 일반 로더는 스키마 6과 현재 데이터 해시를 확인한다. 스키마 5 저장은 이관 명령으로 선택 갈래의 단계를 해당 갈래에 옮기고 다른 갈래는 0단계로 둔다. 같은 이관에서 공용 양성 대기열을 원소 계열별 시설 대기열로 나눈다. 양성 중이던 주문의 시설은 기존 타이머를 유지하고, 다른 시설의 첫 주문은 이관 틱에 착수한다(유령이면 같은 틱에 정지). 철수 최소 거리 설정이 추가되기 전의 저장은 별도 이관 명령을 사용하며, 예전 철수로 남은 시설과 이미 사용한 철수권을 보존한다.
 
 분대 간 전송 중인 병력은 기존 증원 필드와 선택 필드 `IsSquadTransfer`로 저장한다. 이 필드가 없는 저장도 기존 목적 분대와 이동 상태를 복원한다. 전향 후보의 무료 출처 역시 선택 필드로 보존한다. 탐색 핵의 생성 시점은 저장된 월드 틱으로 계산한다. 이관은 저장 해시와 옛 JSON이 일치해야 하며, 변환기는 별도 출력 폴더에서 일반 로더로 결과를 검증한다. [구형 월드 저장 변환](../README.md#구형-월드-저장-변환)
 
@@ -150,7 +150,7 @@ v35부터 고정 인원 방의 방장이 `LobbyOpening`으로 게임 시작 연�
 - 정상 퇴장에서는 최종 틱과 대기 명령을 이전하고 퇴장자에게 `left`를 보낸다. 강제 종료는 최신 검증 백업을 사용해 틱이 되돌아갈 수 있다. 클라이언트는 새 세대의 시야·자기 상태·위치·유닛 기준 상태가 준비되면 한 번에 표시한다. 경제 명령은 자동 재전송하지 않는다.
 - 마지막 사람 참가자가 나가면 AI 수와 관계없이 방·백업·입장권을 정리한다. 중계 종료나 복구 제한 초과도 종료 사유를 전달한다. 이전 호스트 세대는 새 방 상태를 게시하거나 제거할 수 없다.
 
-CancelTraining의 orderId는 소유자별로 발급하는 양성 주문 번호다. 서버는 해당 소유자의 대기열에서 아직 양성이 시작되지 않은 예약만 취소한다.
+CancelTraining의 orderId는 소유자별로 발급하는 양성 주문 번호다. 서버는 해당 소유자의 두 양성소 대기열에서 아직 양성이 시작되지 않은 예약만 취소한다.
 
 Welcome의 `roomPlayers`는 상시 월드에서 0이며, 방에서는 서버가 게임 시작 시 확정한 플레이어와 AI의 합이다. `mapSize`에는 서버가 사용하는 실제 맵 한 변을 보낸다. `layout`은 없으면 0, 있으면 1이다. 구형 저장을 이관한 방은 배치 0과 원래 맵 크기를 쓴다. 클라이언트는 길이가 유한한 양수이며 JSON의 월드 크기 이내인지 검사하고, 같은 방을 승계하는 중에는 기존 인원·맵 크기·배치가 달라지면 연결을 종료한다. Welcome보다 먼저 도착한 복제 패킷은 제한된 버퍼에 보관했다가 크기와 배치를 적용한 뒤 처리한다.
 
@@ -179,8 +179,8 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 | 부분 | 필드/기술 상한 |
 | --- | --- |
-|자기 상태388B + 귀환 슬롯|기존100B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8(없으면0), waitingTrainingCount:u16|
-|양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×waitingTrainingCount, 접수 순서. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
+|자기 상태409B + 귀환 슬롯|기존120B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, (trainingElement:i32, trainingStartTick:i64, trainingEndTick:i64)×2[응집로, 점화로], trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드66B×4, recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, trainingTargetSquad:u8×2[응집로, 점화로](없으면0), waitingTrainingCount:u16|
+|양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×waitingTrainingCount, 응집로(자연) 대기 주문 다음에 점화로(에너지) 대기 주문, 시설 안에서는 접수 순서. 각 시설 줄의 원소 계열은 그 시설과 같아야 하고 양성 중인 시설에만 대기 주문이 있다. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
 |자기 여정120B|journeyId:i64, total:i64×7, sinceLast:i64×7. 순서: Converted/Rescued/Lost/CoresIn/CoresSpent/BuildingsDestroyed/SiegeWins|
 |자기 철수25B|warningEndTick:i64, siegeEndTick:i64, endTick:i64, used:u8|
 |구성|공유 원소 순서별 count:i32×14; 합은 population|
@@ -200,7 +200,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 양자 철수의 `endTick`이 양수면 시전 중이다. 접수와 시전은 소유자의 승인·실행 사건과 상태로 전달한다. 성공하면 `used`가 켜지고 원시핵과 시설의 새 좌표가 기존 상태 필드에 반영된다. 미선정 후보나 미관측 점거 주체는 보내지 않는다. `abandoned`는 이전 규칙으로 옛자리에 정지한 시설을 복원하기 위해 유지한다.
 
-양성 요청 하나는 1~4기를 한꺼번에 접수하거나 거절한다. 진행 항목과 각 대기 주문의 목적 분대를 따로 보낸다. 분대별 양성 예약은 그 분대의 전체 예약 이하여야 하며 나머지는 후보 예약이다. 수비대 목적은 대기 병력과 수비대 예약 하위 상한을 사용한다. 야전 목적은 본진에서 태어난 뒤 `squadId=0, IsReinforcing=true`로 이동하며 도착 때 해당 분대로 합류한다. 이동 중에도 실제 생존 인구에 한 번만 포함하고 각 대기 주문은 고유 ID로 취소한다. 주문 ID는 입력 sequence와 독립적이다.
+양성 요청 하나는 1~4기를 한꺼번에 접수하거나 거절한다. 응집로(자연 원소)와 점화로(에너지 원소)는 대기열과 진행 타이머를 따로 갖고 병렬로 양성한다. 양성소가 비어 있으면 그 시설의 진행 원소는 -1이고 시각·목적 분대는 0이다. 시설별 진행 항목과 각 대기 주문의 목적 분대를 따로 보낸다. 분대별 양성 예약은 그 분대의 전체 예약 이하여야 하며 나머지는 후보 예약이다. 수비대 목적은 대기 병력과 수비대 예약 하위 상한을 사용한다. 야전 목적은 본진에서 태어난 뒤 `squadId=0, IsReinforcing=true`로 이동하며 도착 때 해당 분대로 합류한다. 이동 중에도 실제 생존 인구에 한 번만 포함하고 각 대기 주문은 고유 ID로 취소한다. 주문 ID는 입력 sequence와 독립적이다.
 
 후보는 현재 시야 안에서만 보낸다. role은 조회자 기준 Observer0/Secure1/Rescue2이며 Observer의 progressTicks는0이다. 해당 당사자에게도 자기 쪽 진행만 보내며 상대 ID·진행이나 경합 중단 사유는 포함하지 않는다. ID는 오름차순·중복 없이, 만료는 현재 틱 뒤부터 JSON 수명 이내, 진행은0부터 JSON 확보 시간까지 검사한다. 위치가 가려져도 본인의 예약 수량은 유지한다.
 

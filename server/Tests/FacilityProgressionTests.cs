@@ -138,15 +138,17 @@ public sealed class FacilityProgressionTests
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(1, "water", 2, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(2, "light", 1, 1)));
         world.Step();
-        Assert.Equal(3, player.TrainingQueue.Count);
-        int waitingCost = player.TrainingQueue[1].Cost;
+        Assert.Equal(3, player.TrainingCount);
+        int waitingCost = player.TrainingLanes[0].Queue[1].Cost;
         long balance = player.Cores;
 
         Apply(world, SimCommand.Demolish(3, forge.Id));
         Assert.False(player.NatureForge);
         Assert.True(player.EnergyForge);
-        Assert.Equal(rules.ElementIndex("light"), Assert.Single(player.TrainingQueue).Element);
-        Assert.True(player.TrainingEndTick > state.Tick);
+        // 응집로 대기열만 비우고 점화로의 양성은 그대로 이어 간다.
+        Assert.Empty(player.TrainingLanes[0].Queue);
+        Assert.Equal(rules.ElementIndex("light"), Assert.Single(player.TrainingLanes[1].Queue).Element);
+        Assert.True(player.TrainingLanes[1].EndTick > state.Tick);
         Assert.Equal(balance + waitingCost, player.Cores);
     }
 
@@ -328,17 +330,18 @@ public sealed class FacilityProgressionTests
         WorldState state = State(world);
         PlayerState owner = state.PlayerById[1];
         BuildingState forge = state.Buildings.Single(building => building.Kind == kind);
+        TrainingLane lane = owner.TrainingLanes[(int)rules.Elements[rules.ElementIndex(element)].Group];
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(1, element)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.UpgradeFacility(2, forge.Id, branch, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, element, 2, 4)));
         world.Step();
-        Assert.Equal(new[] { oldPrice, newPrice, newPrice }, owner.TrainingQueue.Select(order => order.Cost));
-        Assert.Equal(new[] { 0, bonus, bonus }, owner.TrainingQueue.Select(order => order.AttackBonus));
-        ulong orderId = owner.TrainingQueue[^1].Id;
+        Assert.Equal(new[] { oldPrice, newPrice, newPrice }, lane.Queue.Select(order => order.Cost));
+        Assert.Equal(new[] { 0, bonus, bonus }, lane.Queue.Select(order => order.AttackBonus));
+        ulong orderId = lane.Queue[^1].Id;
         long balance = owner.Cores;
         Apply(world, SimCommand.CancelTraining(4, orderId));
         Assert.Equal(balance + newPrice, owner.Cores);
-        while (owner.TrainingQueue.Count > 0) StepUntil(world, owner.TrainingEndTick);
+        while (lane.Queue.Count > 0) StepUntil(world, lane.EndTick);
         Assert.Equal(new[] { 0, bonus }, state.Units.Select(unit => unit.TrainingAttackBonus));
         forge.Health = 0;
         world.Step();
@@ -474,15 +477,15 @@ public sealed class FacilityProgressionTests
 
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, "water", 2, 4)));
         world.Step();
-        Assert.Equal(new[] { 7, 7 }, owner.TrainingQueue.Select(order => order.Cost));
-        Assert.All(owner.TrainingQueue, order => Assert.Equal((float)(damage.Effect / 100), order.AttackBonus));
+        Assert.Equal(new[] { 7, 7 }, owner.TrainingLanes[0].Queue.Select(order => order.Cost));
+        Assert.All(owner.TrainingLanes[0].Queue, order => Assert.Equal((float)(damage.Effect / 100), order.AttackBonus));
 
         // 할인과 보너스가 함께 붙은 주문도 저장 검증을 통과한다.
         var restored = SimulationWorld.RestoreCheckpoint(rules,
             JObject.FromObject(world.CaptureCheckpoint()).ToObject<WorldCheckpoint>()!);
         PlayerState copy = State(restored).PlayerById[1];
-        Assert.Equal(owner.TrainingQueue.Select(order => (order.Cost, order.AttackBonus)),
-            copy.TrainingQueue.Select(order => (order.Cost, order.AttackBonus)));
+        Assert.Equal(owner.TrainingLanes[0].Queue.Select(order => (order.Cost, order.AttackBonus)),
+            copy.TrainingLanes[0].Queue.Select(order => (order.Cost, order.AttackBonus)));
     }
 
     [Fact]

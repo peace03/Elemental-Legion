@@ -49,8 +49,9 @@ public sealed class MainWorldMigrationTests
         // 장시간 실제 대기 대신, 검증 가능한 완료 직전의 서버 상태를 준비한다.
         Set(state, "Tick", 400L);
         Set(player, "RecallEndTick", 401L);
-        Set(player, "TrainingStartTick", 401L - (long)Math.Ceiling(rules.TrainingSeconds(rules.ElementIndex("water"), rules.ElementIndex("water")) * rules.TickRate));
-        Set(player, "TrainingEndTick", 401L);
+        object natureLane = ((Array)Get(player, "TrainingLanes")).GetValue(0)!;
+        Set(natureLane, "StartTick", 401L - (long)Math.Ceiling(rules.TrainingSeconds(rules.ElementIndex("water"), rules.ElementIndex("water")) * rules.TickRate));
+        Set(natureLane, "EndTick", 401L);
         Set(player, "NextDefenseAlarmTick", 401L);
         original.Metrics.GetType().GetProperty("Tick")!.SetValue(original.Metrics, 400L);
         var candidates = (IList)Get(state, "Candidates");
