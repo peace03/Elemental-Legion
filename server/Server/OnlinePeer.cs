@@ -30,6 +30,7 @@ internal sealed class OnlinePeer(AccountIdentity account, int element)
     public int Element { get; set; } = element;
     public bool Ready { get; set; }
     internal long? LastLobbyChatAt;
+    internal long? LastPongAt;
     public bool OpeningParticipant { get; set; }
     public int ColorId { get; set; }
     public bool JoinFresh { get; init; }

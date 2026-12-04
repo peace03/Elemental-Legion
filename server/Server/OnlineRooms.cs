@@ -718,7 +718,8 @@ internal sealed class OnlineRooms : BackgroundService
 
         if (kind == PacketKind.Ping)
         {
-            if (Protocol.TryReadPing(reader, out long stamp)) { Protocol.WritePong(writer, stamp); peer.Send(writer); }
+            if (Protocol.TryReadPing(reader, out long stamp) && UdpGameServer.AllowPing(ref peer.LastPongAt, Environment.TickCount64))
+            { Protocol.WritePong(writer, stamp); peer.Send(writer); }
             return;
         }
         if (kind == PacketKind.OpeningReady)

@@ -53,6 +53,17 @@ public sealed class PingTests
         Assert.Equal(-1, client.RoundTripMs);
     }
 
+    [Fact]
+    public void PingFloodIsAnsweredOnlyOncePerMinimumInterval()
+    {
+        long? lastAt = null;
+        Assert.True(UdpGameServer.AllowPing(ref lastAt, 0));
+        Assert.False(UdpGameServer.AllowPing(ref lastAt, 0));
+        // 거절된 핑은 기준 시각을 미루지 않아, 폭주 중에도 간격마다 한 번은 응답한다.
+        Assert.False(UdpGameServer.AllowPing(ref lastAt, 99));
+        Assert.True(UdpGameServer.AllowPing(ref lastAt, 100));
+    }
+
     private static void Pump(Func<bool> done, UdpGameServer host, ClientConnection client)
     {
         var clock = Stopwatch.StartNew();
