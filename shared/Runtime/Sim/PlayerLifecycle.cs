@@ -50,13 +50,8 @@ namespace ElementalLegion.Shared.Sim
             {
                 owner.BuildingCount--;
                 if (building.Kind == BuildingKind.Dome) owner.Dome = null;
-                if (building.Kind == BuildingKind.NatureForge || building.Kind == BuildingKind.EnergyForge)
-                {
-                    bool nature = building.Kind == BuildingKind.NatureForge;
-                    if (nature) owner.NatureForge = false;
-                    else owner.EnergyForge = false;
-                    TrainingSystem.LoseUnavailableForges(world, owner);
-                }
+                // 그 양성소의 착수분만 소실되고 대기분은 환불된다. 같은 계열의 다른 양성소로 옮기지 않는다.
+                if (ConstructionSystem.IsForge(building.Kind)) TrainingSystem.LoseForge(world, owner, building);
             }
             world.BuildingById.Remove(building.Id);
             world.Buildings.RemoveAt(index);

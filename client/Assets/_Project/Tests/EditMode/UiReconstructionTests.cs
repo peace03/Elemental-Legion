@@ -303,7 +303,7 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(panel.sizeDelta.x, Is.LessThanOrEqualTo(1280f / 1.1f / 3), "양성 창은 720p와 UI 110%에서 화면 너비의 1/3 이내입니다.");
                 Assert.That(panel.anchorMax, Is.EqualTo(Vector2.one));
                 int intents = 0;
-                hud.TrainRequested += (_, _, _) => intents++;
+                hud.TrainRequested += (_, _, _, _) => intents++;
                 hud.SetPanel(HudPanelKind.Training);
                 button.onClick.Invoke();
                 Assert.That(intents, Is.Zero, "원소 선택만으로 주문하지 않습니다.");

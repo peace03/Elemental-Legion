@@ -112,8 +112,7 @@ namespace ElementalLegion.Shared.Sim
         {
             building.ConstructionEndTick = 0;
             if (building.Kind != BuildingKind.Base) player.BuildingCount++;
-            if (building.Kind == BuildingKind.NatureForge) player.NatureForge = true;
-            if (building.Kind == BuildingKind.EnergyForge) player.EnergyForge = true;
+            if (ConstructionSystem.IsForge(building.Kind)) player.AddTrainingLane(building);
             if (building.Kind == BuildingKind.Dome) player.Dome = building;
         }
     }
@@ -121,6 +120,9 @@ namespace ElementalLegion.Shared.Sim
     /// <summary>양성소 하나의 대기열과 진행 타이머다. 첫 주문이 양성 중이다.</summary>
     internal sealed class TrainingLane
     {
+        internal readonly BuildingState Forge;
+        internal TrainingLane(BuildingState forge) { Forge = forge; }
+        internal ElementGroup Group => Forge.Kind == BuildingKind.NatureForge ? ElementGroup.Nature : ElementGroup.Energy;
         internal readonly List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)> Queue =
             new List<(ulong Id, int Element, int Cost, byte TargetSquad, float AttackBonus)>();
         internal long StartTick, EndTick, PausedAtTick = -1;
@@ -162,14 +164,44 @@ namespace ElementalLegion.Shared.Sim
         internal Vector2 Direction { get => Squads[0].Direction; set => Squads[0].Direction = value; }
         internal Vector2 Heading { get => Squads[0].Heading; set => Squads[0].Heading = value; }
         internal bool FormationDirty { get => Squads[0].FormationDirty; set { foreach (var squad in Squads) squad.FormationDirty = value; } }
-        internal bool NatureForge, EnergyForge;
+        // 완공되어 가동 중인 양성소가 그 계열에 하나라도 있는지다. 양성 줄 목록에서 계산한다.
+        internal bool NatureForge => HasForge(ElementGroup.Nature);
+        internal bool EnergyForge => HasForge(ElementGroup.Energy);
+        internal bool HasForge(ElementGroup group)
+        {
+            foreach (TrainingLane lane in TrainingLanes) if (lane.Group == group) return true;
+            return false;
+        }
         // 응집로·점화로에서 산 공용 분대 이동속도 단계다. 체력이 남은 양성소가 하나도 없으면 0으로 돌아간다.
         internal byte MoveSpeedRank;
         internal bool BaseDestroyed;
         internal int BuildingCount, BattleWins;
-        // 응집로(자연, 0)와 점화로(에너지, 1)가 각자 대기열과 타이머를 갖고 병렬로 양성한다. 색인은 (int)ElementGroup이다.
-        internal readonly TrainingLane[] TrainingLanes = { new TrainingLane(), new TrainingLane() };
-        internal int TrainingCount => TrainingLanes[0].Queue.Count + TrainingLanes[1].Queue.Count;
+        // 완공된 응집로·점화로마다 대기열과 타이머가 하나씩 있어 병렬로 양성한다. 건물 ID 오름차순(먼저 지은 순)이다.
+        internal readonly List<TrainingLane> TrainingLanes = new List<TrainingLane>();
+        internal int TrainingCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (TrainingLane lane in TrainingLanes) count += lane.Queue.Count;
+                return count;
+            }
+        }
+
+        internal TrainingLane AddTrainingLane(BuildingState forge)
+        {
+            int index = TrainingLanes.Count;
+            while (index > 0 && TrainingLanes[index - 1].Forge.Id > forge.Id) index--;
+            var lane = new TrainingLane(forge);
+            TrainingLanes.Insert(index, lane);
+            return lane;
+        }
+
+        internal TrainingLane LaneOf(int buildingId)
+        {
+            foreach (TrainingLane lane in TrainingLanes) if (lane.Forge.Id == buildingId) return lane;
+            return null;
+        }
         internal int CandidateReservations;
         internal readonly int[] CandidateSquadReservations = new int[4];
         internal int ReservedPopulation => TrainingCount + CandidateReservations;

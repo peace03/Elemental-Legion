@@ -193,9 +193,9 @@ public sealed class M4ProtocolTests
 
         // 서버는 종료 틱에 바로 완료하므로 진행 중인 줄의 종료 틱이 현재 틱과 같을 수 없다.
         TrainingLaneView lane = view.TrainingLaneBuffer[0];
-        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.Element, lane.TargetSquad, lane.StartTick, view.Tick);
+        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.BuildingId, lane.Group, lane.Element, lane.TargetSquad, lane.StartTick, view.Tick, lane.WaitingCount);
         Assert.False(TryPublish(view, rules));
-        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.Element, lane.TargetSquad, lane.StartTick, view.Tick + 1);
+        view.TrainingLaneBuffer[0] = new TrainingLaneView(lane.BuildingId, lane.Group, lane.Element, lane.TargetSquad, lane.StartTick, view.Tick + 1, lane.WaitingCount);
         Assert.True(TryPublish(view, rules));
 
         // 저장본도 시설 사이에 겹치는 주문 번호를 거절해 서버가 그런 상태를 만들지 않게 한다.

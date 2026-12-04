@@ -35,6 +35,8 @@ public static class WorldSaveMigration
         bool currentRulesMatch = OnlyCompatibleSettingsChanged(sourceData, targetData);
         // 스키마 5 → 6은 저장 형식만 바뀌므로 게임 데이터가 같아도 변환한다.
         bool schemaFiveRulesMatch = SchemaFiveRulesCompatible(sourceData, targetData);
+        // 스키마 6 → 7은 양성소 여러 채의 키(최대 채수·건설비 배율)만 더한 데이터에서 저장 형식을 바꾼다.
+        bool schemaSixRulesMatch = SchemaSixRulesCompatible(sourceData, targetData);
         bool previousMapRulesMatch = LegacyMapRulesCompatible(sourceData, targetData);
         bool facilityRulesMatch = FacilityRulesCompatible(sourceData, targetData);
         WorldCheckpointUpgrade.LegacyRules? legacyRules = null;
@@ -86,11 +88,19 @@ public static class WorldSaveMigration
                             current["LayoutVersion"] = 0;
                             current["DataHash"] = targetRules.DataHash;
                             WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current, targetRules);
+                            WorldCheckpointUpgrade.UpgradeForgeTrainingLanes(current);
                         }
                         else if (schema == 5 && schemaFiveRulesMatch)
                         {
                             // 스키마 5의 선택 갈래 단계를 갈래별 단계로 옮긴다. 다른 상태는 그대로 둔다.
                             WorldCheckpointUpgrade.UpgradeIndependentFacilityBranches(current, targetRules);
+                            WorldCheckpointUpgrade.UpgradeForgeTrainingLanes(current);
+                            current["DataHash"] = targetRules.DataHash;
+                        }
+                        else if (schema == 6 && schemaSixRulesMatch)
+                        {
+                            // 계열별 대기열을 그 계열의 양성소 한 채로 옮긴다. 다른 상태는 그대로 둔다.
+                            WorldCheckpointUpgrade.UpgradeForgeTrainingLanes(current);
                             current["DataHash"] = targetRules.DataHash;
                         }
                         else if (schema == WorldCheckpoint.CurrentSchema && currentRulesMatch)
@@ -173,14 +183,39 @@ public static class WorldSaveMigration
     {
         var before = (JObject)source.DeepClone();
         var after = (JObject)target.DeepClone();
-        if (before.SelectToken(ForgeMoveSpeedPath) == null)
-        {
-            after.SelectToken(ForgeMoveSpeedPath)?.Parent?.Remove();
-            if (after.SelectToken("_meta.placeholderPaths") is JArray paths)
-                foreach (JToken path in paths.Where(path => (string?)path == ForgeMoveSpeedPath).ToArray())
-                    path.Remove();
-        }
+        RemoveAddedPath(before, after, ForgeMoveSpeedPath);
+        RemoveAddedForgeCountPaths(before, after);
         return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
+    }
+
+    // v38(스키마 6) 데이터에는 양성소 여러 채의 키가 없다. 원본에 없을 때만 대상의 새 키를 빼고 비교해
+    // 이미 키가 있는 데이터끼리의 밸런스 변경은 그대로 거절한다. 옛 저장은 계열마다 한 채라 첫 채 비용이 그대로다.
+    private static bool SchemaSixRulesCompatible(JObject source, JObject target)
+    {
+        var before = (JObject)source.DeepClone();
+        var after = (JObject)target.DeepClone();
+        RemoveAddedForgeCountPaths(before, after);
+        return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
+    }
+
+    private static readonly string[] ForgeCountPaths =
+    {
+        "buildings.forge_nature.maxCount", "buildings.forge_nature.costMultipliers",
+        "buildings.forge_energy.maxCount", "buildings.forge_energy.costMultipliers"
+    };
+
+    private static void RemoveAddedForgeCountPaths(JObject before, JObject after)
+    {
+        foreach (string path in ForgeCountPaths) RemoveAddedPath(before, after, path);
+    }
+
+    private static void RemoveAddedPath(JObject before, JObject after, string path)
+    {
+        if (before.SelectToken(path) != null) return;
+        after.SelectToken(path)?.Parent?.Remove();
+        if (after.SelectToken("_meta.placeholderPaths") is JArray paths)
+            foreach (JToken entry in paths.Where(entry => (string?)entry == path).ToArray())
+                entry.Remove();
     }
 
     private static bool LegacyMapRulesCompatible(JObject source, JObject target)
@@ -189,6 +224,7 @@ public static class WorldSaveMigration
         var after = (JObject)target.DeepClone();
         RemoveMainWorldAdditions(before);
         RemoveMainWorldAdditions(after);
+        RemoveAddedForgeCountPaths(before, after);
         return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
     }
 
@@ -213,6 +249,7 @@ public static class WorldSaveMigration
         RemoveCompatibleSettings(after);
         RemoveMainWorldAdditions(before);
         RemoveMainWorldAdditions(after);
+        RemoveAddedForgeCountPaths(before, after);
         string[] changed = ["_meta", QuickTransferCountPath,
             "buildings.collector.production", "facilityUpgrades", "population.max"];
         foreach (string path in changed)

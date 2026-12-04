@@ -13,6 +13,10 @@
       "population.max",
       "facilityUpgrades",
       "facilityUpgrades.forgeMoveSpeed",
+      "buildings.forge_nature.maxCount",
+      "buildings.forge_nature.costMultipliers",
+      "buildings.forge_energy.maxCount",
+      "buildings.forge_energy.costMultipliers",
       "legion.squads.fieldCount",
       "legion.garrisonRadius",
       "training.maxBatchCount",
@@ -215,8 +219,8 @@
     "base":         { "displayName": "원시핵", "hp": 2000, "radius": 6.0, "cost": 0, "incomingDamagePerSecond": 250 },
     "collector":    { "displayName": "포집기", "hp": 400,  "radius": 2.0, "cost": 20, "collectRadius": 40, "buildSeconds": 5,
       "production": { "intervalSeconds": 6, "coresPerCycle": 1 } },
-    "forge_nature": { "displayName": "응집로", "hp": 600,  "radius": 3.0, "cost": 30, "buildSeconds": 5 },
-    "forge_energy": { "displayName": "점화로", "hp": 800,  "radius": 3.5, "cost": 55, "buildSeconds": 8 },
+    "forge_nature": { "displayName": "응집로", "hp": 600,  "radius": 3.0, "cost": 30, "buildSeconds": 5, "maxCount": 3, "costMultipliers": [1, 2, 3] },
+    "forge_energy": { "displayName": "점화로", "hp": 800,  "radius": 3.5, "cost": 55, "buildSeconds": 8, "maxCount": 3, "costMultipliers": [1, 2, 3] },
     "dome":         { "displayName": "자기권", "hp": 1000, "radius": 12.0, "cost": 75, "buildSeconds": 10 }
   },
 

@@ -196,12 +196,12 @@ namespace ElementalLegion.Client.UI
         internal WorldInfoCards(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names,
             System.Action upgradeBase = null, System.Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null,
             SolarFlareWindowEffect flarePrefab = null, System.Action<int> demolishFacility = null,
-            System.Action reportInsufficientCores = null)
+            System.Action reportInsufficientCores = null, System.Action<int> trainAtForge = null)
         {
             this.rules = rules;
             flare = SolarFlareWindowEffect.Create(flarePrefab, parent, ui.ReduceMotion);
             buildings = new BuildingTooltip(ui, parent, rules, names);
-            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility, flare, demolishFacility, reportInsufficientCores);
+            buildings.ConfigureCard(ui, () => Close(), upgradeBase, upgradeFacility, flare, demolishFacility, reportInsufficientCores, trainAtForge);
             elements = new ElementTooltip(ui, parent, rules, names, () => Close(), flare);
         }
 
