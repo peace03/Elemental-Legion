@@ -185,6 +185,7 @@ public static class WorldSaveMigration
         var after = (JObject)target.DeepClone();
         RemoveAddedPath(before, after, ForgeMoveSpeedPath);
         RemoveAddedForgeCountPaths(before, after);
+        AdoptBalanceStepOnePaths(before, after);
         return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
     }
 
@@ -195,7 +196,24 @@ public static class WorldSaveMigration
         var before = (JObject)source.DeepClone();
         var after = (JObject)target.DeepClone();
         RemoveAddedForgeCountPaths(before, after);
+        AdoptBalanceStepOnePaths(before, after);
         return SameJson(before, after) || OnlyCompatibleSettingsChanged(before, after);
+    }
+
+    // 밸런스 1단계(R1)가 바꾼 포집기 가격·주기·1단계 강화와 레벨 1~8 인구 상한이다. 스키마 5·6 저장을 스키마 7로 올릴 때만
+    // 이 값의 차이를 허용한다. 인구 상한은 복원 때 레벨로 다시 계산하고, 포집기 다음 생산 시각은 한 주기만 옛 값을 쓴다.
+    private static readonly string[] BalanceStepOnePaths =
+    {
+        "buildings.collector.cost", "buildings.collector.production.intervalSeconds", "facilityUpgrades.collector.a[0].effect",
+        "baseLevels[0].populationCap", "baseLevels[1].populationCap", "baseLevels[2].populationCap", "baseLevels[3].populationCap",
+        "baseLevels[4].populationCap", "baseLevels[5].populationCap", "baseLevels[6].populationCap", "baseLevels[7].populationCap"
+    };
+
+    private static void AdoptBalanceStepOnePaths(JObject before, JObject after)
+    {
+        foreach (string path in BalanceStepOnePaths)
+            if (before.SelectToken(path) is JValue old && after.SelectToken(path) is JValue value)
+                old.Replace(value.DeepClone());
     }
 
     private static readonly string[] ForgeCountPaths =

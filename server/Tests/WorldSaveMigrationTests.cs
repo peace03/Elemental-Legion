@@ -790,6 +790,8 @@ public sealed class WorldSaveMigrationTests
         var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
         Assert.True(restored.TryResumeGhost(1));
         WorldView view = restored.GetView(1);
+        // 인구 상한은 옛 저장 값이 아니라 R1 데이터의 레벨별 상한으로 다시 계산된다.
+        Assert.Equal(rules.PopulationCap(view.BaseLevel), view.PopulationCap);
         Assert.Equal(4, view.ReservedPopulation);
         Assert.Equal(new[] { 2, 0 }, view.TrainingLanes.Select(lane => lane.WaitingCount));
         // 이관 뒤에는 응집로를 더 지어 같은 계열에서 병렬로 양성할 수 있다.
@@ -841,15 +843,6 @@ public sealed class WorldSaveMigrationTests
         byte[] sourceBytes = File.ReadAllBytes(primary);
         // 스키마 6 로더는 스키마 5 저장을 직접 열지 않는다.
         Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("test"));
-        if (v37Data)
-        {
-            // 밸런스 1단계(R1)가 v37 대비 포집기·인구 상한을 바꿔 현재 이관 범위를 벗어난다.
-            // 스키마 7 이관에서 R1 경로를 허용할 때 이 분기를 없애고 아래 전체 검사를 다시 적용한다.
-            Assert.Throws<InvalidDataException>(() => WorldSaveMigration.Run(source, output, sourceData, TargetData));
-            Assert.False(Directory.Exists(output));
-            Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
-            return;
-        }
 
         Assert.Equal(0, WorldSaveMigration.Run(source, output, sourceData, TargetData));
 
