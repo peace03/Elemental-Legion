@@ -338,7 +338,7 @@ namespace ElementalLegion.Shared.Sim
             RecallSystem.Cancel(state, player);
             EvacuationSystem.Cancel(state, player);
             state.Commands.RemoveAll(command => command.Player == playerId);
-            foreach (SquadState squad in player.Squads) { squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FollowFormation = false; } player.RallyThroughUnitId = 0;
+            foreach (SquadState squad in player.Squads) { squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FollowFormation = false; squad.Waypoints.Clear(); } player.RallyThroughUnitId = 0;
             VisibilitySystem.Refresh(state);
         }
 
@@ -370,7 +370,7 @@ namespace ElementalLegion.Shared.Sim
                     unit.Home = unit.Position;
                 }
             state.Commands.RemoveAll(command => command.Player == player.Id);
-            foreach (SquadState squad in player.Squads) { squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FollowFormation = false; }
+            foreach (SquadState squad in player.Squads) { squad.Direction = Vector2.Zero; squad.Order = SquadOrderKind.Hold; squad.FollowFormation = false; squad.Waypoints.Clear(); }
             player.RallyThroughUnitId = 0;
         }
 

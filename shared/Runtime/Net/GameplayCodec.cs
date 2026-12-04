@@ -15,7 +15,9 @@ namespace ElementalLegion.Shared.Net
         public const int JourneyBytes=120;
         private const int EvacuationBytes = sizeof(long) * 3 + sizeof(byte);
         private const int SquadCombatBytes = 4 * sizeof(long);
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=376+SquadCombatBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        // 분대별 경유점 수(1바이트)는 고정부, 좌표 목록은 분대 기록 뒤 가변부다. RecallHeaderBytes는 그 뒤 양자 이동 머리 길이다.
+        private const int SquadWaypointCountBytes = 4, RecallHeaderBytes = 1 + 8 + 8 + 2;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=376+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
         {
             WriteObservation(writer, view);
@@ -39,7 +41,10 @@ namespace ElementalLegion.Shared.Net
                 PutPoint(writer,squad.Heading);PutPoint(writer,squad.Destination);writer.Put((byte)squad.Order);
                 writer.Put(squad.AppliedSequence);writer.Put(squad.JoinedCount);writer.Put(squad.ReinforcingCount);
                 writer.Put(squad.ReservedPopulation);writer.Put(squad.MovementRevision);writer.Put(squad.LastCombatTick);
+                writer.Put((byte)squad.Waypoints.Length);
             }
+            foreach(SquadView squad in view.Squads)
+                foreach(Vector2 waypoint in squad.Waypoints.Span)PutPoint(writer,waypoint);
             writer.Put(view.RecallSquad);writer.Put(view.RecallEndTick);writer.Put(view.RecallReadyTick);
             writer.Put((ushort)view.RecallArrivalSlots.Count);
             foreach(Vector2 slot in view.RecallArrivalSlots)PutPoint(writer,slot);
@@ -160,18 +165,37 @@ namespace ElementalLegion.Shared.Net
             frame.BattleWins = reader.GetLong();
             frame.FocusAnchor=reader.GetByte();if(frame.FocusAnchor<1||frame.FocusAnchor>4)return false;
             frame.MoveSpeedRank=reader.GetByte();
-            int squadPopulation=0,squadReservations=0;
+            int squadPopulation=0,squadReservations=0,waypointTotal=0;
+            Span<int> waypointCounts=stackalloc int[4];
             for(int index=0;index<4;index++)
             {
                 byte id=reader.GetByte();Vector2 position=Point(reader),direction=Point(reader),heading=Point(reader),destination=Point(reader);
                 SquadOrderKind order=(SquadOrderKind)reader.GetByte();ulong sequence=reader.GetULong();
                 int joined=reader.GetInt(),reinforcing=reader.GetInt(),reserved=reader.GetInt();uint movement=reader.GetUInt();
-                long combatTick=reader.GetLong();
+                long combatTick=reader.GetLong();int waypoints=reader.GetByte();
+                // 경유점은 지점 이동 중에만 있고, 현재 목적지를 합쳐 상한을 넘지 않는다.
+                if(waypoints>SquadView.MaxRoutePoints-1||waypoints>0&&order!=SquadOrderKind.MoveTo)return false;
                 if(id!=index+1||!ValidPoint(position,rules)||!ValidPoint(destination,rules)||!ValidDirection(direction)||!ValidDirection(heading)||
                     order>SquadOrderKind.MoveTo||joined<0||joined>rules.MaxPopulation||reinforcing<0||reinforcing>rules.MaxPopulation||reserved<0||reserved>rules.MaxPopulation||
                     combatTick<0||combatTick>tick)return false;
                 squadPopulation+=joined+reinforcing;squadReservations+=reserved;
+                waypointCounts[index]=waypoints;waypointTotal+=waypoints;
                 frame.SquadBuffer[index]=new SquadView(id,position,direction,heading,destination,order,sequence,joined,reinforcing,reserved,movement,combatTick);
+            }
+            if(reader.AvailableBytes<waypointTotal*8+RecallHeaderBytes)return false;
+            for(int index=0;index<4;index++)
+            {
+                int start=index*(SquadView.MaxRoutePoints-1);
+                for(int point=0;point<waypointCounts[index];point++)
+                {
+                    Vector2 waypoint=Point(reader);
+                    if(!ValidPoint(waypoint,rules))return false;
+                    frame.WaypointBuffer[start+point]=waypoint;
+                }
+                SquadView squad=frame.SquadBuffer[index];
+                frame.SquadBuffer[index]=new SquadView(squad.Id,squad.Position,squad.Direction,squad.Heading,squad.Destination,squad.Order,
+                    squad.AppliedSequence,squad.JoinedCount,squad.ReinforcingCount,squad.ReservedPopulation,squad.MovementRevision,
+                    squad.LastCombatTick,new ReadOnlyMemory<Vector2>(frame.WaypointBuffer,start,waypointCounts[index]));
             }
             if(squadPopulation!=frame.Population||squadReservations!=frame.ReservedPopulation)return false;
             frame.RecallSquad=reader.GetByte();frame.RecallEndTick=reader.GetLong();frame.RecallReadyTick=reader.GetLong();
@@ -329,7 +353,7 @@ namespace ElementalLegion.Shared.Net
                     source != 0 || target != 0 || position != Vector2.Zero || detail != 0 || sequence != 0 || element != -1 ||
                     hasOrigin != 0 || (entity != 0 && !IsOwnCollector(frame.Buildings, entity, owner)))) return false;
                 if(kind==SimEventKind.Reaction&&(detail<0||detail>(int)ReactionKind.PlasmaBurst)||
-                    kind==SimEventKind.CommandRejected&&(player!=owner||sequence==0||detail<=0||detail>(int)CommandFailure.RecallInterrupted)||
+                    kind==SimEventKind.CommandRejected&&(player!=owner||sequence==0||detail<=0||detail>(int)CommandFailure.WaypointLimit)||
                     kind==SimEventKind.CommandApplied&&(player!=owner||sequence==0||
                         !ValidAppliedCommand(detail,amount,rules)))return false;
                 frame.EventBuffer[index]=new NetworkEvent(serial,at,new SimEvent(kind,player,source,target,position,amount,detail,sequence,element,origin,hasOrigin!=0,entity,entityKind,sourceKind,targetKind));

@@ -63,6 +63,8 @@ namespace ElementalLegion.Shared.Sim
     /// <summary>본인에게만 공개하는 분대의 명령과 합류·예약 수량이다.</summary>
     public readonly struct SquadView
     {
+        /// <summary>현재 목적지와 대기 경유점을 합친 경로 지점의 기술 상한이다. 초과 추가는 거절한다.</summary>
+        public const int MaxRoutePoints = 8;
         public byte Id { get; }
         public Vector2 Position { get; }
         public Vector2 Direction { get; }
@@ -76,10 +78,13 @@ namespace ElementalLegion.Shared.Sim
         public int ReservedPopulation { get; }
         public uint MovementRevision { get; }
         public long LastCombatTick { get; }
+        /// <summary>Destination에 도착한 뒤 차례로 이어 갈 경유점이다(최대 MaxRoutePoints - 1개).</summary>
+        public ReadOnlyMemory<Vector2> Waypoints { get; }
         public SquadView(byte id, Vector2 position, Vector2 direction, Vector2 heading, Vector2 destination, SquadOrderKind order,
             ulong appliedSequence, int joinedCount, int reinforcingCount, int reservedPopulation, uint movementRevision = 0,
-            long lastCombatTick = 0)
+            long lastCombatTick = 0, ReadOnlyMemory<Vector2> waypoints = default)
         {
+            Waypoints = waypoints;
             Id = id; Position = position; Direction = direction; Heading = heading; Destination = destination; Order = order;
             AppliedSequence = appliedSequence; JoinedCount = joinedCount; ReinforcingCount = reinforcingCount; ReservedPopulation = reservedPopulation; MovementRevision = movementRevision;
             LastCombatTick = lastCombatTick;

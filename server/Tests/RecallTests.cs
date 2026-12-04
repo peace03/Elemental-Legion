@@ -166,7 +166,8 @@ public sealed class RecallTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ReleaseAndOtherSquadCommandsDoNotCancelButCasterMovementDoes(bool moveTo)
+    [InlineData(true, true)]
+    public void ReleaseAndOtherSquadCommandsDoNotCancelButCasterMovementDoes(bool moveTo, bool append = false)
     {
         var world = World(Rules());
         world.TryEnqueue(1, SimCommand.Recall(1, 1));
@@ -175,7 +176,9 @@ public sealed class RecallTests
         world.TryEnqueue(1, SimCommand.Focus(4, 4));
         world.Step();
         Assert.Equal((byte)1, world.GetView(1).RecallSquad);
-        world.TryEnqueue(1, moveTo ? SimCommand.MoveTo(5, 1, new Vector2(200)) : SimCommand.Move(5, Vector2.UnitX));
+        // Shift 경유점 추가도 이동 명령이므로 시전을 취소한다.
+        world.TryEnqueue(1, moveTo ? SimCommand.MoveTo(5, 1, new Vector2(200), append ? RouteMode.Append : RouteMode.Replace)
+            : SimCommand.Move(5, Vector2.UnitX));
         world.Step();
         Assert.Equal((byte)0, world.GetView(1).RecallSquad);
         var failure = Assert.Single(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected);

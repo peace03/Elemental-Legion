@@ -707,13 +707,23 @@ namespace ElementalLegion.Client.UI
             foreach (SquadView squad in observation.Squads)
             {
                 if (squad.Order != SquadOrderKind.MoveTo) continue;
-                Vector2 origin = ToLocalPoint(squad.Position, rect);
-                Vector2 target = ToLocalPoint(squad.Destination, rect);
-                Vector2 direction = (target - origin).normalized;
-                if (direction == Vector2.zero) continue;
                 Color32 tint = (selectedMask & (1 << (squad.Id - 1))) != 0 ? (Color32)ObservatoryUi.Accent : secondaryTint;
                 float arrowSize = Mathf.Clamp(moveRouteArrowSize, 3, 10);
-                DrawDashedLine(mesh, origin, target, tint, Mathf.Clamp(moveRouteWidth, 1, 4) * .5f, arrowSize);
+                float halfWidth = Mathf.Clamp(moveRouteWidth, 1, 4) * .5f;
+                Vector2 origin = ToLocalPoint(squad.Position, rect);
+                Vector2 target = ToLocalPoint(squad.Destination, rect);
+                // 경유점이 있으면 중간 지점마다 작은 점을 두고 마지막 지점에만 화살표를 그린다.
+                ReadOnlySpan<WorldPoint> waypoints = squad.Waypoints.Span;
+                for (int index = 0; index < waypoints.Length; index++)
+                {
+                    DrawDashedLine(mesh, origin, target, tint, halfWidth, halfWidth * 2);
+                    AddPointMarker(mesh, target, tint, halfWidth * 2);
+                    origin = target;
+                    target = ToLocalPoint(waypoints[index], rect);
+                }
+                Vector2 direction = (target - origin).normalized;
+                if (direction == Vector2.zero) continue;
+                DrawDashedLine(mesh, origin, target, tint, halfWidth, arrowSize);
                 Vector2 arrowBase = target - direction * arrowSize;
                 Vector2 arrowWing = new Vector2(-direction.y, direction.x) * (arrowSize * .45f);
                 int first = mesh.currentVertCount;
@@ -722,6 +732,17 @@ namespace ElementalLegion.Client.UI
                 mesh.AddVert(arrowBase - arrowWing, tint, Vector2.zero);
                 mesh.AddTriangle(first, first + 1, first + 2);
             }
+        }
+
+        private static void AddPointMarker(VertexHelper mesh, Vector2 center, Color32 tint, float halfSize)
+        {
+            int first = mesh.currentVertCount;
+            mesh.AddVert(center + new Vector2(0, halfSize), tint, Vector2.zero);
+            mesh.AddVert(center + new Vector2(halfSize, 0), tint, Vector2.zero);
+            mesh.AddVert(center - new Vector2(0, halfSize), tint, Vector2.zero);
+            mesh.AddVert(center - new Vector2(halfSize, 0), tint, Vector2.zero);
+            mesh.AddTriangle(first, first + 1, first + 2);
+            mesh.AddTriangle(first, first + 2, first + 3);
         }
 
         private static void DrawDashedLine(VertexHelper mesh, Vector2 origin, Vector2 target, Color32 tint, float halfWidth, float endPadding)

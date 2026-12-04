@@ -53,7 +53,12 @@ namespace ElementalLegion.Shared.Sim
                         else if (crossesCorner) offset = position - start;
                         squad.Direction = offset == Vector2.Zero ? Vector2.Zero : Vector2.Normalize(offset);
                         squad.Position = position;
-                        if (squad.Position == squad.Destination) { squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; }
+                        if (squad.Position == squad.Destination)
+                        {
+                            // 경유점이 남았으면 다음 틱부터 멈추지 않고 이어 간다.
+                            if (squad.Waypoints.Count > 0) { squad.Destination = squad.Waypoints[0]; squad.Waypoints.RemoveAt(0); }
+                            else { squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; }
+                        }
                     }
                     else
                     {

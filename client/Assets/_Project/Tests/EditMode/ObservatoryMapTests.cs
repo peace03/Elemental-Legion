@@ -176,6 +176,29 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void MoveRouteContinuesThroughQueuedWaypoints()
+        {
+            var frame = (GameplayFrame)Activator.CreateInstance(typeof(GameplayFrame), InstanceFields, null, new object[] { rules }, null);
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.PlayerId)).SetValue(frame, 1);
+            var squads = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", InstanceFields).GetValue(frame);
+            float size = rules.MapSize;
+            var start = new Point(size * .2f, size * .5f);
+            var destination = new Point(size * .5f, size * .5f);
+            squads[0] = new SquadView(1, start, default, default, destination, SquadOrderKind.MoveTo, 1, 1, 0, 0);
+            map.ObserveGameplay(frame);
+            bool BranchDrawn() => MarkerCoversPoint(new Vector3(0, 37)) || MarkerCoversPoint(new Vector3(0, -37));
+            Assert.That(BranchDrawn(), Is.False);
+
+            // 경유점이 있으면 현재 목적지에서 다음 지점까지도 이어 그린다.
+            var waypoints = new[] { new Point(size * .5f, size * .85f) };
+            squads[0] = new SquadView(1, start, default, default, destination, SquadOrderKind.MoveTo, 1, 1, 0, 0,
+                waypoints: waypoints);
+            map.ObserveGameplay(frame);
+            Assert.That(MarkerCoversPoint(new Vector3(-37, 0)), Is.True);
+            Assert.That(BranchDrawn(), Is.True);
+        }
+
+        [Test]
         public void BlockingPointerDiscardsTheOldDragBeforeInputReturns()
         {
             var pointer = new PointerEventData(null)

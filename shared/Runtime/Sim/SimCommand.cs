@@ -5,8 +5,11 @@ namespace ElementalLegion.Shared.Sim
 {
     public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15 }
     public enum CommandAdmission { Accepted, UnknownPlayer, InvalidInput, StaleSequence, RateLimited, QueueFull }
-    public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted }
+    public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted, WaypointLimit }
     public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced }
+
+    /// <summary>지점 이동이 분대 경로를 바꾸는 방식이다. Shift 우클릭은 경유점을 추가하고, 누른 채 끌면 마지막 경유점만 옮긴다.</summary>
+    public enum RouteMode : byte { Replace, Append, ReplaceLast }
 
     /// <summary>위치나 결과 대신 의도만 전달한다. 소유자는 호출자가 인증한 세션에서 따로 전달한다.</summary>
     public readonly struct SimCommand
@@ -27,18 +30,20 @@ namespace ElementalLegion.Shared.Sim
         public int BuildingId { get; }
         public FacilityUpgradeBranch UpgradeBranch { get; }
         public byte TargetRank { get; }
+        public RouteMode Route { get; }
         private SimCommand(CommandKind kind, ulong sequence, Vector2 direction, string element, BuildingKind buildingKind = default, int cellX = 0, int cellZ = 0, int towerElement = -1, ulong trainingOrderId = 0, byte squadMask = 0, byte fromSquad = 0, byte targetSquad = 0, int count = 0,
-            int buildingId = 0, FacilityUpgradeBranch upgradeBranch = default, byte targetRank = 0)
+            int buildingId = 0, FacilityUpgradeBranch upgradeBranch = default, byte targetRank = 0, RouteMode route = RouteMode.Replace)
         {
             Kind = kind; Sequence = sequence; Direction = direction; Element = element;
             BuildingKind = buildingKind; CellX = cellX; CellZ = cellZ; TowerElement = towerElement;
             TrainingOrderId = trainingOrderId;
             SquadMask = squadMask; FromSquad = fromSquad; TargetSquad = targetSquad; Count = count;
-            BuildingId = buildingId; UpgradeBranch = upgradeBranch; TargetRank = targetRank;
+            BuildingId = buildingId; UpgradeBranch = upgradeBranch; TargetRank = targetRank; Route = route;
         }
         public static SimCommand Move(ulong sequence, Vector2 direction) => Move(sequence, 1, direction);
         public static SimCommand Move(ulong sequence, byte mask, Vector2 direction) => new SimCommand(CommandKind.MoveDir, sequence, direction, null, squadMask: mask);
-        public static SimCommand MoveTo(ulong sequence, byte mask, Vector2 destination) => new SimCommand(CommandKind.MoveTo, sequence, destination, null, squadMask: mask);
+        public static SimCommand MoveTo(ulong sequence, byte mask, Vector2 destination, RouteMode route = RouteMode.Replace)
+            => new SimCommand(CommandKind.MoveTo, sequence, destination, null, squadMask: mask, route: route);
         public static SimCommand Transfer(ulong sequence, byte from, byte to, int count) => new SimCommand(CommandKind.Transfer, sequence, Vector2.Zero, null, fromSquad: from, targetSquad: to, count: count);
         /// <summary>서버가 정한 한도까지 출발 분대의 합류 병력을 목적 분대로 보낸다.</summary>
         public static SimCommand QuickTransfer(ulong sequence, byte from, byte to)

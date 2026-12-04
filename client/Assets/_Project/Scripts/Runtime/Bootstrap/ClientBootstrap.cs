@@ -399,6 +399,7 @@ namespace ElementalLegion.Client.Bootstrap
                 hud.HandleManagementShortcuts();
             }
             HandleWorldRightClick(acceptsInput, direct);
+            visuals.SetRoutePreview(acceptsInput && Keyboard.current?.shiftKey.isPressed == true);
             hud.SetQuickTransferSource(input.PendingFromSquad);
             if (pendingRally != 0 && Time.unscaledTimeAsDouble >= rallyTimeout)
             {
@@ -605,7 +606,27 @@ namespace ElementalLegion.Client.Bootstrap
                     }
                 }
             }
-            squadControl.ObservePoint(held, pressed, allowed, direct, destination);
+            bool append = allowed && !direct && RouteAppendRequested(pressed && destination.HasValue);
+            squadControl.ObservePoint(held, pressed, allowed, direct, destination, append);
+        }
+
+        /// <summary>
+        /// Shift 우클릭이면 경유점 추가다. 누르는 순간 선택 분대의 서버 경로가 가득 찼으면 이번 누름을 막고 알린다.
+        /// 서버도 같은 상한을 검사하므로 이 검사는 표시와 불필요한 전송을 줄이는 용도다.
+        /// </summary>
+        private bool RouteAppendRequested(bool pressed)
+        {
+            if (Keyboard.current?.shiftKey.isPressed != true) return false;
+            if (!pressed) return true;
+            int routePoints = 0;
+            foreach (SquadView squad in connection.Gameplay.State.Squads)
+                if ((squadControl.SelectedMask & (1 << (squad.Id - 1))) != 0 && squad.Order == SquadOrderKind.MoveTo)
+                    routePoints = Math.Max(routePoints, 1 + squad.Waypoints.Length);
+            if (squadControl.CanAppend(routePoints)) return true;
+            squadControl.BlockPoint();
+            hud.CommandFailed(CommandFailure.WaypointLimit);
+            audioPool.PlayUi("command_rejected");
+            return true;
         }
 
         private bool PointerTargetsMap(Vector2 cursor, out bool overUi)
@@ -636,8 +657,9 @@ namespace ElementalLegion.Client.Bootstrap
             }
             bool allowed = AcceptsGameplayInput(Application.isFocused);
             bool cancelled = pressed && allowed && hud.CancelConstruction();
-            squadControl.ObservePoint(held, pressed, allowed && !cancelled,
-                input.Read(allowed).LengthSquared() > 0, position);
+            bool direct = input.Read(allowed).LengthSquared() > 0;
+            bool append = allowed && !cancelled && !direct && RouteAppendRequested(pressed);
+            squadControl.ObservePoint(held, pressed, allowed && !cancelled, direct, position, append);
             if (pressed && allowed && !cancelled && squadControl.PointHeld) audioPool.PlayUi("minimap_move_point_set");
         }
 

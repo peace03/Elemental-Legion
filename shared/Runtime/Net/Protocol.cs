@@ -173,8 +173,8 @@ namespace ElementalLegion.Shared.Net
         public static void WriteMove(NetDataWriter writer, ulong sequence, Vector2 direction) => WriteMove(writer, sequence, 1, direction);
         public static void WriteMove(NetDataWriter writer, ulong sequence, byte squadMask, Vector2 direction)
         { writer.Reset(); writer.Put((byte)PacketKind.Move); writer.Put(sequence); writer.Put(squadMask); PutVector(writer, direction); }
-        public static void WriteMoveTo(NetDataWriter writer, ulong sequence, byte squadMask, Vector2 destination)
-        { writer.Reset(); writer.Put((byte)PacketKind.MoveTo); writer.Put(sequence); writer.Put(squadMask); PutVector(writer, destination); }
+        public static void WriteMoveTo(NetDataWriter writer, ulong sequence, byte squadMask, Vector2 destination, RouteMode route = RouteMode.Replace)
+        { writer.Reset(); writer.Put((byte)PacketKind.MoveTo); writer.Put(sequence); writer.Put(squadMask); writer.Put((byte)route); PutVector(writer, destination); }
         public static void WriteTransfer(NetDataWriter writer, ulong sequence, byte fromSquad, byte toSquad, int count)
         { writer.Reset(); writer.Put((byte)PacketKind.Transfer); writer.Put(sequence); writer.Put(fromSquad); writer.Put(toSquad); writer.Put(count); }
         public static void WriteQuickTransfer(NetDataWriter writer, ulong sequence, byte from, byte to)
@@ -292,11 +292,11 @@ namespace ElementalLegion.Shared.Net
                 if(target<1||target>3||count<0||count>rules.MaxPopulation)return false;
                 command=SimCommand.Rally(sequence,target,count);return true;
             }
-            if(kind==PacketKind.MoveTo&&reader.AvailableBytes==9)
+            if(kind==PacketKind.MoveTo&&reader.AvailableBytes==10)
             {
-                byte mask=reader.GetByte();Vector2 destination=GetVector(reader);
-                if(!ValidSquadMask(mask)||!InWorld(destination,rules.MapSize))return false;
-                command=SimCommand.MoveTo(sequence,mask,destination);return true;
+                byte mask=reader.GetByte();byte route=reader.GetByte();Vector2 destination=GetVector(reader);
+                if(!ValidSquadMask(mask)||route>(byte)RouteMode.ReplaceLast||!InWorld(destination,rules.MapSize))return false;
+                command=SimCommand.MoveTo(sequence,mask,destination,(RouteMode)route);return true;
             }
             if(kind==PacketKind.Transfer&&reader.AvailableBytes==6)
             {

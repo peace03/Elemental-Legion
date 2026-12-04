@@ -38,6 +38,7 @@ namespace ElementalLegion.Shared.Net
         internal readonly List<OwnerColorView> OwnerColorBuffer;
         internal readonly List<TrainingOrderView> TrainingQueueBuffer = new List<TrainingOrderView>();
         internal readonly SquadView[] SquadBuffer = new SquadView[4];
+        internal readonly System.Numerics.Vector2[] WaypointBuffer = new System.Numerics.Vector2[4 * (SquadView.MaxRoutePoints - 1)];
         internal readonly System.Numerics.Vector2[] RecallSlotBuffer;
         internal int RecallSlotCount;
         internal int BuildingCount,CoreCount,AreaCount,CandidateCount,EventCount;
