@@ -323,6 +323,31 @@ namespace ElementalLegion.Shared.Sim
                 }
         }
 
+        /// <summary>
+        /// 포집기 생산 주기가 짧아졌을 때 원본에서 유효했던 다음 생산 대기만 새 주기에 맞춘다.
+        /// 원본 주기로도 불가능한 값은 건드리지 않고 거절한다.
+        /// </summary>
+        public static void ClampCollectorProductionWait(JObject world, JObject sourceRules, GameRules targetRules)
+        {
+            long tick = (long)world["Tick"];
+            foreach (JObject building in RequiredArray(world, "Buildings"))
+            {
+                if ((BuildingKind)(int)building["Kind"] != BuildingKind.Collector) continue;
+                long next = (long)building["NextProductionTick"];
+                if (next == 0) continue;
+                long paused = (long)building["ProductionPausedAtTick"];
+                long reference = paused >= 0 ? paused : tick;
+                int rank = (int)building["UpgradeRankA"];
+                long limit = targetRules.CollectorProductionTicks(new FacilityUpgradeRanks((byte)rank, 0));
+                if (next - reference <= limit) continue;
+                JToken setting = sourceRules.SelectToken(rank == 0 ? "buildings.collector.production.intervalSeconds"
+                    : "facilityUpgrades.collector.a[" + (rank - 1) + "].effect");
+                Check(setting?.Type == JTokenType.Integer || setting?.Type == JTokenType.Float, "원본 포집기 생산 주기");
+                Check(next - reference <= Math.Ceiling((double)setting * targetRules.TickRate), "원본 포집기 생산 시각 범위");
+                building["NextProductionTick"] = reference + limit;
+            }
+        }
+
         private static void AddFacilityState(JObject world, GameRules rules, JObject sourceRules)
         {
             world["SchemaVersion"] = WorldCheckpoint.CurrentSchema;
