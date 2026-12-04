@@ -124,6 +124,7 @@ namespace ElementalLegion.Client.UI
                 defenseAccent = SolarFlareWindowEffect.Create(FlarePrefab, FlareLayer, ui.ReduceMotion);
             }
             BuildTopCapsules(ui);
+            BuildPing(ui);
             BuildEvacuationControls(ui);
             BuildMap(ui, gameRules);
             BuildManagementPanels(ui, gameRules);

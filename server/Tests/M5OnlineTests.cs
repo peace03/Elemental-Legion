@@ -174,6 +174,12 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             int permanentPlayer = BitConverter.ToInt32(await ReadUntil(permanentSocket, PacketKind.Welcome), 1);
 
             await ReadUntil(hostSocket, PacketKind.Pose);
+            // 핑은 상태를 바꾸지 않고 보낸 연결에만 같은 값으로 돌아온다.
+            var ping = new NetDataWriter();
+            Protocol.WritePing(ping, 987654321);
+            await Send(hostSocket, ping.CopyData());
+            Assert.True(Protocol.TryReadPong(new NetDataReader(await ReadUntil(hostSocket, PacketKind.Pong)), out long echoed));
+            Assert.Equal(987654321, echoed);
             var movement = new NetDataWriter();
             var confirmations = new double[30];
             long appBytes = 0;
