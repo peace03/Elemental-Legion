@@ -64,6 +64,10 @@ public sealed class GameRulesTests
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.None, 1, out _));
         Assert.False(rules.TryGetFacilityUpgrade(BuildingKind.Collector, FacilityUpgradeBranch.A, 5, out _));
         Assert.Equal(90, rules.CollectorIntervalTicks);
+        // 다중 양성소·R1 병합 뒤에도 포집기 가격·상한과 저장 배치의 귀환 칸 100은 그대로다.
+        Assert.Equal(15, rules.BuildingCost(BuildingKind.Collector));
+        Assert.Equal(20, rules.CollectorSlots);
+        Assert.Equal(100, rules.RecallReservedSlotCount);
         Assert.Equal(1, rules.CollectorCoresPerCycle);
         Assert.Equal(70d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
         Assert.Equal(21d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
