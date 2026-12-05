@@ -122,6 +122,7 @@ v35부터 고정 인원 방의 방장이 `LobbyOpening`으로 게임 시작 연�
 ## 온라인 방 접속
 
 - Cloudflare 친구 중계 빌드는 동봉한 `cloud-relay-url.txt`의 고정 HTTPS 주소에 접속한다. 프로토콜 버전과 게임 데이터 해시는 Worker 배포 시 공유 코드와 데이터에서 읽는다. SQLite 기반 Durable Object가 계정과 방 목록을 관리하고, 방별 객체가 아래 플레이어 방의 입장권과 WSS 세션을 처리한다. 실제 경기 판정은 방장 PC에서 수행한다.
+- Unity 편집기는 저장소의 `.artifacts/cloud-relay/cloud-relay-url.txt`를 읽는다. 통신 버전을 올려 중계를 임시 사본에서 배포했다면 이 파일도 새 `-vN` 주소로 갱신한다. `dotnet test`의 `ProtocolTests.EditorCloudRelayMatchesProtocolVersion`이 파일의 `-vN`과 `Protocol.Version`이 다르면 실패한다.
 - 인터넷 친구 테스트에서 Worker가 설정되어 있으면 클라이언트는 방 목록을 열거나 새로고침하거나 새 방을 만들 때 고정 주소의 `GET /relay`로 현재 중계 주소를 조회한다. 응답은 `Cache-Control: no-store`가 적용된 `text/plain` 형식의 HTTPS 주소이며, 등록 전에는 `404`를 반환한다. 5번 실행기는 중계의 공개 방 목록이 응답하면 비공개 등록 키로 인증해 `PUT /relay`로 임시 주소를 갱신한다. 클라이언트는 목록에서 고른 방에 입장하거나 서버를 승계할 때 해당 방 목록을 받은 중계 주소를 사용한다.
 - `POST /accounts`는 `{ nickname }`을 받아 32바이트 계정 키를 16진수 `token`으로 반환한다. `GET /rooms`는 방의 `id`, `title`, `count`, `minimumPlayers`, `capacity`, `running`, `persistent`, `playerHosted`, `passwordRequired`를 `rooms` 배열로 보낸다. 목록은 중계 주소 하나에서 제공하며 방장 주소와 비밀번호는 포함하지 않는다.
 - `POST /rooms`에는 `{ title, minimumPlayers, capacity }`, `POST /rooms/{roomId}/tickets`에는 `{ version, dataHash, startElement, password? }`를 보낸다. 두 요청은 `Authorization: Bearer <token>`으로 인증한다. `startElement`는 상시 월드 새 입장에 필요하다. 응답의 `ticket`은 32바이트 16진수다.
