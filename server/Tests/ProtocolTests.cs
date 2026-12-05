@@ -26,6 +26,19 @@ public sealed class ProtocolTests
         Assert.Equal(JoinFailure.InvalidElement, Protocol.ReadHello(new NetDataReader(writer.CopyData()), rules, out _));
     }
 
+    /// <summary>Unity 편집기가 읽는 개발 PC의 중계 주소가 현재 통신 버전의 Worker를 가리키는지 확인한다.</summary>
+    [Fact]
+    public void EditorCloudRelayMatchesProtocolVersion()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null && !Directory.Exists(Path.Combine(directory.FullName, "shared"))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        string file = Path.Combine(directory!.FullName, ".artifacts", "cloud-relay", "cloud-relay-url.txt");
+        // 중계를 배포하지 않은 PC·CI에는 파일이 없다.
+        if (!File.Exists(file)) return;
+        Assert.Contains($"-v{Protocol.Version}.", File.ReadAllText(file).Trim(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void MoveRejectsTruncationTrailingBytesAndNonFiniteDirections()
     {
