@@ -26,6 +26,8 @@ namespace ElementalLegion.Client.Bootstrap
         private bool showingRoomForm;
         /// <summary>true면 현재 대기실·전장이 인프로세스 싱글플레이라서 종료 시 서버 목록 대신 타이틀로 돌아간다.</summary>
         private bool singleplayerSession;
+        /// <summary>true면 현재 전장이 튜토리얼이다. 승리하면 완료를 저장한다.</summary>
+        private bool tutorialSession;
 
         private static string ReadRelayTestUrl()
         {
@@ -95,13 +97,13 @@ namespace ElementalLegion.Client.Bootstrap
         /// <summary>타이틀 화면을 새로 만든다. 싱글플레이 취소·종료 후 복귀에도 쓴다.</summary>
         private void ShowTitle()
         {
-            singleplayerSession = false;
+            singleplayerSession = tutorialSession = false;
             PlayMenuBackgroundMusic();
             showingRoomForm = false;
             NewScreen();
             screen.BuildTitle(preferences.Nickname, preferences.SaveNickname, null,
-                StartSingleplayer, () => Navigate("ServerBrowser"), OpenSettings,
-                () => screen.ShowMatchups(rules, document, elementNames), Quit);
+                () => Navigate("ServerBrowser"), StartSingleplayer, StartTutorial, OpenSettings,
+                () => screen.ShowMatchups(rules, document, elementNames), Quit, preferences.TutorialCompleted);
             screen.Focus();
         }
 
@@ -272,6 +274,15 @@ namespace ElementalLegion.Client.Bootstrap
             StartCoroutine(ConnectToRoom(null, transport));
         }
 
+        /// <summary>타이틀의 튜토리얼: 대기실 없이 튜토리얼 전용 로컬 전장에 바로 들어간다.</summary>
+        private void StartTutorial()
+        {
+            if (busy) return;
+            var transport = new ClientConnection(rules, network) { DeferGameplay = true };
+            transport.ConnectTutorial(rules.StartingElements[element], preferences.Nickname);
+            StartCoroutine(ConnectToRoom(null, transport));
+        }
+
         /// <summary>target이 null이고 local이 있으면 싱글플레이 연결이다.</summary>
         private IEnumerator ConnectToRoom(JoinTarget target, ClientConnection local = null)
         {
@@ -280,6 +291,7 @@ namespace ElementalLegion.Client.Bootstrap
             busy = joining = true;
             cancelled = false;
             singleplayerSession = local != null;
+            tutorialSession = local?.IsTutorial == true;
             if (local == null) screen.SetConnecting(true, "서버에 접속 중…");
             ClientConnection transport = local ?? new ClientConnection(rules, network) { DeferGameplay = true };
             pendingConnection = transport;

@@ -48,8 +48,9 @@ namespace ElementalLegion.Client.UI
         internal IReadOnlyList<Button> Buttons => buttons;
         internal string Status => status.text;
 
-        /// <summary>싱글플레이 세션이 연결 중일 때만 열 수 있다.</summary>
-        internal bool CanOpen => connection != null && connection.IsSingleplayer && connection.State == ConnectionState.Connected;
+        /// <summary>싱글플레이 세션이 연결 중일 때만 열 수 있다. 튜토리얼에서는 열지 않는다.</summary>
+        internal bool CanOpen => connection != null && connection.IsSingleplayer && !connection.IsTutorial &&
+            connection.State == ConnectionState.Connected;
 
         internal void Bind(ClientConnection transport)
         {

@@ -52,21 +52,64 @@ namespace ElementalLegion.Client.Tests
             .Single(button => button.GetComponentInChildren<TMP_Text>(true).text == caption);
 
         [Test]
-        public void TitleHasSeparateSingleplayerAndMultiplayerButtons()
+        public void TitleListsMultiplayerCampaignTutorialInOrder()
         {
-            int single = 0, multi = 0;
-            screen.BuildTitle("별의씨앗_01", _ => { }, null, () => single++, () => multi++, () => { }, () => { }, () => { });
+            int multi = 0, campaign = 0, tutorial = 0;
+            screen.BuildTitle("별의씨앗_01", _ => { }, null, () => multi++, () => campaign++, () => tutorial++, () => { }, () => { }, () => { });
             Assert.That(root.GetComponentsInChildren<Button>(true)
-                .Any(button => button.GetComponentInChildren<TMP_Text>(true).text == "시작하기"), Is.False);
-            Find("싱글플레이").onClick.Invoke();
-            Assert.That((single, multi), Is.EqualTo((1, 0)));
+                .Any(button => button.GetComponentInChildren<TMP_Text>(true).text == "싱글플레이"), Is.False);
+            string[] order = root.GetComponentsInChildren<Button>(true)
+                .Select(button => button.GetComponentInChildren<TMP_Text>(true).text)
+                .Where(caption => caption != "Nickname" && caption.Length > 0).ToArray();
+            Assert.That(order.Take(6), Is.EqualTo(new[] { "멀티플레이", "캠페인", "튜토리얼", "원소 상성표", "설정", "게임 종료" }));
             Find("멀티플레이").onClick.Invoke();
-            Assert.That((single, multi), Is.EqualTo((1, 1)));
+            Find("캠페인").onClick.Invoke();
+            Find("튜토리얼").onClick.Invoke();
+            Assert.That((multi, campaign, tutorial), Is.EqualTo((1, 1, 1)));
             // 잘못된 닉네임이면 어느 모드도 시작하지 않는다.
             root.GetComponentInChildren<TMP_InputField>(true).text = "<b>x</b>";
-            Find("싱글플레이").onClick.Invoke();
             Find("멀티플레이").onClick.Invoke();
-            Assert.That((single, multi), Is.EqualTo((1, 1)));
+            Find("캠페인").onClick.Invoke();
+            Find("튜토리얼").onClick.Invoke();
+            Assert.That((multi, campaign, tutorial), Is.EqualTo((1, 1, 1)));
+        }
+
+        [Test]
+        public void CompletedTutorialIsMarkedOnTitle()
+        {
+            screen.BuildTitle("별의씨앗_01", _ => { }, null, () => { }, () => { }, () => { }, () => { }, () => { }, () => { }, tutorialCompleted: true);
+            Assert.That(Find(ClientScreen.TutorialDoneCaption).name, Is.EqualTo(ClientScreen.TutorialCaption));
+        }
+
+        [Test]
+        public void TutorialBlocksCheatsAndGuideFollowsBindings()
+        {
+            using var tutorial = new ClientConnection(rules, settings);
+            tutorial.ConnectTutorial(rules.StartingElements[0], "별의씨앗");
+            tutorial.Poll();
+            Assert.That(tutorial.IsTutorial, Is.True);
+            var panel = new DeveloperCheatPanel(root.transform, skin);
+            panel.Bind(tutorial);
+            Assert.That(panel.Toggle(true), Is.False, "튜토리얼에서는 F1 치트를 열 수 없다");
+            Assert.That(tutorial.TryApplySingleplayerCheatAddCores(100), Is.False);
+
+            root.SetActive(true);
+            var controls = new ElementalLegion.Client.Input.ControlBindings();
+            var guide = new TutorialGuide(root.transform, skin, null);
+            guide.Bind(tutorial, controls);
+            guide.Tick(visible: true, blocked: false);
+            Assert.That(guide.IsVisible, Is.True);
+            StringAssert.StartsWith("튜토리얼 1/10", guide.Heading);
+            StringAssert.Contains("W", guide.Objective(0));
+            Assert.That(controls.TrySet(0, UnityEngine.InputSystem.Key.I, out _), Is.True);
+            guide.Tick(visible: true, blocked: false);
+            StringAssert.DoesNotContain("W", guide.Objective(0).Substring(2, 4));
+
+            guide.SkipButton.onClick.Invoke();
+            guide.Tick(visible: true, blocked: false);
+            StringAssert.StartsWith("튜토리얼 2/10", guide.Heading);
+            guide.Tick(visible: false, blocked: false);
+            Assert.That(guide.IsVisible, Is.False);
         }
 
         private void BuildLobby() => screen.BuildLobby(rules.StartingElements.Select(index => names[index]).ToArray(), rules, 0,

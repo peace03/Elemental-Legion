@@ -48,6 +48,9 @@ namespace ElementalLegion.Shared.Net
         private double lastUpdate, accumulator;
         private bool forcePublish, ended;
         private JourneyResultView journey;
+        /// <summary>튜토리얼 세션일 때만 있다. 단계 판정·안전장치·승리 시점을 맡는다.</summary>
+        private TutorialDirector tutorial;
+        private readonly bool tutorialMode;
 
         /// <summary>대기실 단계가 끝나고 월드가 만들어졌는지 나타낸다.</summary>
         internal bool Started => network != null;
@@ -56,9 +59,14 @@ namespace ElementalLegion.Shared.Net
         internal int Owner => owner;
         internal NetworkWorld Network => network;
         internal int Capacity => Math.Min(rules.MaxPlayers, PlayerPalette.Count);
+        internal bool IsTutorial => tutorialMode;
+        /// <summary>튜토리얼 진행 상태다. 튜토리얼이 아니거나 아직 시작하지 않았으면 기본값이다.</summary>
+        internal TutorialStatus TutorialStatus => tutorial?.Status ?? default;
 
-        internal LocalSingleplayerSession(GameRules rules, NetworkSettings settings, int element, string nickname, int aiCount, bool openingEnabled)
+        internal LocalSingleplayerSession(GameRules rules, NetworkSettings settings, int element, string nickname, int aiCount, bool openingEnabled,
+            bool tutorialMode = false)
         {
+            this.tutorialMode = tutorialMode;
             this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.element = element;
@@ -125,6 +133,7 @@ namespace ElementalLegion.Shared.Net
             {
                 sequence = command.Sequence;
                 if (!opening.BlocksPlay) admission = network.Command(owner, command);
+                if (admission == CommandAdmission.Accepted) tutorial?.OnCommandAccepted(command);
             }
             writer.Reset();
             if (admission == CommandAdmission.Accepted) { writer.Put((byte)PacketKind.Accepted); writer.Put(sequence); }
@@ -183,8 +192,25 @@ namespace ElementalLegion.Shared.Net
         /// <summary>대기실을 거치지 않고 현재 설정으로 바로 전장을 만든다.</summary>
         internal bool StartImmediately()
         {
+            if (tutorialMode) return TryStartTutorial();
             if (aiDifficulties.Count == 0) { AddAi(); }
             return TryStart();
+        }
+
+        /// <summary>대기실·AI 없이 튜토리얼 전용 배치로 전장을 만든다. 상대는 명령을 내지 않는다.</summary>
+        private bool TryStartTutorial()
+        {
+            var scenario = new TutorialScenario(rules, element, nickname, hostColor);
+            network = new NetworkWorld(scenario.Rules, settings, scenario.Setup, TutorialScenario.Seed, new[] { TutorialScenario.HumanId });
+            owner = TutorialScenario.HumanId;
+            tutorial = new TutorialDirector(network, scenario);
+            fog = new FogReplicationState(network.Rules);
+            gameplay = new GameplayReplicationState(network.Rules);
+            lastUpdate = clock.Elapsed.TotalSeconds;
+            accumulator = 0;
+            try { Begin(); }
+            catch (ReplicationOverflowException) { Fail("관측 복제 한도를 초과했습니다."); }
+            return true;
         }
 
         private bool TryStart()
@@ -272,6 +298,7 @@ namespace ElementalLegion.Shared.Net
             try
             {
                 network.Step();
+                tutorial?.AfterStep();
                 long tick = network.World.Metrics.Tick;
                 if (!network.World.TryGetView(owner, out WorldView view))
                 {
@@ -279,7 +306,7 @@ namespace ElementalLegion.Shared.Net
                     return;
                 }
                 journey = view.Journey;
-                if (network.HasWinner)
+                if (network.HasWinner && (tutorial == null || tutorial.AllowsVictory))
                 {
                     End(SessionEndReason.Victory);
                     return;
@@ -344,7 +371,7 @@ namespace ElementalLegion.Shared.Net
 
         internal bool TryCheatAddCores(int amount)
         {
-            if (!Started || ended || !network.World.TryCheatAddCores(owner, amount)) return false;
+            if (tutorialMode || !Started || ended || !network.World.TryCheatAddCores(owner, amount)) return false;
             RequestImmediatePublish();
             return true;
         }
@@ -352,7 +379,21 @@ namespace ElementalLegion.Shared.Net
         internal bool TryCheatSpawnAllElements(out int spawnedCount)
         {
             spawnedCount = 0;
-            if (!Started || ended || !network.World.TryCheatSpawnAllElementsToSquad1(owner, out spawnedCount)) return false;
+            if (tutorialMode || !Started || ended || !network.World.TryCheatSpawnAllElementsToSquad1(owner, out spawnedCount)) return false;
+            RequestImmediatePublish();
+            return true;
+        }
+
+        // ---- 튜토리얼 (패킷 경로 없음) ----
+
+        /// <summary>카메라·선택처럼 서버가 볼 수 없는 조작을 기록한다. 튜토리얼이 아니면 false다.</summary>
+        internal bool ReportTutorial(TutorialObjective objective)
+            => tutorial != null && !ended && tutorial.Report(objective);
+
+        /// <summary>현재 튜토리얼 단계를 건너뛴다. 단계 시작 때 놓는 대상이 바로 보이게 즉시 한 틱을 전송한다.</summary>
+        internal bool SkipTutorialStage()
+        {
+            if (tutorial == null || ended || !tutorial.Skip()) return false;
             RequestImmediatePublish();
             return true;
         }

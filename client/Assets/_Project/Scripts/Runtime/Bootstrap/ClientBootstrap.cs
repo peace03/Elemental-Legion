@@ -62,6 +62,7 @@ namespace ElementalLegion.Client.Bootstrap
         private ClientFlow flow;
         private FieldChat chat;
         private DeveloperCheatPanel cheats;
+        private TutorialGuide tutorialGuide;
         private bool managedSession, inputBlocked, chatBlocking, defeated, victorious, migrationRebase;
         private int rallyingCount, waitingGarrisonCount;
         private long garrisonArrivals;
@@ -149,6 +150,8 @@ namespace ElementalLegion.Client.Bootstrap
             if (connection != null) chat.Attach(connection);
             cheats = new DeveloperCheatPanel(transform, ui);
             cheats.Bind(connection);
+            tutorialGuide = new TutorialGuide(transform, ui, hud);
+            tutorialGuide.Bind(connection, input.Controls);
             ui.ApplyMotion(hud.transform);
             hud.DashboardRequested += flow.OpenDashboard;
         }
@@ -162,6 +165,13 @@ namespace ElementalLegion.Client.Bootstrap
             hud.ApplyPreferences(controls, preferences.Display.UiPercent);
             chat?.Scale(preferences.Display.UiPercent);
             cheats?.Scale(preferences.Display.UiPercent);
+            tutorialGuide?.ApplyPreferences(controls, preferences.Display.UiPercent);
+        }
+
+        /// <summary>서버가 볼 수 없는 표현 조작을 튜토리얼에 알린다. 튜토리얼이 아니면 아무 일도 하지 않는다.</summary>
+        internal void ReportTutorial(TutorialObjective objective)
+        {
+            if (connection?.IsTutorial == true) connection.ReportTutorialAction(objective);
         }
 
         internal void SetInputBlocked(bool value)
@@ -305,6 +315,7 @@ namespace ElementalLegion.Client.Bootstrap
             connection.GameplayReceived += OnGameplay; connection.EntitiesForgotten += OnEntitiesForgotten; connection.CommandResponse += OnCommandResponse;
             chat?.Attach(connection);
             cheats?.Bind(connection);
+            tutorialGuide?.Bind(connection, input.Controls);
             sequence = 0; accumulator = 0; latestServerTick = -1;
             squadControl = new SquadControlState(); baseFocus = false; Array.Clear(squadPoses, 0, squadPoses.Length);
             ResetMovementDispatch();
@@ -334,6 +345,7 @@ namespace ElementalLegion.Client.Bootstrap
             // F1 치트는 싱글플레이 전장에서 입력이 열려 있을 때만 쓸 수 있다.
             cheats?.Tick(!inputBlocked && !defeated && !victorious && !connection.IsMigrating && !OpeningInProgress, chat?.Composing == true);
             FlushJourneyAcknowledgment();
+            tutorialGuide?.Tick(!defeated && !victorious && !OpeningHidesBattlefieldUi, inputBlocked || chat?.Composing == true);
             hud.ShowPing(connection.RoundTripMs);
             hud.ShowMigrationNotice(connection.AwaitingHostLeave || !connection.Opening.IsHolding && connection.IsOnline &&
                 connection.LastPoseAgeSeconds >= settings.MigrationNoticeSeconds,
@@ -470,6 +482,9 @@ namespace ElementalLegion.Client.Bootstrap
             hud.SelectSquad(mask);
             visuals.SetSelectedSquads(mask);
             audioPool.PlayUi("squad_selected");
+            if (mask == 2 || mask == 4) ReportTutorial(TutorialObjective.SelectFieldSquad);
+            else if (mask == 8) ReportTutorial(TutorialObjective.SelectGarrison);
+            else if (mask == 7) ReportTutorial(TutorialObjective.SelectAllField);
             if (squadControl.Representative == 4)
             {
                 var position = connection.Gameplay.State.BasePosition;
@@ -484,6 +499,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (GameplayInputBlocked || connection?.State != ConnectionState.Connected) return;
             connection.SendFocus(++sequence, 4);
             baseFocus = true;
+            ReportTutorial(TutorialObjective.BaseFocus);
             var position = connection.Gameplay.State.BasePosition;
             legionCamera.SnapFollow(position, position);
         }
@@ -671,13 +687,20 @@ namespace ElementalLegion.Client.Bootstrap
             bool overUi = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject(mouse.deviceId);
             legionCamera.ScrollAtEdge(pointer, overUi, Time.unscaledDeltaTime);
             if (!overUi && legionCamera.View.pixelRect.Contains(pointer))
-                legionCamera.ZoomByWheel(mouse.scroll.ReadValue().y);
+            {
+                float wheel = mouse.scroll.ReadValue().y;
+                legionCamera.ZoomByWheel(wheel);
+                if (wheel != 0) ReportTutorial(TutorialObjective.Zoom);
+            }
         }
 
         private void InspectMap(System.Numerics.Vector2 position)
         {
             if (connection?.State == ConnectionState.Connected && !GameplayInputBlocked)
+            {
                 legionCamera.Inspect(position);
+                ReportTutorial(TutorialObjective.MinimapCamera);
+            }
         }
 
         private void CenterCamera()
