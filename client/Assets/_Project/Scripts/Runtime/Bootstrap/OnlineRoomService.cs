@@ -55,6 +55,24 @@ namespace ElementalLegion.Client.Bootstrap
             return (response.room, launchInput);
         }
 
+        /// <summary>
+        /// 방 서버가 준비되지 못했을 때 CreateHosted가 받은 예약을 즉시 닫는다. 사용자가 취소한 뒤에도 실행되도록
+        /// 호출자 취소와 무관하게 자체 시한(5초)만 쓴다. 실패해도 예외를 내지 않으며 남은 예약은 중계 시한(30초)에 풀린다.
+        /// </summary>
+        internal async Task ReleaseHosted(Room room, string launchInput)
+        {
+            HostLaunchInput input = null;
+            try
+            {
+                input = JsonUtility.FromJson<HostLaunchInput>(launchInput);
+                bool released = await HostedRoomRelease.ReleaseAsync(endpoint, room.id, input?.hostKey, CancellationToken.None);
+                // 방장 키는 기록하지 않는다. false는 방 서버가 이미 키를 썼거나(서버 종료로 정리됨) 중계에 닿지 못한 경우다.
+                if (!released) Debug.Log("방 예약 정리 응답을 받지 못했습니다. 남은 예약은 최대 30초 뒤 중계가 지웁니다.");
+            }
+            catch (ArgumentException) { Debug.LogWarning("방 예약 정리 정보가 잘못돼 정리를 건너뜁니다."); }
+            finally { if (input != null) input.hostKey = null; }
+        }
+
         internal async Task<(Uri Endpoint, byte[] Ticket)> Join(
             Room room, string nickname, string hash, int startElement, CancellationToken stop, string password = null)
         {

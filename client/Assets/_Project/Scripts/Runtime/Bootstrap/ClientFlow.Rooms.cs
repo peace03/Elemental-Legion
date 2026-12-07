@@ -19,6 +19,8 @@ namespace ElementalLegion.Client.Bootstrap
         private IReadOnlyList<ClientScreen.RoomCard> roomCards = Array.Empty<ClientScreen.RoomCard>();
         private NetworkSettings network;
         private CancellationTokenSource roomOperation;
+        /// <summary>진행 중인 방 요청의 최신 안내 문구다. 어느 스레드에서든 쓰고 RoomRequest가 화면에 반영한다.</summary>
+        private volatile string roomProgress;
         private ClientConnection pendingConnection;
         private JoinTarget pendingRoomTarget;
         private bool showingRoomForm;
@@ -141,15 +143,35 @@ namespace ElementalLegion.Client.Bootstrap
             StartCoroutine(RoomRequest(async token =>
             {
                 string serviceUrl = await ResolveOnlineService(token);
+                // 중계 예약은 30초만 유지되므로 Editor의 방 서버 빌드는 예약보다 먼저 끝낸다.
+                string executable = await LanRoomService.PrepareServer(serviceUrl == ReadRelayTestUrl(), allowBuild: true, ReportRoomProgress, token);
+                ReportRoomProgress("방을 만드는 중…");
                 var online = new OnlineRoomService(serviceUrl);
-                var hosted = await online.CreateHosted(title, minimum, capacity, password, preferences.Nickname, rules.DataHash, token);
-                LanRoomService.HostedLaunch host = await LanRoomService.LaunchHosted(hosted.LaunchInput,
-                    useTestRelayBuild: serviceUrl == ReadRelayTestUrl(), stop: token);
+                // 응답 전에 취소하면 hostKey를 받지 못해 예약을 정리할 수 없다. 생성 요청은 자체 시한(8초)까지 마친다.
+                var hosted = await online.CreateHosted(title, minimum, capacity, password, preferences.Nickname, rules.DataHash, CancellationToken.None);
+                LanRoomService.HostedLaunch host;
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    host = await LanRoomService.LaunchHosted(executable, hosted.LaunchInput, token);
+                }
+                catch
+                {
+                    // 방 서버가 준비되지 못하면 같은 계정의 재시도가 alreadyInRoom으로 막히지 않게 예약을 바로 닫는다.
+                    ReportRoomProgress("방 예약을 정리하는 중…");
+                    await online.ReleaseHosted(hosted.Room, hosted.LaunchInput);
+                    throw;
+                }
                 try
                 {
                     var join = await online.Join(hosted.Room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token);
-                    return new JoinTarget { ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted, Host = host };
+                    return new JoinTarget
+                    {
+                        ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = hosted.Room.playerHosted,
+                        Host = host, HostExecutable = executable
+                    };
                 }
+                // 이미 방장 키를 사용한 방 서버를 종료하면 참가자 없는 방을 중계가 닫고 예약도 지운다.
                 catch { host.Dispose(); throw; }
             }, target => StartCoroutine(ConnectToRoom(target)), "방을 만드는 중…"));
         }
@@ -172,9 +194,18 @@ namespace ElementalLegion.Client.Bootstrap
             if (busy) return;
             StartCoroutine(RoomRequest(async token =>
             {
+                // 승계 후보는 이미 준비된 최신 방 서버만 쓴다. 입장을 늦추지 않도록 여기서는 빌드하지 않는다.
+                string executable = room.playerHosted
+                    ? await LanRoomService.PrepareServer(serviceUrl == ReadRelayTestUrl(), allowBuild: false, ReportRoomProgress, token)
+                    : null;
+                ReportRoomProgress("입장권을 받는 중…");
                 var join = await new OnlineRoomService(serviceUrl).Join(
                     room, preferences.Nickname, rules.DataHash, rules.StartingElements[element], token, password);
-                return new JoinTarget { ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted };
+                return new JoinTarget
+                {
+                    ServiceUrl = serviceUrl, Endpoint = join.Endpoint, Secret = join.Ticket, PlayerHosted = room.playerHosted,
+                    HostExecutable = executable
+                };
             }, target => StartCoroutine(ConnectToRoom(target)), "입장권을 받는 중…"));
         }
 
@@ -183,6 +214,8 @@ namespace ElementalLegion.Client.Bootstrap
             busy = joining = true;
             cancelled = false;
             screen.SetConnecting(true, progress);
+            roomProgress = progress;
+            string shownProgress = progress;
             using var lifetime = new CancellationTokenSource();
             roomOperation = lifetime;
             Task<T> task = null;
@@ -190,7 +223,17 @@ namespace ElementalLegion.Client.Bootstrap
             try { task = request(lifetime.Token); }
             catch (Exception exception) { failure = exception; }
             if (task != null)
-                while (!task.IsCompleted) yield return null;
+                while (!task.IsCompleted)
+                {
+                    // 요청 작업은 스레드 풀에서 진행 문구를 바꿀 수 있으므로 화면 갱신은 메인 스레드에서만 한다.
+                    string next = roomProgress;
+                    if (!cancelled && next != shownProgress)
+                    {
+                        shownProgress = next;
+                        screen.SetConnecting(true, next);
+                    }
+                    yield return null;
+                }
             roomOperation = null;
             busy = joining = false;
             if (cancelled)
@@ -208,6 +251,11 @@ namespace ElementalLegion.Client.Bootstrap
             {
                 screen.ShowRoomFailure(RoomRequestError(failure ?? task?.Exception?.GetBaseException()));
             }
+        }
+
+        private void ReportRoomProgress(string message)
+        {
+            if (!string.IsNullOrEmpty(message)) roomProgress = message;
         }
 
         /// <summary>타이틀의 싱글플레이: 서버 프로세스 없이 로컬 대기실에 들어가 인터넷 방과 같은 대기실 화면을 쓴다.</summary>
@@ -233,7 +281,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (local == null) screen.SetConnecting(true, "서버에 접속 중…");
             ClientConnection transport = local ?? new ClientConnection(rules, network) { DeferGameplay = true };
             pendingConnection = transport;
-            if (target?.PlayerHosted == true) EnableHostMigration(transport, target.ServiceUrl);
+            if (target?.PlayerHosted == true) EnableHostMigration(transport, target.ServiceUrl, target.HostExecutable);
             string error = null;
             if (local == null)
             {
@@ -348,6 +396,8 @@ namespace ElementalLegion.Client.Bootstrap
             internal byte[] Secret;
             internal bool PlayerHosted;
             internal LanRoomService.HostedLaunch Host;
+            /// <summary>방장 서버와 승계 예비 서버가 함께 쓰는 실행 파일이다. null이면 승계 후보가 되지 않는다.</summary>
+            internal string HostExecutable;
 
             internal void ClearSecret()
             {

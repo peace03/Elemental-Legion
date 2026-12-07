@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { DirectoryState } from './directory.mjs';
+import { HostMigration } from './migration.mjs';
+import { RoomRelay } from './room-state.mjs';
 import { routeRequest } from './routes.mjs';
 
 const profile = {
@@ -224,4 +226,42 @@ test('exposes only protocol routes and forwards an upgraded connection to its ro
         assert.equal(relay.sockets.at(-1).id, id);
         assert.equal(new URL(relay.sockets.at(-1).request.url).pathname, path);
     }
+});
+
+test('an unused host key releases the reservation when the host socket closes without players', async () => {
+    let room = null;
+    // 방 객체는 실제 중계·승계 구현을 쓰고 목록 종료는 같은 디렉터리에 전달한다.
+    const helper = createRelay({ reserve: setup => {
+        room = new RoomRelay({ DIRECTORY: { getByName: () => ({
+            publish: async () => true,
+            endRoom: async id => helper.endRoom(id),
+        }) } }, HostMigration, () => Date.parse('2026-11-27T00:00:00Z'));
+        return room.reserve(setup);
+    } });
+    const token = await helper.account();
+    const created = await helper.create(token);
+    assert.equal(created.status, 200);
+    const { hostKey } = await created.json();
+    await rejects(await helper.create(token), 409, 'alreadyInRoom');
+
+    const events = new Map();
+    const socket = {
+        readyState: 1, sent: [],
+        addEventListener: (type, listener) => events.set(type, listener),
+        send(data) { this.sent.push(data); },
+        close(code, reason) {
+            if (this.readyState !== 1) return;
+            this.readyState = 3;
+            events.get('close')({ code, reason });
+        },
+    };
+    room.attachSocket(socket, 'host');
+    await events.get('message')({ data: Uint8Array.from(Buffer.from(hostKey, 'hex')) });
+    assert.equal(JSON.parse(socket.sent[0]).kind, 'ready');
+    // 클라이언트가 연결을 닫으면 중계가 방을 닫고 예약을 지운다.
+    socket.readyState = 3;
+    events.get('close')({ code: 1000, reason: '' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await helper.create(token)).status, 200);
+    room.closeRoom('roomClosed');
 });

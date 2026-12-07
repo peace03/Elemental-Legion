@@ -20,12 +20,12 @@ namespace ElementalLegion.Client.Bootstrap
         private void OnEnable() => Application.wantsToQuit += WantsToQuit;
         private void OnDisable() => Application.wantsToQuit -= WantsToQuit;
 
-        private void EnableHostMigration(ClientConnection transport, string serviceUrl)
+        /// <summary>executable은 방 요청에서 준비한 방 서버다. null이면 이 클라이언트는 승계 후보가 되지 않는다.</summary>
+        private void EnableHostMigration(ClientConnection transport, string serviceUrl, string executable)
         {
             DisposeHostMigration();
             hostedConnection = transport;
-            hostMigration = new HostMigrationClient(transport, new Uri(serviceUrl),
-                LanRoomService.ServerExecutable(serviceUrl == ReadRelayTestUrl()), network.MigrationCandidateSeconds);
+            hostMigration = new HostMigrationClient(transport, new Uri(serviceUrl), executable, network.MigrationCandidateSeconds);
         }
 
         private IEnumerator LeaveHostedSession()
