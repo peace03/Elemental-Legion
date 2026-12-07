@@ -397,19 +397,7 @@ namespace ElementalLegion.Client.Bootstrap
             SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsInput);
             var direction = input.Read(acceptsInput);
             bool direct = direction.LengthSquared() > 0;
-            if (acceptsInput)
-            {
-                while (shortcut.SelectionMask != 0 || shortcut.TargetSquad != 0)
-                {
-                    ApplySquadShortcut(shortcut);
-                    shortcut = input.ReadSquadShortcut(acceptsInput);
-                }
-                if (input.Controls.Pressed(ControlBindings.BaseFocus)) FocusBase();
-                if (input.Controls.Pressed(ControlBindings.Rally)) Rally();
-                if (input.Controls.Pressed(ControlBindings.Recall)) Recall();
-                if (input.Controls.Pressed(ControlBindings.Evacuation)) Evacuate();
-                hud.HandleManagementShortcuts();
-            }
+            if (acceptsInput) ApplyGameplayKeys(shortcut);
             HandleWorldRightClick(acceptsInput, direct);
             visuals.SetRoutePreview(acceptsInput && Keyboard.current?.shiftKey.isPressed == true);
             hud.SetQuickTransferSource(input.PendingFromSquad);
@@ -434,6 +422,21 @@ namespace ElementalLegion.Client.Bootstrap
             if (acceptsInput) ApplyCameraPointer();
             chat?.DrawBubble(legionCamera.View, timeline, renderTick);
             ApplyCombatCursor(hud.TickBuildingPointer(acceptsInput, squadControl.PointHeld));
+        }
+
+        /// <summary>입력이 열린 프레임의 분대 단축키와 B·G·R·T·관리 단축키를 처리한다.</summary>
+        private void ApplyGameplayKeys(SquadShortcutResult shortcut)
+        {
+            while (shortcut.SelectionMask != 0 || shortcut.TargetSquad != 0)
+            {
+                ApplySquadShortcut(shortcut);
+                shortcut = input.ReadSquadShortcut(true);
+            }
+            if (input.Controls.Pressed(ControlBindings.BaseFocus)) FocusBase();
+            if (input.Controls.Pressed(ControlBindings.Rally)) Rally();
+            if (input.Controls.Pressed(ControlBindings.Recall)) Recall();
+            if (input.Controls.Pressed(ControlBindings.Evacuation)) Evacuate();
+            hud.HandleManagementShortcuts();
         }
 
         private double RenderBattlefield(System.Numerics.Vector2 direction)
@@ -1236,6 +1239,7 @@ namespace ElementalLegion.Client.Bootstrap
             if(hud!=null)hud.ResetHud();if(visuals!=null)visuals.Clear();
             chat?.Reset();
             cheats?.Bind(null);
+            tutorialGuide?.Bind(null, input != null ? input.Controls : null);
             if (connection == null) return;
             if (connection.FinalJourney.Id > 0) FinalJourney = connection.FinalJourney;
             connection.FogChanged -= OnFogChanged; connection.UnitsForgotten -= OnForgotten;

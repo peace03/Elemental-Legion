@@ -12,6 +12,17 @@ namespace ElementalLegion.Shared.Sim
         /// <summary>디렉터가 판정에 쓰는 읽기 경계다. 다른 경로에서 수정하지 않는다.</summary>
         internal WorldState TutorialState => state;
 
+        /// <summary>
+        /// 플레이어의 본진·시설·병력을 기존 출현 보호와 같은 판정으로 감싸거나 푼다. 튜토리얼 월드는 출현 보호가 꺼진 채
+        /// 만들어지므로 이 호출이 보호 판정을 켜지만, 보호 시각을 받은 플레이어만 보호된다.
+        /// </summary>
+        internal void TutorialShield(int playerId, bool shielded)
+        {
+            if (!state.PlayerById.TryGetValue(playerId, out PlayerState player)) return;
+            state.ProtectionEnabled = true;
+            player.ProtectionEndTick = shielded ? long.MaxValue : 0;
+        }
+
         /// <summary>지정 위치에 핵 묶음을 놓는다. 수명은 전투 드롭과 같다.</summary>
         internal int TutorialSpawnCore(Vector2 position, int amount)
         {
@@ -64,6 +75,24 @@ namespace ElementalLegion.Shared.Sim
                 unit.Home = unit.Position;
             }
             player.FormationDirty = true;
+            ReserveBuffers();
+            VisibilitySystem.Refresh(state);
+            return count;
+        }
+
+        /// <summary>본진 앞 수비대(4번)로 주력 원소를 보충한다. 인구 상한과 월드 유닛 상한 안에서만 만든다.</summary>
+        internal int TutorialReinforceGarrison(int playerId, int count, Vector2 position)
+        {
+            if (!state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0 || player.BaseDestroyed) return 0;
+            count = Math.Min(count, Math.Min(player.PopulationCap - player.Population, state.AvailableUnitSlots));
+            if (count <= 0 || !state.TryReserveUnitSlots(count)) return 0;
+            float spacing = state.Rules.SlotSpacing * 2;
+            for (int index = 0; index < count; index++)
+            {
+                var offset = new Vector2((index - (count - 1) * 0.5f) * spacing, 0);
+                UnitState unit = state.AddUnit(playerId, player.MainElement, ClampToMap(position + offset), garrison: true, consumeReservation: true);
+                unit.Home = unit.Position;
+            }
             ReserveBuffers();
             VisibilitySystem.Refresh(state);
             return count;
