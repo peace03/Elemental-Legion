@@ -36,6 +36,8 @@ Cloudflare 중계 주소가 들어 있는 Windows 빌드에서는 친구가 게�
 
 개발 PC에서는 [Cloudflare 중계 배포 도구](client/Tools/CloudRelayWorker/Deploy-CloudRelay.ps1)로 무료 Worker를 배포한다. 배포 도구는 현재 통신 버전을 이름에 붙여 `elemental-legion-online-v38`과 같은 Worker를 배포한다. 공개 방 목록이 응답하면 접속 주소를 `.artifacts/cloud-relay/cloud-relay-url.txt`에 저장한다. Unity 편집기는 이 파일을 읽고, Windows x64 빌드는 이 주소와 방 서버를 함께 넣는다. 통신 버전을 올리면 기존 배포판은 그 빌드에 포함된 주소로 계속 접속한다. 중계와 Windows 빌드는 같은 게임 데이터와 통신 버전으로 배포한다. [무료 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
+**새 PC 설정:** 이미 배포한 Worker가 있으면 저장소 루트의 [Set-CloudRelayUrl.cmd](Set-CloudRelayUrl.cmd)를 더블클릭하고 Cloudflare 대시보드(Workers & Pages)에서 복사한 주소를 붙여넣는다. 방 목록이 응답하는 주소만 위 파일에 저장한다. 주소의 `-vN`이 현재 통신 버전과 다르면 저장 전에 확인한다.
+
 #### 5번 실행기로 직접 중계하는 테스트
 
 1. [Start-Server.cmd](Start-Server.cmd)를 더블클릭하고 **5번 인터넷 친구 테스트**를 고른다. 런처가 중계 서버와 Cloudflare Quick Tunnel을 실행한다. 공개 주소에서 방 목록이 응답하면 새 주소를 Cloudflare Worker에 등록하고 **인터넷 친구 테스트 준비 완료**를 표시한다.
