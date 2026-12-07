@@ -63,6 +63,26 @@ public sealed class NetworkWorld
         ownerRemoved = owner => !World.TryGetView(owner, out _);
     }
 
+    /// <summary>
+    /// 튜토리얼처럼 사전 배치한 월드를 만든다. humans만 명령을 낼 수 있고, 나머지 소유자는 AI 판단 없이 가만히 있다.
+    /// 생태와 스폰 보호는 켜지 않는다.
+    /// </summary>
+    internal NetworkWorld(GameRules rules, NetworkSettings settings, WorldSetup setup, int seed, IReadOnlyCollection<int> humans)
+    {
+        this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
+        this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        if (setup == null) throw new ArgumentNullException(nameof(setup));
+        if (humans == null) throw new ArgumentNullException(nameof(humans));
+        World = new SimulationWorld(rules, setup, seed);
+        foreach (PlayerSpawn spawn in setup.Players) nextOwner = Math.Max(nextOwner, spawn.Id + 1L);
+        foreach (int owner in humans)
+        {
+            if (!World.TryGetView(owner, out _)) throw new ArgumentException("사람 소유자가 월드에 없습니다.", nameof(humans));
+            connected.Add(owner);
+        }
+        ownerRemoved = owner => !World.TryGetView(owner, out _);
+    }
+
     public NetworkWorld(GameRules rules, NetworkSettings settings, WorldCheckpoint checkpoint, int nextPlayerId,
         string scenario = "normal", IReadOnlyList<int> aiOwners = null, IReadOnlyList<AiDifficulty> aiDifficulties = null, bool legacyRoom = false)
     {

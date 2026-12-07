@@ -207,6 +207,39 @@ namespace ElementalLegion.Shared.Net
             PumpLocal();
         }
 
+        /// <summary>
+        /// 대기실·AI 없이 튜토리얼 전장에 바로 들어간다. 판정과 안전장치는 인프로세스 로컬 세션이 맡고,
+        /// 진행 상태·조작 보고·건너뛰기는 아래 메서드로만 주고받는다(패킷 경로 없음).
+        /// </summary>
+        public void ConnectTutorial(int element, string nickname = PlayerNickname.Default)
+        {
+            BeginConnection();
+            if (!rules.StartingElements.Contains(element)) { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
+            if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
+            gameplay.AllowOverPopulationCap = true;
+            local = new LocalSingleplayerSession(rules, settings, element, nickname, 0, openingEnabled: false, tutorialMode: true);
+            if (!local.StartImmediately()) { JoinFailure = JoinFailure.WorldFull; Disconnect(); return; }
+            PumpLocal();
+        }
+
+        /// <summary>튜토리얼 로컬 세션에 연결된 경우에만 true다.</summary>
+        public bool IsTutorial => local?.IsTutorial == true;
+
+        /// <summary>튜토리얼 진행 상태다. 튜토리얼이 아니면 IsActive가 false인 기본값이다.</summary>
+        public TutorialStatus Tutorial => local?.TutorialStatus ?? default;
+
+        /// <summary>카메라·선택·창 열기처럼 서버가 볼 수 없는 조작을 튜토리얼에 알린다. 다른 연결에서는 아무 일도 하지 않는다.</summary>
+        public bool ReportTutorialAction(TutorialObjective objective)
+            => IsTutorial && State == ConnectionState.Connected && local.ReportTutorial(objective);
+
+        /// <summary>튜토리얼의 현재 단계를 건너뛴다. 공성 단계와 다른 연결에서는 false다.</summary>
+        public bool SkipTutorialStage()
+        {
+            if (!IsTutorial || State != ConnectionState.Connected || !local.SkipTutorialStage()) return false;
+            PumpLocal();
+            return true;
+        }
+
         /// <summary>싱글플레이 중에만 원소핵을 더한다. 멀티플레이 연결에서는 항상 false다.</summary>
         public bool TryApplySingleplayerCheatAddCores(int amount = 100)
             => IsSingleplayer && State == ConnectionState.Connected && !IsMigrating && local.TryCheatAddCores(amount);

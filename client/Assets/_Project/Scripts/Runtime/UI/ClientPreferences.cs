@@ -33,6 +33,19 @@ namespace ElementalLegion.Client.UI
             PlayerPrefs.Save();
         }
 
+        private const string TutorialKey = Prefix + "TutorialCompleted";
+
+        /// <summary>튜토리얼에서 첫 승리를 거둔 적이 있는지다. 메뉴의 완료 표시에만 쓴다.</summary>
+        internal bool TutorialCompleted { get; private set; } = PlayerPrefs.GetInt(TutorialKey) == 1;
+
+        internal void SaveTutorialCompleted()
+        {
+            if (TutorialCompleted) return;
+            TutorialCompleted = true;
+            PlayerPrefs.SetInt(TutorialKey, 1);
+            PlayerPrefs.Save();
+        }
+
         internal struct DisplayOptions
         {
             internal Vector2Int Resolution;

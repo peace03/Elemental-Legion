@@ -6,6 +6,7 @@ using ElementalLegion.Client.Legion;
 using ElementalLegion.Client.UI;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
+using ElementalLegion.Shared.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -272,6 +273,7 @@ namespace ElementalLegion.Client.Bootstrap
             pause.Initialize(ui, 50, false);
             pause.Scale(preferences.Display.UiPercent);
             pause.BuildPause(ClosePause, OpenSettings, () => Navigate("Title"), Quit, controls.Label(ControlBindings.Menu));
+            game.ReportTutorial(TutorialObjective.Menu);
             PlayMenuCue("hud_panel_open");
             pause.Focus();
             RefreshInput();
@@ -289,6 +291,7 @@ namespace ElementalLegion.Client.Bootstrap
             defeat.UseCelestialMenu = true;
             defeat.Initialize(ui, 70);
             defeat.Scale(preferences.Display.UiPercent);
+            if (tutorialSession && game.Victorious) preferences.SaveTutorialCompleted();
             int resultElement = game.LastObservedMainElement >= 0 ? game.LastObservedMainElement : rules.StartingElements[element];
             defeat.ResultElement = rules.Elements[resultElement].Id;
             defeat.BuildResult(game.Victorious, () => Navigate(singleplayerSession ? "Title" : "ServerBrowser"), game.FinalJourney);
@@ -326,6 +329,7 @@ namespace ElementalLegion.Client.Bootstrap
                 game?.CanShowDashboard != true || !Application.isFocused) return;
             dashboardFromKey = fromKey;
             dashboardCloseRequested = false;
+            game.ReportTutorial(TutorialObjective.Dashboard);
             openingDashboard = true;
             dashboardFlare = SolarFlareWindowEffect.Create(game.FlarePrefab, game.FlareLayer, ui.ReduceMotion);
             if (dashboardFlare != null) dashboardFlare.BeginOpen(pointer);

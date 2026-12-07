@@ -81,8 +81,10 @@ namespace ElementalLegion.Client.UI
             if (first != null && EventSystem.current != null) EventSystem.current.SetSelectedGameObject(first.gameObject);
         }
 
+        /// <summary>타이틀의 모드 버튼은 멀티플레이·캠페인(AI 대전 싱글플레이)·튜토리얼 순서다.</summary>
         internal void BuildTitle(string nickname, Action<string> saveNickname, Action onNicknameFocus,
-            Action singleplayer, Action multiplayer, Action settings, Action showMatchups, Action quit)
+            Action multiplayer, Action campaign, Action tutorial, Action settings, Action showMatchups, Action quit,
+            bool tutorialCompleted = false)
         {
             RectTransform panel = overview = Center("Title", 1120, 620);
             panel.GetComponent<UnityEngine.UI.Image>().color = Color.clear;
@@ -154,13 +156,19 @@ namespace ElementalLegion.Client.UI
                 else nicknameInput.ActivateInputField();
             }
 
-            first = ui.Button(panel, "싱글플레이", 40, 340, 360, 48, () => Begin(singleplayer), true);
+            first = ui.Button(panel, MultiplayerCaption, 40, 340, 360, 46, () => Begin(multiplayer), true);
             if (celestialMenu) MenuUiArt.Style((UnityEngine.UI.Button)first, primary: true);
-            ui.Button(panel, "멀티플레이", 40, 396, 360, 48, () => Begin(multiplayer));
-            matchupEntry = ui.Button(panel, "원소 상성표", 40, 452, 360, 43, showMatchups);
-            ui.Button(panel, "설정", 40, 503, 360, 43, settings);
-            ui.Button(panel, "게임 종료", 40, 554, 360, 43, () => Confirmation("게임을 종료할까요?", null, quit));
+            ui.Button(panel, CampaignCaption, 40, 392, 360, 42, () => Begin(campaign));
+            var tutorialButton = ui.Button(panel, tutorialCompleted ? TutorialDoneCaption : TutorialCaption, 40, 440, 360, 42,
+                () => Begin(tutorial));
+            tutorialButton.name = TutorialCaption;
+            matchupEntry = ui.Button(panel, "원소 상성표", 40, 490, 360, 38, showMatchups);
+            ui.Button(panel, "설정", 40, 534, 360, 38, settings);
+            ui.Button(panel, "게임 종료", 40, 578, 360, 38, () => Confirmation("게임을 종료할까요?", null, quit));
         }
+
+        internal const string MultiplayerCaption = "멀티플레이", CampaignCaption = "캠페인", TutorialCaption = "튜토리얼",
+            TutorialDoneCaption = "튜토리얼 · 완료";
 
         private void LateUpdate()
         {

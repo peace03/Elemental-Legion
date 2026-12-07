@@ -6,7 +6,7 @@ using ElementalLegion.Shared.Data;
 namespace ElementalLegion.Shared.Sim
 {
     /// <summary>단일 스레드 월드의 수정 진입점이다. I/O 없이 고정 틱과 명령·관측 경계만 제공한다.</summary>
-    public sealed class SimulationWorld
+    public sealed partial class SimulationWorld
     {
         private readonly WorldState state;
         private readonly CombatSystem combat = new CombatSystem();

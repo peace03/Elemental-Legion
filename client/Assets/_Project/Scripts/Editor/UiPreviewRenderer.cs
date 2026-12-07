@@ -43,7 +43,7 @@ namespace ElementalLegion.Client.Editor
 
         public static readonly string[] UiControlsDetailPages =
         {
-            "TrainingEnergy", "DashboardJourney", "DashboardMatchups", "SettingsVideo", "SettingsAccessibility", "SettingsKeys"
+            "TrainingEnergy", "DashboardJourney", "DashboardMatchups", "SettingsVideo", "SettingsAccessibility", "SettingsKeys", "Tutorial"
         };
 
         private static readonly string[] FacilityPages =
@@ -92,6 +92,20 @@ namespace ElementalLegion.Client.Editor
             foreach (var size in new[] { (1280, 720), (1920, 1080) })
                 foreach (string page in FacilityPages)
                     CaptureUiControls(page, size.Item1, size.Item2);
+        }
+
+        [MenuItem("Elemental Legion/UI/Capture Tutorial Previews")]
+        public static void CaptureTutorialPreviews()
+        {
+            if (Application.isBatchMode && string.IsNullOrEmpty(SceneManager.GetActiveScene().path))
+                EditorSceneManager.OpenScene(ClientSceneBuilder.ScenePath, OpenSceneMode.Single);
+            foreach (var size in new[] { (1280, 720), (1920, 1080) })
+            {
+                Result title = Capture("Title", size.Item1, size.Item2);
+                Result guide = CaptureUiControls("Tutorial", size.Item1, size.Item2);
+                Debug.Log($"[TutorialPreview] {title.image} outside={string.Join(",", title.outside)} missing={string.Join("", title.missingGlyphs)}");
+                Debug.Log($"[TutorialPreview] {guide.image} outside={string.Join(",", guide.outside)} missing={string.Join("", guide.missingGlyphs)}");
+            }
         }
 
         [MenuItem("Elemental Legion/UI/Capture Battlefield UI Matrix")]
@@ -246,7 +260,7 @@ namespace ElementalLegion.Client.Editor
                     screen.Initialize(skin, 0, true);
                     switch (page)
                     {
-                        case "Title": screen.BuildTitle("별의씨앗_01", _ => { }, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing); break;
+                        case "Title": screen.BuildTitle("별의씨앗_01", _ => { }, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing, Nothing); break;
                         case "Rooms":
                             screen.BuildRoomIndex(new[]
                             {
@@ -326,6 +340,7 @@ namespace ElementalLegion.Client.Editor
                 }
                 Canvas.ForceUpdateCanvases();
                 if (hud != null) hud.ApplyPreferences(new ControlBindings(), percent);
+                if (uiControls && page == "Tutorial") TickTutorialPreview();
                 if (uiControls && (FacilityPages.Contains(page) || page == "ElementInfo"))
                 {
                     BuildingTooltip shown = ShowBattlefieldCard(page, hud, skin, battlefieldFrame, rules, names, out BuildingView selected);
@@ -437,6 +452,7 @@ namespace ElementalLegion.Client.Editor
 
             void Cleanup()
             {
+                DisposeTutorialPreview();
                 volcanicGeometry?.Dispose();
                 replica?.Dispose();
                 if (pixels != null) Object.DestroyImmediate(pixels);
@@ -472,6 +488,39 @@ namespace ElementalLegion.Client.Editor
             camera.orthographicSize = 25;
             camera.transform.position = new Vector3(center, 52, center - 26);
             camera.transform.LookAt(new Vector3(center, 0, center));
+        }
+
+        private static ClientConnection tutorialPreviewConnection;
+        private static TutorialGuide tutorialPreviewGuide;
+
+        /// <summary>튜토리얼 안내 카드를 실제 로컬 튜토리얼 연결로 띄운다. 강조 테두리가 보이도록 미니맵 단계로 넘긴다.</summary>
+        private static void ShowTutorialPreview(GameObject root, CombatHud hud, ObservatoryUi skin, GameDataDocument document)
+        {
+            DisposeTutorialPreview();
+            var rules = new GameRules(document);
+            tutorialPreviewConnection = new ClientConnection(rules, new NetworkSettings(document));
+            tutorialPreviewConnection.ConnectTutorial(rules.StartingElements[0]);
+            tutorialPreviewConnection.Poll();
+            tutorialPreviewGuide = new TutorialGuide(root.transform, skin, hud);
+            tutorialPreviewGuide.Bind(tutorialPreviewConnection, new ControlBindings());
+            tutorialPreviewConnection.SkipTutorialStage();
+            tutorialPreviewConnection.ReportTutorialAction(TutorialObjective.Zoom);
+            tutorialPreviewConnection.Poll();
+            TickTutorialPreview();
+        }
+
+        private static void TickTutorialPreview()
+        {
+            if (tutorialPreviewGuide == null) return;
+            tutorialPreviewGuide.Tick(visible: true, blocked: false);
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private static void DisposeTutorialPreview()
+        {
+            tutorialPreviewGuide = null;
+            tutorialPreviewConnection?.Dispose();
+            tutorialPreviewConnection = null;
         }
 
         private static void SetBattlefieldPage(string page, GameObject root, CombatHud hud, ObservatoryUi skin,
@@ -547,6 +596,9 @@ namespace ElementalLegion.Client.Editor
                         effect.CompleteOpening();
                     }
                     screen.Scale(percent);
+                    break;
+                case "Tutorial":
+                    ShowTutorialPreview(root, hud, skin, document);
                     break;
                 case "SettingsAudio":
                 case "SettingsVideo":
