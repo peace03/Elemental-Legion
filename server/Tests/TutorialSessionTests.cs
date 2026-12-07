@@ -70,10 +70,11 @@ public sealed class TutorialSessionTests
         Assert.Equal(TutorialStages.Movement, driver.Stage);
         Assert.Equal(WorldMapLayout.CurrentVersion, driver.Client.MapLayoutVersion);
         Assert.Equal(2, driver.World.Players.Count);
-        // 생태가 없으므로 중립·맵 핵이 없고 스폰 보호도 꺼져 있다.
+        // 생태가 없으므로 중립·맵 핵이 없고 사람의 출현 보호도 없다. 상대만 공성 단계 전까지 보호된다.
         Assert.DoesNotContain(driver.World.Units, unit => unit.OwnerId < 0);
         Assert.Empty(driver.World.Cores);
-        Assert.False(driver.World.ProtectionEnabled);
+        Assert.Equal(0, driver.Human.ProtectionEndTick);
+        Assert.Equal(long.MaxValue, driver.World.PlayerById[TutorialScenario.OpponentId].ProtectionEndTick);
         Assert.DoesNotContain(driver.World.Units, unit => unit.OwnerId == TutorialScenario.OpponentId);
 
         driver.Step(driver.Rules.TickRate * 30);
@@ -113,6 +114,7 @@ public sealed class TutorialSessionTests
     [Fact]
     public void VictoryWaitsForSiegeStageAndSkipStopsBeforeSiege()
     {
+        // 보호로는 일어날 수 없는 상태를 직접 만들어, 앞 단계에서 상대가 사라져도 승리·공성 목표를 앞당기지 않는지 본다.
         using var driver = new Driver();
         BuildingState opponentBase = driver.World.Buildings.Single(building => building.OwnerId == TutorialScenario.OpponentId);
         opponentBase.Health = 0;
@@ -127,10 +129,84 @@ public sealed class TutorialSessionTests
             Assert.Equal(stage, driver.Stage);
             Assert.True(driver.Client.SkipTutorialStage());
         }
-        Assert.Equal(TutorialStages.Count, driver.Stage);
+        Assert.Equal(TutorialStages.Siege, driver.Stage);
+        Assert.False(driver.Status.IsDone(TutorialObjective.DestroyBase), "공성 목표가 앞 단계에서 채워졌습니다.");
         Assert.False(driver.Client.SkipTutorialStage());
+        Assert.False(driver.Client.Victorious);
         driver.Step(2);
         Assert.True(driver.Client.Victorious);
+    }
+
+    [Fact]
+    public void OpponentBaseCannotBeDestroyedBeforeSiegeStage()
+    {
+        using var driver = new Driver();
+        int second = driver.Rules.TickRate;
+        BuildingState target = driver.World.Buildings.Single(building => building.OwnerId == TutorialScenario.OpponentId &&
+            building.Kind == BuildingKind.Base);
+        float maxHealth = target.Health;
+        Vector2 front = target.Position + Vector2.Normalize(driver.Human.Squads[0].Position - target.Position) * (target.Radius + 3);
+        // 1단계에서 곧장 상대 원시핵으로 몰려가 공성 예고와 파괴 시간을 넉넉히 넘긴다.
+        for (int index = 0; index < 120; index++)
+        {
+            for (byte squad = 1; squad <= 3; squad++) driver.Client.SendMoveTo(driver.Next, squad, front);
+            driver.Step(second);
+        }
+        Assert.Contains(driver.World.Units, unit => unit.OwnerId == TutorialScenario.HumanId && !unit.Garrison &&
+            Vector2.Distance(unit.Position, target.Position) <= target.Radius + 10);
+        Assert.True(driver.World.PlayerById.ContainsKey(TutorialScenario.OpponentId), "공성 단계 전에 상대가 사라졌습니다.");
+        Assert.Equal(maxHealth, target.Health);
+        Assert.Equal(0, driver.World.PlayerById[TutorialScenario.OpponentId].RaidWarningEndTick);
+        Assert.False(driver.Status.IsDone(TutorialObjective.SiegeWarning));
+        Assert.False(driver.Status.IsDone(TutorialObjective.DestroyBase));
+        Assert.False(driver.Client.Victorious);
+
+        // 공성 단계에 들어서면 같은 자리의 병력이 원시핵을 치기 시작하고 예고를 거쳐 파괴한다.
+        while (driver.Stage < TutorialStages.Siege) Assert.True(driver.Client.SkipTutorialStage());
+        bool warned = false;
+        driver.StepUntil(() => driver.Client.Victorious, 180 * second, "공성", () =>
+        {
+            warned |= driver.Status.IsDone(TutorialObjective.SiegeWarning);
+            if (driver.Client.State != ConnectionState.Connected) return;
+            for (byte squad = 1; squad <= 3; squad++) driver.Client.SendMoveTo(driver.Next, squad, front);
+        });
+        Assert.True(warned, "공성 예고를 거치지 않았습니다.");
+    }
+
+    [Fact]
+    public void EmptiedGarrisonIsRefilledSoRallyStaysPossible()
+    {
+        using var driver = new Driver();
+        int second = driver.Rules.TickRate;
+        while (driver.Stage < TutorialStages.Reinforce) Assert.True(driver.Client.SkipTutorialStage());
+        int Garrison() => driver.World.Units.Count(unit => unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 &&
+            unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing);
+        Assert.True(Garrison() > 0);
+        // 수비대를 야전으로 모두 내보내 G 집결로 보낼 병력이 없게 만든다.
+        driver.StepUntil(() => Garrison() == 0, 10 * second, "수비대 비우기", () =>
+        {
+            if (Garrison() > 0) driver.Client.SendQuickTransfer(driver.Next, 4, 1);
+        });
+        Assert.False(driver.Status.IsDone(TutorialObjective.Rally));
+        driver.StepUntil(() => Garrison() > 0, 5 * second, "수비대 보충");
+        driver.Client.SendRally(driver.Next);
+        driver.Step(2);
+        Assert.True(driver.Status.IsDone(TutorialObjective.Rally));
+    }
+
+    [Fact]
+    public void ShiftTrainingDoesNotAlsoCompleteSingleTraining()
+    {
+        using var driver = new Driver();
+        while (driver.Stage < TutorialStages.Growth) Assert.True(driver.Client.SkipTutorialStage());
+        driver.Step(2);
+        driver.Client.SendTrain(driver.Next, driver.Human.MainElement, 1, 1, TrainingForgeChoice.EachForge);
+        driver.Step(2);
+        Assert.True(driver.Status.IsDone(TutorialObjective.TrainEachForge));
+        Assert.False(driver.Status.IsDone(TutorialObjective.Train), "Shift 전체 양성 한 번으로 일반 양성까지 채워졌습니다.");
+        driver.Client.SendTrain(driver.Next, driver.Human.MainElement, 1, 1);
+        driver.Step(2);
+        Assert.True(driver.Status.IsDone(TutorialObjective.Train));
     }
 
     [Fact]

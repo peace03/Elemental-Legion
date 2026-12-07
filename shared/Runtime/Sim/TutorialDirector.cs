@@ -39,6 +39,8 @@ namespace ElementalLegion.Shared.Sim
         {
             this.network = network ?? throw new ArgumentNullException(nameof(network));
             this.scenario = scenario ?? throw new ArgumentNullException(nameof(scenario));
+            // 공성 단계 전에는 상대 원시핵을 칠 수 없게 해 공성 예고·파괴가 앞 단계에서 먼저 일어나지 않게 한다.
+            network.World.TutorialShield(TutorialScenario.OpponentId, true);
         }
 
         internal TutorialStatus Status => new TutorialStatus(stage, done);
@@ -61,9 +63,9 @@ namespace ElementalLegion.Shared.Sim
                 case CommandKind.Demolish: Track(command, TutorialObjective.Demolish); break;
                 case CommandKind.UpgradeBase: Track(command, TutorialObjective.UpgradeBase); break;
                 case CommandKind.UpgradeFacility: Track(command, TutorialObjective.UpgradeFacility); break;
+                // 한 번의 Shift 양성으로 두 목표가 함께 채워지지 않게 일반 양성과 전체 양성을 따로 판정한다.
                 case CommandKind.Train:
-                    Track(command, TutorialObjective.Train);
-                    if (command.BuildingId == TrainingForgeChoice.EachForge) Track(command, TutorialObjective.TrainEachForge);
+                    Track(command, command.BuildingId == TrainingForgeChoice.EachForge ? TutorialObjective.TrainEachForge : TutorialObjective.Train);
                     break;
             }
         }
@@ -111,12 +113,17 @@ namespace ElementalLegion.Shared.Sim
                 if (human.RecallReadyTick > 0) Mark(TutorialObjective.Recall);
                 if (human.EvacuationUsed) Mark(TutorialObjective.Evacuate);
             }
-            if (!world.PlayerById.TryGetValue(TutorialScenario.OpponentId, out PlayerState opponent))
+            // 공성 목표는 공성 단계에서만 판정한다. 보호가 있어 앞 단계에서 상대가 사라질 수 없지만,
+            // 그렇게 되더라도 공성 단계를 앞당겨 채우지 않는다.
+            if (stage >= TutorialStages.Siege)
             {
-                Mark(TutorialObjective.SiegeWarning);
-                Mark(TutorialObjective.DestroyBase);
+                if (!world.PlayerById.TryGetValue(TutorialScenario.OpponentId, out PlayerState opponent))
+                {
+                    Mark(TutorialObjective.SiegeWarning);
+                    Mark(TutorialObjective.DestroyBase);
+                }
+                else if (opponent.RaidWarningEndTick != 0) Mark(TutorialObjective.SiegeWarning);
             }
-            else if (opponent.RaidWarningEndTick != 0) Mark(TutorialObjective.SiegeWarning);
             Advance();
             if (human != null) Maintain(world, human);
         }
@@ -137,6 +144,7 @@ namespace ElementalLegion.Shared.Sim
         private void Enter(int next)
         {
             respawnTick = 0;
+            if (next == TutorialStages.Siege) network.World.TutorialShield(TutorialScenario.OpponentId, false);
             if (!State.PlayerById.TryGetValue(TutorialScenario.HumanId, out PlayerState human)) return;
             if (next == TutorialStages.Cores) SpawnCores(human);
             else if (next == TutorialStages.Combat) SpawnNeutrals(human);
@@ -158,6 +166,13 @@ namespace ElementalLegion.Shared.Sim
                 if (neutrals.Count == 0 && Due(world)) SpawnNeutrals(human);
             }
             else if (stage == TutorialStages.Construction || stage == TutorialStages.Growth) TopUp(human);
+            // 4단계에서 수비대를 모두 내보내 G 집결을 할 수 없게 되면 본진 앞 수비대를 다시 채운다.
+            else if (stage == TutorialStages.Reinforce && !IsDone(TutorialObjective.Rally) && GarrisonUnits(world) == 0 && world.Tick >= reinforceTick)
+            {
+                reinforceTick = world.Tick + (long)Math.Ceiling(ReinforceSeconds * Rules.TickRate);
+                Vector2 garrisonOffset = scenario.GarrisonPosition - scenario.HumanBase;
+                network.World.TutorialReinforceGarrison(TutorialScenario.HumanId, Rules.QuickTransferCount, human.BasePosition + garrisonOffset);
+            }
 
             if (stage >= TutorialStages.Combat && stage < TutorialStages.Count && FieldUnits(world) == 0 && world.Tick >= reinforceTick)
             {
@@ -183,6 +198,15 @@ namespace ElementalLegion.Shared.Sim
             int count = 0;
             foreach (UnitState unit in world.Units)
                 if (unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 && !unit.Garrison) count++;
+            return count;
+        }
+
+        /// <summary>집결에 보낼 수 있는 수비대(4번 분대에 머무는 병력) 수다.</summary>
+        private static int GarrisonUnits(WorldState world)
+        {
+            int count = 0;
+            foreach (UnitState unit in world.Units)
+                if (unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 && unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing) count++;
             return count;
         }
 

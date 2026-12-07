@@ -253,7 +253,7 @@ namespace ElementalLegion.Client.UI
                 TutorialObjective.UpgradeFacility => "완공 시설을 클릭해 시설 강화",
                 TutorialObjective.Train => $"{Key(ControlBindings.Training)} 양성 창에서 원소 양성",
                 TutorialObjective.TrainEachForge => "Shift를 누른 채 양성해 모든 응집로에 주문",
-                TutorialObjective.Recall => $"{Key(ControlBindings.Recall)} 키로 분대 귀환(피격 시 취소)",
+                TutorialObjective.Recall => $"{Key(ControlBindings.Squad1)}로 분대를 고른 뒤 {Key(ControlBindings.Recall)} 키로 귀환(피격 시 취소)",
                 TutorialObjective.Evacuate => $"{Key(ControlBindings.Evacuation)} 키로 기지 철수",
                 TutorialObjective.Menu => $"{Key(ControlBindings.Menu)} 키로 메뉴 열기",
                 TutorialObjective.SiegeWarning => $"상대 원시핵 공격: {SiegeWarningSeconds}초 공성 예고 시작",

@@ -21,6 +21,8 @@ namespace ElementalLegion.Shared.Sim
         internal WorldSetup Setup { get; }
         internal Vector2 HumanBase { get; }
         internal Vector2 OpponentBase { get; }
+        /// <summary>시작 수비대 줄의 중심이다. 수비대 보충도 같은 자리에 놓는다.</summary>
+        internal Vector2 GarrisonPosition { get; }
 
         internal TutorialScenario(GameRules baseRules, int element, string nickname, int colorId)
         {
@@ -44,6 +46,7 @@ namespace ElementalLegion.Shared.Sim
 
             // 일반 입장과 같은 시작 병력(야전 1번·수비대)을 같은 줄 배치로 둔다.
             float spacing = Rules.SlotSpacing * 2;
+            GarrisonPosition = HumanBase + new Vector2(0, -(Rules.BaseRadius + spacing * 2));
             for (int index = 0; index < Rules.StartFieldUnitCount; index++)
             {
                 var offset = new Vector2((index - (Rules.StartFieldUnitCount - 1) * 0.5f) * spacing, 0);
@@ -51,8 +54,8 @@ namespace ElementalLegion.Shared.Sim
             }
             for (int index = 0; index < Rules.StartGarrisonUnitCount; index++)
             {
-                var offset = new Vector2((index - (Rules.StartGarrisonUnitCount - 1) * 0.5f) * spacing, -(Rules.BaseRadius + spacing * 2));
-                Setup.Units.Add(new UnitSpawn(HumanId, Rules.Elements[element].Id, HumanBase + offset, garrison: true));
+                var offset = new Vector2((index - (Rules.StartGarrisonUnitCount - 1) * 0.5f) * spacing, 0);
+                Setup.Units.Add(new UnitSpawn(HumanId, Rules.Elements[element].Id, GarrisonPosition + offset, garrison: true));
             }
         }
     }
