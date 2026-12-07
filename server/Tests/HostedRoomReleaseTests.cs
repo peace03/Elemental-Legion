@@ -27,7 +27,7 @@ public sealed class HostedRoomReleaseTests
         var (roomId, hostKey) = await fixture.CreateHosted(creator);
         Assert.Equal("alreadyInRoom", await fixture.CreateHostedError(creator));
 
-        Assert.True(await HostedRoomRelease.ReleaseAsync(fixture.Origin, roomId, hostKey, fixture.Stop, socketFactory: fixture.Socket));
+        Assert.True(await HostedRoomRelease.ReleaseAsync(fixture.Origin, roomId, hostKey, fixture.Stop, HostedRoomRelease.DefaultTimeoutSeconds, fixture.Socket));
 
         // 중계는 방장 연결 종료를 비동기로 처리한다. 예약 시한(30초)보다 훨씬 빨리 풀려야 한다.
         var released = System.Diagnostics.Stopwatch.StartNew();
@@ -37,7 +37,7 @@ public sealed class HostedRoomReleaseTests
             await Task.Delay(50, fixture.Stop);
         }
         // 이미 쓴 키는 다시 방장 권한을 얻지 못한다.
-        Assert.False(await HostedRoomRelease.ReleaseAsync(fixture.Origin, roomId, hostKey, fixture.Stop, socketFactory: fixture.Socket));
+        Assert.False(await HostedRoomRelease.ReleaseAsync(fixture.Origin, roomId, hostKey, fixture.Stop, HostedRoomRelease.DefaultTimeoutSeconds, fixture.Socket));
     }
 
     [Fact]
