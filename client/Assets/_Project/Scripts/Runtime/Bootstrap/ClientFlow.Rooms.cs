@@ -159,7 +159,9 @@ namespace ElementalLegion.Client.Bootstrap
                 {
                     // 방 서버가 준비되지 못하면 같은 계정의 재시도가 alreadyInRoom으로 막히지 않게 예약을 바로 닫는다.
                     ReportRoomProgress("방 예약을 정리하는 중…");
-                    await online.ReleaseHosted(hosted.Room, hosted.LaunchInput);
+                    // 정리는 최선의 노력이다. 정리 중 오류가 사용자에게 보일 원래 실패를 덮지 않게 여기서 끝낸다.
+                    try { await online.ReleaseHosted(hosted.Room, hosted.LaunchInput); }
+                    catch (Exception cleanup) { Debug.LogWarning("방 예약 정리 중 오류: " + cleanup.GetType().Name); }
                     throw;
                 }
                 try

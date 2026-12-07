@@ -26,8 +26,13 @@ namespace ElementalLegion.Shared.Net
         /// 중계가 준비 응답을 보냈으면 true다. 이미 방 서버가 키를 사용했거나 예약이 끝났으면 false이며,
         /// 이때는 방 서버 프로세스 종료로 중계가 방을 정리한다. 키는 로그·예외 메시지에 남기지 않는다.
         /// </summary>
-        public static async Task<bool> ReleaseAsync(Uri serviceOrigin, string roomId, string hostKey, CancellationToken stop,
-            double timeoutSeconds = DefaultTimeoutSeconds, Func<ClientWebSocket> socketFactory = null)
+        public static Task<bool> ReleaseAsync(Uri serviceOrigin, string roomId, string hostKey, CancellationToken stop,
+            double timeoutSeconds = DefaultTimeoutSeconds)
+            => ReleaseAsync(serviceOrigin, roomId, hostKey, stop, timeoutSeconds, null);
+
+        /// <summary>테스트가 자체 서명 인증서를 신뢰하는 소켓을 넣을 때만 쓴다. 게임 코드는 기본 소켓을 쓴다.</summary>
+        internal static async Task<bool> ReleaseAsync(Uri serviceOrigin, string roomId, string hostKey, CancellationToken stop,
+            double timeoutSeconds, Func<ClientWebSocket> socketFactory)
         {
             if (serviceOrigin == null || !serviceOrigin.IsAbsoluteUri || serviceOrigin.Scheme != Uri.UriSchemeHttps ||
                 serviceOrigin.UserInfo.Length != 0 || serviceOrigin.Query.Length != 0 || serviceOrigin.Fragment.Length != 0)

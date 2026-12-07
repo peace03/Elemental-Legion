@@ -29,8 +29,20 @@ namespace ElementalLegion.Client.Editor
         private static readonly SemaphoreSlim BuildGate = new SemaphoreSlim(1, 1);
         private static readonly object ActiveGate = new object();
         private static readonly string RepositoryRootPath;
-        private static Process activeBuild;
+        private static ActiveBuild activeBuild;
+        /// <summary>출력 처리기가 마지막 줄을 받을 때까지 기다리는 최대 시간이다. 손자 프로세스가 파이프를 잡아도 멈추지 않게 한다.</summary>
+        private static readonly TimeSpan OutputDrainTimeout = TimeSpan.FromSeconds(10);
         private static bool overrideNoticeShown;
+
+        /// <summary>실행 중인 빌드와 Editor가 직접 중단했는지 여부다. 중단한 빌드는 실패가 아니라 취소로 처리한다.</summary>
+        private sealed class ActiveBuild
+        {
+            internal ActiveBuild(Process process) => Process = process;
+            internal Process Process { get; }
+            private int stopped;
+            internal bool StoppedByEditor => Volatile.Read(ref stopped) == 1;
+            internal void MarkStopped() => Interlocked.Exchange(ref stopped, 1);
+        }
 
         /// <summary>방 서버 선택 결과의 출처다.</summary>
         internal enum TargetKind { TestRelay, Override, AutoBuild }
@@ -121,8 +133,26 @@ namespace ElementalLegion.Client.Editor
             try
             {
                 progress?.Invoke("방 서버가 최신인지 확인하는 중…");
-                // 빌드 전에 지문을 잡아야 빌드 중 바뀐 소스를 다음 확인에서 다시 빌드한다.
-                string fingerprint = await Task.Run(() => RoomServerFreshness.Fingerprint(repositoryRoot), stop).ConfigureAwait(false);
+                DotnetSdkLocator.Selection sdk;
+                string fingerprint;
+                try
+                {
+                    // 실제로 빌드할 SDK 버전도 지문에 넣어 SDK가 바뀌면 다시 빌드한다.
+                    sdk = DotnetSdkLocator.Locate(repositoryRoot);
+                    // 빌드 전에 지문을 잡아야 빌드 중 바뀐 소스를 다음 확인에서 다시 빌드한다.
+                    fingerprint = await Task.Run(() => RoomServerFreshness.Fingerprint(repositoryRoot, sdk.Version), stop).ConfigureAwait(false);
+                }
+                catch (Exception error) when (!allowBuild &&
+                    (error is InvalidOperationException || error is IOException || error is UnauthorizedAccessException))
+                {
+                    // 방 찾기 입장은 확인 실패로 막지 않고 승계 후보에서만 빠진다.
+                    Debug.Log("Editor 방 서버의 최신 여부를 확인하지 못해 이번 방에서는 승계 후보가 되지 않습니다: " + error.GetType().Name);
+                    return null;
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                {
+                    throw new InvalidOperationException("방 서버 소스를 읽지 못해 최신 여부를 확인할 수 없습니다. 파일 잠금과 권한을 확인하세요.");
+                }
                 string stamp = StampPath(repositoryRoot);
                 if (RoomServerFreshness.IsFresh(stamp, executable, fingerprint)) return executable;
                 if (!allowBuild)
@@ -130,12 +160,16 @@ namespace ElementalLegion.Client.Editor
                     Debug.Log("Editor 방 서버가 최신이 아니라 이번 방에서는 승계 후보가 되지 않습니다. 방 만들기를 하면 자동으로 빌드합니다.");
                     return null;
                 }
-                DotnetSdkLocator.Selection sdk = DotnetSdkLocator.Locate(repositoryRoot);
                 if (sdk.Fallback)
                     Debug.Log($"global.json의 .NET SDK가 이 PC에 없어 설치된 SDK {sdk.Version}로 방 서버를 빌드합니다. global.json은 바꾸지 않습니다.");
                 await RunBuild(repositoryRoot, sdk, progress, stop).ConfigureAwait(false);
                 if (!File.Exists(executable)) throw new InvalidOperationException("방 서버를 빌드했지만 실행 파일을 찾지 못했습니다.");
-                RoomServerFreshness.WriteStamp(stamp, executable, fingerprint);
+                try { RoomServerFreshness.WriteStamp(stamp, executable, fingerprint); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                {
+                    // 빌드는 성공했으므로 방 만들기는 계속한다. 다음 확인에서 증분 빌드로 기록을 다시 쓴다.
+                    Debug.LogWarning("방 서버 빌드 기록을 저장하지 못했습니다: " + error.GetType().Name);
+                }
                 return executable;
             }
             finally { BuildGate.Release(); }
@@ -170,7 +204,8 @@ namespace ElementalLegion.Client.Editor
             stop.ThrowIfCancellationRequested();
             try { process.Start(); }
             catch (Win32Exception) { throw new InvalidOperationException("dotnet을 실행하지 못해 방 서버를 빌드할 수 없습니다."); }
-            lock (ActiveGate) activeBuild = process;
+            var build = new ActiveBuild(process);
+            lock (ActiveGate) activeBuild = build;
             try
             {
                 process.BeginOutputReadLine();
@@ -178,6 +213,7 @@ namespace ElementalLegion.Client.Editor
                 var elapsed = Stopwatch.StartNew();
                 while (!exited.Task.IsCompleted)
                 {
+                    ThrowIfStoppedByEditor(build);
                     progress?.Invoke($"방 서버를 최신 소스로 빌드하는 중… {elapsed.Elapsed.TotalSeconds:0}초 (처음 빌드는 1분 넘게 걸릴 수 있습니다)");
                     if (stop.IsCancellationRequested)
                     {
@@ -192,15 +228,18 @@ namespace ElementalLegion.Client.Editor
                     }
                     await Task.WhenAny(exited.Task, Task.Delay(500)).ConfigureAwait(false);
                 }
-                // 비동기 출력 처리기가 마지막 줄까지 받도록 기다린다. 이미 종료했으므로 바로 끝난다.
-                await Task.Run(() => process.WaitForExit()).ConfigureAwait(false);
+                // 비동기 출력 처리기가 마지막 줄까지 받도록 기다린다. 파이프를 물려받은 자식이 남아도 시한 뒤 진행한다.
+                Task drained = Task.Run(() => process.WaitForExit());
+                if (await Task.WhenAny(drained, Task.Delay(OutputDrainTimeout)).ConfigureAwait(false) != drained)
+                    Record("(빌드 출력의 마지막 부분을 기다리지 않고 진행합니다.)");
+                ThrowIfStoppedByEditor(build);
                 if (process.ExitCode == 0) return;
                 LogTail($"방 서버 빌드 실패 (종료 코드 {process.ExitCode})", tail);
                 throw new InvalidOperationException(FailureMessage(Snapshot(tail)));
             }
             finally
             {
-                lock (ActiveGate) if (activeBuild == process) activeBuild = null;
+                lock (ActiveGate) if (activeBuild == build) activeBuild = null;
             }
         }
 
@@ -247,9 +286,17 @@ namespace ElementalLegion.Client.Editor
         /// <summary>Play 종료·스크립트 다시 로드·Editor 종료 때 남은 빌드 프로세스를 정리한다.</summary>
         private static void StopActiveBuild()
         {
-            Process process;
-            lock (ActiveGate) process = activeBuild;
-            if (process != null) KillTree(process);
+            ActiveBuild build;
+            lock (ActiveGate) build = activeBuild;
+            if (build == null) return;
+            build.MarkStopped();
+            KillTree(build.Process);
+        }
+
+        /// <summary>Editor가 직접 중단한 빌드는 종료 코드와 무관하게 실패 기록 없이 취소로 끝낸다.</summary>
+        private static void ThrowIfStoppedByEditor(ActiveBuild build)
+        {
+            if (build.StoppedByEditor) throw new OperationCanceledException("Play 종료 또는 스크립트 다시 로드로 방 서버 빌드를 중단했습니다.");
         }
 
         /// <summary>dotnet build가 띄운 컴파일러 자식까지 종료한다.</summary>

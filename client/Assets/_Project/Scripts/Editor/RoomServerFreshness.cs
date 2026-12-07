@@ -21,13 +21,24 @@ namespace ElementalLegion.Client.Editor
             "server/Server", "server/Shared.Build", "shared/Runtime", "shared/Data"
         };
 
-        /// <summary>모든 서버 프로젝트에 적용되는 빌드 설정 파일이다.</summary>
-        internal static readonly string[] InputFiles = { "server/Directory.Build.props", "global.json" };
-
-        /// <summary>입력 파일의 상대 경로·크기·수정 시각을 정렬해 해시한다. 파일 추가·삭제·수정이 모두 바뀐 지문이 된다.</summary>
-        internal static string Fingerprint(string repositoryRoot)
+        /// <summary>
+        /// MSBuild·NuGet이 서버 프로젝트에서 위쪽 폴더로 찾아 적용하는 설정 파일이다. 지금 없는 파일도 생기면 감지한다.
+        /// Windows 파일 시스템은 대소문자를 구분하지 않으므로 nuget.config도 같은 항목으로 감지된다.
+        /// </summary>
+        internal static readonly string[] InputFiles =
         {
-            var entries = new List<string>();
+            "global.json",
+            "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "NuGet.config",
+            "server/Directory.Build.props", "server/Directory.Build.targets", "server/Directory.Packages.props", "server/NuGet.config"
+        };
+
+        /// <summary>
+        /// 입력 파일의 상대 경로·크기·수정 시각과 빌드에 쓸 SDK 버전을 정렬해 해시한다.
+        /// 파일 추가·삭제·수정과 SDK 교체가 모두 다른 지문이 된다.
+        /// </summary>
+        internal static string Fingerprint(string repositoryRoot, string sdkVersion)
+        {
+            var entries = new List<string> { "sdk|" + (sdkVersion ?? "") };
             foreach (string directory in InputDirectories)
             {
                 string root = Path.Combine(repositoryRoot, directory);

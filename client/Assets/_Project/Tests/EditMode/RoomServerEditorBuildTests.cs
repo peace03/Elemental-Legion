@@ -15,6 +15,7 @@ namespace ElementalLegion.Client.Tests
     /// <summary>Editor 방 서버 자동 빌드의 신선도 판정·후보 선택·SDK 선택·Player 제외를 확인한다.</summary>
     public sealed class RoomServerEditorBuildTests
     {
+        private const string Sdk = "10.0.302";
         private string repository;
 
         [SetUp]
@@ -43,7 +44,7 @@ namespace ElementalLegion.Client.Tests
         {
             string exe = RoomServerEditorBuild.AutoBuildExecutable(repository);
             string stamp = RoomServerEditorBuild.StampPath(repository);
-            string fingerprint = RoomServerFreshness.Fingerprint(repository);
+            string fingerprint = RoomServerFreshness.Fingerprint(repository, Sdk);
             Assert.IsFalse(RoomServerFreshness.IsFresh(stamp, exe, fingerprint), "빌드 기록이 없는 기존 실행 파일은 다시 빌드한다.");
 
             RoomServerFreshness.WriteStamp(stamp, exe, fingerprint);
@@ -59,7 +60,7 @@ namespace ElementalLegion.Client.Tests
             // 증분 빌드는 실행 파일을 다시 쓰지 않아 소스보다 오래된 시각이 남을 수 있다. 이 경우 매번 다시 빌드하면 안 된다.
             DateTime old = DateTime.UtcNow.AddDays(-10);
             File.SetLastWriteTimeUtc(exe, old);
-            RoomServerFreshness.WriteStamp(RoomServerEditorBuild.StampPath(repository), exe, RoomServerFreshness.Fingerprint(repository));
+            RoomServerFreshness.WriteStamp(RoomServerEditorBuild.StampPath(repository), exe, RoomServerFreshness.Fingerprint(repository, Sdk));
             Assert.IsTrue(IsFresh());
             Assert.IsTrue(IsFresh(), "입력이 그대로면 반복 확인도 최신이다.");
         }
@@ -77,6 +78,41 @@ namespace ElementalLegion.Client.Tests
             string path = Path.Combine(repository, input);
             File.AppendAllText(path, " ");
             Assert.IsFalse(IsFresh(), input);
+        }
+
+        [TestCase("NuGet.config")]
+        [TestCase("server/NuGet.config")]
+        [TestCase("Directory.Packages.props")]
+        [TestCase("server/Directory.Packages.props")]
+        [TestCase("Directory.Build.targets")]
+        public void AddingAPackageOrBuildConfigurationRequiresARebuild(string input)
+        {
+            Stamp();
+            Write(input, "<configuration />");
+            Assert.IsFalse(IsFresh(), input);
+        }
+
+        [Test]
+        public void ChangingTheBuildSdkRequiresARebuild()
+        {
+            string exe = Stamp();
+            string stamp = RoomServerEditorBuild.StampPath(repository);
+            Assert.IsTrue(RoomServerFreshness.IsFresh(stamp, exe, RoomServerFreshness.Fingerprint(repository, Sdk)));
+            Assert.IsFalse(RoomServerFreshness.IsFresh(stamp, exe, RoomServerFreshness.Fingerprint(repository, "10.0.401")));
+        }
+
+        [Test]
+        public void UnverifiableServerSkipsMigrationCandidacyButFailsRoomCreation()
+        {
+            // SDK 버전을 읽을 수 없으면 방 찾기 입장은 승계 후보에서만 빠지고, 방 만들기는 안내와 함께 실패한다.
+            File.WriteAllText(Path.Combine(repository, "global.json"), "{\"sdk\":{\"version\":\"broken\"}}");
+            Task<string> standby = RoomServerEditorBuild.Prepare(repository, false, null, false, null, CancellationToken.None);
+            Assert.IsTrue(standby.IsCompleted);
+            Assert.AreEqual(TaskStatus.RanToCompletion, standby.Status);
+            Assert.IsNull(standby.Result);
+            Task<string> create = RoomServerEditorBuild.Prepare(repository, false, null, true, null, CancellationToken.None);
+            Assert.IsTrue(create.IsFaulted);
+            Assert.IsInstanceOf<InvalidOperationException>(create.Exception.InnerException);
         }
 
         [Test]
@@ -240,12 +276,12 @@ namespace ElementalLegion.Client.Tests
         private string Stamp()
         {
             string exe = RoomServerEditorBuild.AutoBuildExecutable(repository);
-            RoomServerFreshness.WriteStamp(RoomServerEditorBuild.StampPath(repository), exe, RoomServerFreshness.Fingerprint(repository));
+            RoomServerFreshness.WriteStamp(RoomServerEditorBuild.StampPath(repository), exe, RoomServerFreshness.Fingerprint(repository, Sdk));
             return exe;
         }
 
         private bool IsFresh() => RoomServerFreshness.IsFresh(RoomServerEditorBuild.StampPath(repository),
-            RoomServerEditorBuild.AutoBuildExecutable(repository), RoomServerFreshness.Fingerprint(repository));
+            RoomServerEditorBuild.AutoBuildExecutable(repository), RoomServerFreshness.Fingerprint(repository, Sdk));
 
         private string Write(string relative, string content)
         {
