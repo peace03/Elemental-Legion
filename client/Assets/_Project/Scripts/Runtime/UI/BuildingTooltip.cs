@@ -55,6 +55,12 @@ namespace ElementalLegion.Client.UI
 
         internal RectTransform Window => root;
 
+        /// <summary>화면에 고정해 연 내 원시핵 카드의 업그레이드 버튼이다. 그런 카드가 없으면 null이다.</summary>
+        internal RectTransform BaseUpgradeButton =>
+            actions[0] != null && root.gameObject.activeInHierarchy && lastOwned && lastPinned && lastKind == BuildingKind.Base &&
+            (projection == null || projection.blocksRaycasts) && actions[0].gameObject.activeSelf
+                ? (RectTransform)actions[0].transform : null;
+
         internal BuildingTooltip(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] elements)
         {
             this.parent = parent;

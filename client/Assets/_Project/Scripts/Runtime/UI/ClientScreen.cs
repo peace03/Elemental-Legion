@@ -211,11 +211,12 @@ namespace ElementalLegion.Client.UI
             ui.Button(panel, "종료하기", 28, 273, 374, 50, () => Confirmation("전장을 떠날까요?", title, quit));
         }
 
-        internal void BuildResult(bool victory, Action restart, JourneyResultView journey = default)
+        /// <param name="backCaption">전장 결과 화면의 돌아가기 버튼 문구. 생략하면 방 목록 문구를 쓴다.</param>
+        internal void BuildResult(bool victory, Action restart, JourneyResultView journey = default, string backCaption = null)
         {
             if (celestialMenu)
             {
-                BuildCelestialResult(victory, restart, journey);
+                BuildCelestialResult(victory, restart, journey, backCaption ?? "방 목록으로");
                 return;
             }
             bool hasJourney = journey.Id > 0;

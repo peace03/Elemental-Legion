@@ -22,7 +22,7 @@ namespace ElementalLegion.Client.UI
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(cancel.gameObject);
         }
 
-        private void BuildCelestialResult(bool victory, Action restart, JourneyResultView journey)
+        private void BuildCelestialResult(bool victory, Action restart, JourneyResultView journey, string backCaption)
         {
             MenuUiArt.ApplyBackdrop(backdropArt, victory ? "Nebula" : "Defeat");
             if (victory)
@@ -49,7 +49,7 @@ namespace ElementalLegion.Client.UI
                 .alignment = TextAlignmentOptions.Center;
             if (journey.Id > 0)
                 ui.Button(card, "여정 기록", 118, 292, 166, 40, () => OpenResultJourney(journey));
-            var back = ui.Button(card, "방 목록으로", 56, 362, 290, 54, restart, true, "play_again_confirmed");
+            var back = ui.Button(card, backCaption, 56, 362, 290, 54, restart, true, "play_again_confirmed");
             MenuUiArt.Style(back, primary: true);
             first = back;
         }

@@ -179,6 +179,100 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void CoreUpgradeIsGuidedFromTheBaseBuildingToItsCardButton()
+        {
+            connection = StartTutorial();
+            while (connection.Tutorial.Stage < TutorialStages.Growth) Assert.That(connection.SkipTutorialStage(), Is.True);
+            Assert.That(Pump(() => connection.Gameplay.State.CoreBalance >= rules.UpgradeCost(2)), Is.True, "업그레이드 비용 보충");
+            GameplayFrame frame = connection.Gameplay.State;
+            hud.Apply(frame);
+            BuildingView core = default;
+            foreach (BuildingView building in frame.Buildings)
+                if (building.Kind == BuildingKind.Base && building.OwnerId == frame.PlayerId) core = building;
+            Assert.That(core.Id, Is.Not.Zero, "내 원시핵 관측");
+            guide.Tick(visible: true, blocked: false);
+            StringAssert.Contains("원시핵 클릭", guide.Objective(0));
+            StringAssert.DoesNotContain("건설 창", guide.Objective(0));
+
+            var camera = (LegionCamera)Field("legionCamera");
+            var visuals = root.GetComponent<ElementalVisuals>();
+            // 원시핵이 화면에 없으면 먼저 본진 보기 버튼을 가리킨다.
+            var far = new System.Numerics.Vector2(core.Position.X + 200, core.Position.Y);
+            camera.SnapFollow(far, far);
+            Assert.That(hud.TutorialTarget(TutorialObjective.UpgradeBase),
+                Is.Not.Null.And.SameAs(hud.TutorialTarget(TutorialObjective.BaseFocus)), "화면 밖 원시핵");
+
+            // 화면에 있으면 원시핵 건물 자체를 감싼다.
+            camera.SnapFollow(core.Position, core.Position);
+            Canvas.ForceUpdateCanvases();
+            RectTransform marker = hud.TutorialTarget(TutorialObjective.UpgradeBase);
+            Assert.That(marker, Is.Not.Null);
+            Assert.That(marker.name, Is.EqualTo("Tutorial base marker"));
+            Vector2 onScreen = camera.View.WorldToScreenPoint(visuals.VisualBuildingBounds(core).center);
+            Assert.That(RectTransformUtility.RectangleContainsScreenPoint(marker, onScreen, null), Is.True, "표식이 원시핵 위에 있습니다.");
+            guide.Tick(visible: true, blocked: false);
+            Assert.That(guide.HighlightVisible, Is.True);
+
+            // 원시핵을 클릭하면 카드의 업그레이드 버튼으로 옮겨 가고, 그 버튼이 실제로 업그레이드한다.
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = onScreen });
+            InputSystem.Update();
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = onScreen }.WithButton(MouseButton.Left));
+            InputSystem.Update();
+            hud.TickBuildingPointer(true, false);
+            Assert.That(hud.CurrentPanel, Is.EqualTo(HudPanelKind.BuildingInfo), "원시핵 클릭으로 카드 열기");
+            RectTransform button = hud.TutorialTarget(TutorialObjective.UpgradeBase);
+            Assert.That(button, Is.Not.Null);
+            StringAssert.Contains("원시핵 Lv2 업그레이드", button.GetComponentInChildren<TMP_Text>().text);
+            button.GetComponent<Button>().onClick.Invoke();
+            Assert.That(Pump(() => Done(TutorialObjective.UpgradeBase)), Is.True, "카드 버튼 업그레이드");
+        }
+
+        [Test]
+        public void ShiftAndSiegeGuidanceExplainsTheActualRules()
+        {
+            connection = StartTutorial();
+            while (connection.Tutorial.Stage < TutorialStages.Growth) Assert.That(connection.SkipTutorialStage(), Is.True);
+            guide.Tick(visible: true, blocked: false);
+            StringAssert.Contains("자연 원소=응집로, 에너지 원소=점화로", guide.IntroText);
+            StringAssert.Contains("1기씩 동시에", guide.IntroText);
+            StringAssert.Contains("양성소가 1개면 그냥 클릭한 것과 같습니다", guide.IntroText);
+            Assert.That(guide.Describe(TutorialObjective.TrainEachForge), Is.EqualTo("Shift+원소 클릭: 응집로마다 1기씩 동시 주문"));
+
+            while (connection.Tutorial.Stage < TutorialStages.Siege) Assert.That(connection.SkipTutorialStage(), Is.True);
+            guide.Tick(visible: true, blocked: false);
+            int seconds = Mathf.RoundToInt(connection.WorldRules.SiegeWarningTicks / (float)connection.WorldRules.TickRate);
+            StringAssert.Contains($"처음 때리면 {seconds}초 동안 원시핵이 보호", guide.IntroText);
+            StringAssert.Contains($"{seconds}초 뒤부터 저절로 피해", guide.IntroText);
+            Assert.That(guide.Objective(0), Is.EqualTo($"○ 상대 원시핵 때리기 ({seconds}초 보호 시작)"));
+            Assert.That(guide.Objective(1), Is.EqualTo($"○ {seconds}초 뒤에도 계속 공격해 파괴"));
+        }
+
+        [TestCase(true, true, "메인으로", "Title")]
+        [TestCase(false, true, "방 목록으로", "Title")]
+        [TestCase(false, false, "방 목록으로", "ServerBrowser")]
+        public void ResultButtonCaptionAndDestinationFollowTheMode(bool tutorial, bool local, string caption, string destination)
+        {
+            ClientFlow flow = CreateFlow(out GameObject holder);
+            try
+            {
+                Set(flow, "tutorialSession", tutorial);
+                Set(flow, "singleplayerSession", local);
+                Set(flow, "rules", rules);
+                var open = (System.Collections.IEnumerator)Invoke(flow, "OpenDefeat");
+                while (open.MoveNext()) { }
+                var result = (ClientScreen)typeof(ClientFlow).GetField("defeat", Hidden).GetValue(flow);
+                Assert.That(result.GetComponentsInChildren<Button>(true).Count(button => button.name == caption), Is.EqualTo(1));
+                Assert.That(typeof(ClientFlow).GetProperty("ResultDestination", Hidden).GetValue(flow), Is.EqualTo(destination));
+            }
+            finally
+            {
+                foreach (GameObject leftover in SceneManager.GetActiveScene().GetRootGameObjects().Where(item => item.name == "Defeat"))
+                    Object.DestroyImmediate(leftover);
+                DestroyFlow(holder);
+            }
+        }
+
+        [Test]
         public void EscapeMenuReportsThroughTheFlow()
         {
             connection = StartTutorial();

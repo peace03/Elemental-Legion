@@ -279,6 +279,9 @@ namespace ElementalLegion.Client.Bootstrap
             RefreshInput();
         }
 
+        /// <summary>결과 화면의 돌아가기 목적지다. 로컬 전장(캠페인·튜토리얼)은 메인 메뉴, 온라인은 방 목록이다.</summary>
+        private string ResultDestination => singleplayerSession ? "Title" : "ServerBrowser";
+
         private IEnumerator OpenDefeat()
         {
             busy = true;
@@ -294,7 +297,8 @@ namespace ElementalLegion.Client.Bootstrap
             if (tutorialSession && game.Victorious) preferences.SaveTutorialCompleted();
             int resultElement = game.LastObservedMainElement >= 0 ? game.LastObservedMainElement : rules.StartingElements[element];
             defeat.ResultElement = rules.Elements[resultElement].Id;
-            defeat.BuildResult(game.Victorious, () => Navigate(singleplayerSession ? "Title" : "ServerBrowser"), game.FinalJourney);
+            defeat.BuildResult(game.Victorious, () => Navigate(ResultDestination), game.FinalJourney,
+                tutorialSession ? "메인으로" : null);
             if (game.BattlefieldAudioEnabled)
                 SetMenuMusic(varcoCatalog?.Find(game.Victorious ? "match_won" : "match_lost_or_eliminated"),
                     loop: false, gain: 1f);

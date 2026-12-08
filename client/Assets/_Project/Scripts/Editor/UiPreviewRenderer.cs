@@ -32,7 +32,7 @@ namespace ElementalLegion.Client.Editor
         public static readonly string[] Pages =
         {
             "Title", "Rooms", "RoomCreate", "Lobby", "SettingsAudio", "SettingsVideo", "SettingsAccessibility", "SettingsKeys",
-            "Dashboard", "Pause", "Defeat", "Hud", "Construction", "LobbyPartial", "ConstructionTooltip"
+            "Dashboard", "Pause", "Defeat", "Hud", "Construction", "LobbyPartial", "ConstructionTooltip", "TutorialResult"
         };
 
         public static readonly string[] UiControlsPages =
@@ -43,7 +43,8 @@ namespace ElementalLegion.Client.Editor
 
         public static readonly string[] UiControlsDetailPages =
         {
-            "TrainingEnergy", "DashboardJourney", "DashboardMatchups", "SettingsVideo", "SettingsAccessibility", "SettingsKeys", "Tutorial"
+            "TrainingEnergy", "DashboardJourney", "DashboardMatchups", "SettingsVideo", "SettingsAccessibility", "SettingsKeys", "Tutorial",
+            "TutorialBaseUpgrade", "TutorialBaseUpgradeCard", "TutorialSiege"
         };
 
         private static readonly string[] FacilityPages =
@@ -102,9 +103,12 @@ namespace ElementalLegion.Client.Editor
             foreach (var size in new[] { (1280, 720), (1920, 1080) })
             {
                 Result title = Capture("Title", size.Item1, size.Item2);
-                Result guide = CaptureUiControls("Tutorial", size.Item1, size.Item2);
-                Debug.Log($"[TutorialPreview] {title.image} outside={string.Join(",", title.outside)} missing={string.Join("", title.missingGlyphs)}");
-                Debug.Log($"[TutorialPreview] {guide.image} outside={string.Join(",", guide.outside)} missing={string.Join("", guide.missingGlyphs)}");
+                var results = new List<Result> { title };
+                foreach (string page in new[] { "Tutorial", "TutorialBaseUpgrade", "TutorialBaseUpgradeCard", "TutorialSiege" })
+                    results.Add(CaptureUiControls(page, size.Item1, size.Item2, mainSceneHud: true));
+                results.Add(Capture("TutorialResult", size.Item1, size.Item2));
+                foreach (Result result in results)
+                    Debug.Log($"[TutorialPreview] {result.image} outside={string.Join(",", result.outside)} missing={string.Join("", result.missingGlyphs)}");
             }
         }
 
@@ -296,6 +300,7 @@ namespace ElementalLegion.Client.Editor
                             screen.Observe(Frame(rules, out replica, out _), rules, names); break;
                         case "Pause": screen.BuildPause(Nothing, Nothing, Nothing, Nothing); break;
                         case "Defeat": screen.BuildResult(false, Nothing); break;
+                        case "TutorialResult": screen.BuildResult(true, Nothing, default, "메인으로"); break;
                     }
                     screen.Scale(percent);
                 }
@@ -340,7 +345,12 @@ namespace ElementalLegion.Client.Editor
                 }
                 Canvas.ForceUpdateCanvases();
                 if (hud != null) hud.ApplyPreferences(new ControlBindings(), percent);
-                if (uiControls && page == "Tutorial") TickTutorialPreview();
+                if (uiControls && page.StartsWith("Tutorial", StringComparison.Ordinal))
+                {
+                    if (page == "TutorialBaseUpgradeCard") OpenBaseCard(hud, visuals, battlefieldFrame);
+                    TickTutorialPreview();
+                    foreach (Transform child in root.GetComponentsInChildren<Transform>(true)) child.gameObject.layer = 31;
+                }
                 if (uiControls && (FacilityPages.Contains(page) || page == "ElementInfo"))
                 {
                     BuildingTooltip shown = ShowBattlefieldCard(page, hud, skin, battlefieldFrame, rules, names, out BuildingView selected);
@@ -493,8 +503,29 @@ namespace ElementalLegion.Client.Editor
         private static ClientConnection tutorialPreviewConnection;
         private static TutorialGuide tutorialPreviewGuide;
 
-        /// <summary>튜토리얼 안내 카드를 실제 로컬 튜토리얼 연결로 띄운다. 강조 테두리가 보이도록 미니맵 단계로 넘긴다.</summary>
-        private static void ShowTutorialPreview(GameObject root, CombatHud hud, ObservatoryUi skin, GameDataDocument document)
+        /// <summary>전장의 원시핵을 클릭한 것처럼 고정 카드를 연다. 카드는 건설 패널이 소유한 비공개 객체다.</summary>
+        private static void OpenBaseCard(CombatHud hud, ElementalVisuals visuals, GameplayFrame frame)
+        {
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            object construction = typeof(CombatHud).GetField("construction", hidden).GetValue(hud);
+            object cards = construction.GetType().GetField("worldInfo", hidden).GetValue(construction);
+            foreach (BuildingView building in frame.Buildings)
+            {
+                if (building.Kind != BuildingKind.Base || building.OwnerId != frame.PlayerId) continue;
+                cards.GetType().GetMethod("ShowClickedBuilding", hidden).Invoke(cards, new object[] { visuals, frame, Vector2.zero, building });
+                if (cards.GetType().GetField("flare", hidden).GetValue(cards) is SolarFlareWindowEffect flare && flare != null)
+                    flare.CompleteOpening();
+                Canvas.ForceUpdateCanvases();
+                return;
+            }
+            throw new InvalidOperationException("튜토리얼 원시핵 카드를 검증할 관측이 없습니다.");
+        }
+
+        /// <summary>
+        /// 튜토리얼 안내 카드를 실제 로컬 튜토리얼 연결로 띄운다. 강조 테두리가 보이도록 미니맵 단계로 넘기고,
+        /// 원시핵 업그레이드·공성 화면은 해당 단계까지 건너뛴다.
+        /// </summary>
+        private static void ShowTutorialPreview(string page, GameObject root, CombatHud hud, ObservatoryUi skin, GameDataDocument document)
         {
             DisposeTutorialPreview();
             var rules = new GameRules(document);
@@ -503,8 +534,16 @@ namespace ElementalLegion.Client.Editor
             tutorialPreviewConnection.Poll();
             tutorialPreviewGuide = new TutorialGuide(root.transform, skin, hud);
             tutorialPreviewGuide.Bind(tutorialPreviewConnection, new ControlBindings());
-            tutorialPreviewConnection.SkipTutorialStage();
-            tutorialPreviewConnection.ReportTutorialAction(TutorialObjective.Zoom);
+            if (page == "Tutorial")
+            {
+                tutorialPreviewConnection.SkipTutorialStage();
+                tutorialPreviewConnection.ReportTutorialAction(TutorialObjective.Zoom);
+            }
+            else
+            {
+                int stage = page == "TutorialSiege" ? TutorialStages.Siege : TutorialStages.Growth;
+                while (tutorialPreviewConnection.Tutorial.Stage < stage && tutorialPreviewConnection.SkipTutorialStage()) { }
+            }
             tutorialPreviewConnection.Poll();
             TickTutorialPreview();
         }
@@ -598,7 +637,10 @@ namespace ElementalLegion.Client.Editor
                     screen.Scale(percent);
                     break;
                 case "Tutorial":
-                    ShowTutorialPreview(root, hud, skin, document);
+                case "TutorialBaseUpgrade":
+                case "TutorialBaseUpgradeCard":
+                case "TutorialSiege":
+                    ShowTutorialPreview(page, root, hud, skin, document);
                     break;
                 case "SettingsAudio":
                 case "SettingsVideo":
