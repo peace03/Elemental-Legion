@@ -193,6 +193,8 @@ namespace ElementalLegion.Client.UI
         internal HudPanelKind Kind => target.Id == 0 ? HudPanelKind.None : target.Kind == ObservedEntityKind.Building
             ? HudPanelKind.BuildingInfo : HudPanelKind.ElementInfo;
 
+        internal RectTransform BaseUpgradeButton => buildings.BaseUpgradeButton;
+
         internal WorldInfoCards(ObservatoryUi ui, RectTransform parent, GameRules rules, string[] names,
             System.Action upgradeBase = null, System.Action<int, FacilityUpgradeBranch, byte> upgradeFacility = null,
             SolarFlareWindowEffect flarePrefab = null, System.Action<int> demolishFacility = null,

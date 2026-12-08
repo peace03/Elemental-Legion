@@ -55,6 +55,7 @@ namespace ElementalLegion.Client.UI
         internal bool IsOpen => panel.gameObject.activeSelf;
         internal RectTransform Window => panel;
         internal HudPanelKind WorldInfoKind => worldInfo.Kind;
+        internal RectTransform BaseUpgradeButton => worldInfo.BaseUpgradeButton;
 
         internal void ConfigureWorld(GameRules worldRules)
         {

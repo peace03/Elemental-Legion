@@ -610,30 +610,8 @@ namespace ElementalLegion.Client.Legion
             // 자기권과 일반 시설이 겹칠 때는 안쪽 시설의 설명을 우선한다.
             bool dome = building.Kind == BuildingKind.Dome;
             if (dome && nearest < float.PositiveInfinity && selectedKind != BuildingKind.Dome) return false;
-            float radius = building.Radius;
-            float upper, lower;
-            Vector3 pivot = new Vector3(building.Position.X, 0, building.Position.Y);
-            if (UseSpaceFacilities)
-            {
-                radius = SpaceFacilityVisualRadius(building.Kind, radius);
-                pivot.y = SpaceFacilityVisualY(pivot.x, pivot.z, Now);
-                SpaceFacilityVerticalExtents(building.Kind, radius, out upper, out lower);
-            }
-            else
-            {
-                pivot.y = GroundHeight(pivot.x, pivot.z) + .08f;
-                upper = GroundFacilityTop(building);
-                lower = 0;
-            }
             // 광선을 모델 좌표로 옮기면 기울어진 시설도 원래 반경과 높이의 원기둥으로 검사할 수 있다.
-            QuantumTransform warp = FacilityEvacuationWarp(building);
-            if (warp.Active)
-            {
-                pivot = warp.TransformPoint(pivot);
-                radius *= warp.Scale;
-                upper *= warp.Scale;
-                lower *= warp.Scale;
-            }
+            QuantumTransform warp = FacilityPickVolume(building, out Vector3 pivot, out float radius, out float upper, out float lower);
             Quaternion inverse = Quaternion.Inverse(warp.TransformRotation(FacilityRotation(building.Kind)));
             Vector3 origin = inverse * (ray.origin - pivot);
             Vector3 direction = inverse * ray.direction;
@@ -654,6 +632,42 @@ namespace ElementalLegion.Client.Legion
                 closest >= nearest && (dome || selectedKind != BuildingKind.Dome)) return false;
             nearest = closest;
             return true;
+        }
+
+        /// <summary>시설을 클릭할 수 있는 원기둥(반경과 위·아래 높이)이다. 철수 연출 중이면 옮겨진 값을 준다.</summary>
+        private QuantumTransform FacilityPickVolume(BuildingView building, out Vector3 pivot, out float radius,
+            out float upper, out float lower)
+        {
+            radius = building.Radius;
+            pivot = new Vector3(building.Position.X, 0, building.Position.Y);
+            if (UseSpaceFacilities)
+            {
+                radius = SpaceFacilityVisualRadius(building.Kind, radius);
+                pivot.y = SpaceFacilityVisualY(pivot.x, pivot.z, Now);
+                SpaceFacilityVerticalExtents(building.Kind, radius, out upper, out lower);
+            }
+            else
+            {
+                pivot.y = GroundHeight(pivot.x, pivot.z) + .08f;
+                upper = GroundFacilityTop(building);
+                lower = 0;
+            }
+            QuantumTransform warp = FacilityEvacuationWarp(building);
+            if (warp.Active)
+            {
+                pivot = warp.TransformPoint(pivot);
+                radius *= warp.Scale;
+                upper *= warp.Scale;
+                lower *= warp.Scale;
+            }
+            return warp;
+        }
+
+        /// <summary>클릭 범위를 감싸는 월드 상자다. 화면 강조 위치를 정할 때 쓴다.</summary>
+        internal Bounds VisualBuildingBounds(BuildingView building)
+        {
+            FacilityPickVolume(building, out Vector3 pivot, out float radius, out float upper, out float lower);
+            return new Bounds(pivot + Vector3.up * ((upper - lower) * .5f), new Vector3(radius * 2, upper + lower, radius * 2));
         }
 
         /// <summary>이번 프레임에 그린 원소만 시각 범위로 찾는다.</summary>

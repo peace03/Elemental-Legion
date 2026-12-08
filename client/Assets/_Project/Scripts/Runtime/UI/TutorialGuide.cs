@@ -69,6 +69,8 @@ namespace ElementalLegion.Client.UI
 
         internal bool IsVisible => canvas.gameObject.activeSelf;
         internal string Heading => heading.text;
+        internal string IntroText => intro.text;
+        internal RectTransform Highlight => highlight;
         internal string Objective(int index) => lines[index].gameObject.activeSelf ? lines[index].text : null;
         internal bool HighlightVisible => highlight.gameObject.activeSelf;
         internal Button SkipButton => skip;
@@ -220,9 +222,9 @@ namespace ElementalLegion.Client.UI
             TutorialStages.Cores => "원소핵은 건설·강화·양성에 쓰는 자원입니다. 분대 앞에 원소핵이 놓였습니다.",
             TutorialStages.Combat => "내 원소가 이기는 중립이 나타났습니다. 처치하면 일정 확률로 내 편으로 전향합니다. 상성과 시너지는 메뉴의 원소 상성표와 원소 툴팁에서 볼 수 있습니다.",
             TutorialStages.Construction => "본진 주변에 시설을 짓습니다. 이번 단계에 필요한 원소핵은 튜토리얼이 채워 줍니다.",
-            TutorialStages.Growth => "원시핵을 강화하면 시설 강화와 더 많은 인구가 열립니다. 양성소에서 원소를 키웁시다.",
+            TutorialStages.Growth => "원시핵을 업그레이드하면 시설 강화와 더 많은 인구가 열립니다.\nShift+원소 클릭은 같은 종류의 완공된 양성소(자연 원소=응집로, 에너지 원소=점화로)마다 1기씩 동시에 주문합니다. 비용도 양성소 수만큼 듭니다. 양성소가 1개면 그냥 클릭한 것과 같습니다.",
             TutorialStages.Retreat => "위기에는 분대를 본진으로 귀환시키거나 기지 전체를 먼 곳으로 철수할 수 있습니다.",
-            TutorialStages.Siege => "상대 원시핵을 파괴하면 승리합니다. 야전 분대를 모두 보내 공격하세요.",
+            TutorialStages.Siege => $"야전 분대를 모두 보내 상대 원시핵을 파괴하면 승리합니다.\n처음 때리면 {SiegeWarningSeconds}초 동안 원시핵이 보호되어 체력이 줄지 않습니다. 고장이 아닙니다. 분대를 그대로 두면 {SiegeWarningSeconds}초 뒤부터 저절로 피해가 들어갑니다.",
             _ => ""
         };
 
@@ -249,15 +251,15 @@ namespace ElementalLegion.Client.UI
                 TutorialObjective.BuildCollector => $"{Key(ControlBindings.Construction)} 건설 창에서 포집기 짓기",
                 TutorialObjective.BuildForge => "응집로 하나 더 짓기",
                 TutorialObjective.Demolish => "지은 시설을 클릭해 철거",
-                TutorialObjective.UpgradeBase => $"{Key(ControlBindings.Construction)} 건설 창에서 원시핵 강화",
+                TutorialObjective.UpgradeBase => $"원시핵 클릭 → 업그레이드 버튼 ({Key(ControlBindings.BaseFocus)}: 본진 보기)",
                 TutorialObjective.UpgradeFacility => "완공 시설을 클릭해 시설 강화",
                 TutorialObjective.Train => $"{Key(ControlBindings.Training)} 양성 창에서 원소 양성",
-                TutorialObjective.TrainEachForge => "Shift를 누른 채 양성해 모든 응집로에 주문",
+                TutorialObjective.TrainEachForge => "Shift+원소 클릭: 응집로마다 1기씩 동시 주문",
                 TutorialObjective.Recall => $"{Key(ControlBindings.Squad1)}로 분대를 고른 뒤 {Key(ControlBindings.Recall)} 키로 귀환(피격 시 취소)",
                 TutorialObjective.Evacuate => $"{Key(ControlBindings.Evacuation)} 키로 기지 철수",
                 TutorialObjective.Menu => $"{Key(ControlBindings.Menu)} 키로 메뉴 열기",
-                TutorialObjective.SiegeWarning => $"상대 원시핵 공격: {SiegeWarningSeconds}초 공성 예고 시작",
-                TutorialObjective.DestroyBase => "예고가 끝난 뒤 원시핵 파괴",
+                TutorialObjective.SiegeWarning => $"상대 원시핵 때리기 ({SiegeWarningSeconds}초 보호 시작)",
+                TutorialObjective.DestroyBase => $"{SiegeWarningSeconds}초 뒤에도 계속 공격해 파괴",
                 _ => objective.ToString()
             };
         }
