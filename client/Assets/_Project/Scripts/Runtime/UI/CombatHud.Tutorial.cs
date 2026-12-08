@@ -21,7 +21,10 @@ namespace ElementalLegion.Client.UI
                     return BaseFocusRect();
                 case TutorialObjective.UpgradeBase:
                     // 원시핵 카드가 열려 있으면 업그레이드 버튼, 아니면 전장의 원시핵, 화면 밖이면 본진 보기 버튼이다.
-                    return construction?.BaseUpgradeButton ?? OwnBaseMarker() ?? BaseFocusRect();
+                    RectTransform upgrade = construction?.BaseUpgradeButton;
+                    if (upgrade == null) return OwnBaseMarker() ?? BaseFocusRect();
+                    // 서버 응답 대기로 버튼이 잠긴 동안은 카드의 진행 문구가 안내하므로 강조하지 않는다.
+                    return upgrade.GetComponent<Button>().IsInteractable() ? upgrade : null;
                 case TutorialObjective.SelectFieldSquad:
                 case TutorialObjective.SelectGarrison:
                 case TutorialObjective.SelectAllField:

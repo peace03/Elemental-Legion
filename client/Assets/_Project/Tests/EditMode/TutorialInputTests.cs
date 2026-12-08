@@ -228,6 +228,88 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void ClosingTheCoreCardReturnsTheHighlightToTheBase()
+        {
+            RectTransform button = OpenCoreCard(out Vector2 core);
+            button.parent.GetComponentsInChildren<Button>().Single(item => item.name == "×").onClick.Invoke();
+            Assert.That(button.gameObject.activeInHierarchy, Is.False);
+            RectTransform target = hud.TutorialTarget(TutorialObjective.UpgradeBase);
+            Assert.That(target, Is.Not.Null);
+            Assert.That(target.name, Is.EqualTo("Tutorial base marker"), "닫힌 카드의 버튼을 계속 가리킵니다.");
+
+            // 빈 곳을 거쳐 원시핵을 다시 클릭하면 같은 버튼을 다시 가리킨다.
+            PointAt(new Vector2(2, 2), pressed: false);
+            PointAt(core, pressed: true);
+            Assert.That(hud.TutorialTarget(TutorialObjective.UpgradeBase), Is.SameAs(button));
+        }
+
+        [Test]
+        public void CoreShortageKeepsTheUpgradeButtonClickableWithAReason()
+        {
+            // 튜토리얼 세션은 핵을 채워 주므로 부족한 관측은 직접 만든다.
+            RectTransform button = OpenCoreCard(out Vector2 core);
+            GameplayFrame frame = connection.Gameplay.State;
+            typeof(GameplayFrame).GetProperty(nameof(GameplayFrame.CoreBalance)).SetValue(frame, 0L);
+            hud.Apply(frame);
+            PointAt(core, pressed: false);
+            Assert.That(hud.TutorialTarget(TutorialObjective.UpgradeBase), Is.SameAs(button));
+            Assert.That(button.GetComponent<Button>().IsInteractable(), Is.True);
+            StringAssert.Contains($"핵 {rules.UpgradeCost(2)}개 부족", button.GetComponentInChildren<TMP_Text>().text);
+        }
+
+        [Test]
+        public void DisabledUpgradeButtonIsNotHighlightedWhileAwaitingTheServer()
+        {
+            RectTransform button = OpenCoreCard(out Vector2 core);
+            hud.ConstructionResult("업그레이드 명령 확인 중…", pending: true);
+            PointAt(core, pressed: false);
+            Assert.That(button.gameObject.activeInHierarchy, Is.True);
+            Assert.That(button.GetComponent<Button>().IsInteractable(), Is.False);
+            Assert.That(hud.TutorialTarget(TutorialObjective.UpgradeBase) == null, Is.True, "누를 수 없는 버튼을 강조합니다.");
+            guide.Tick(visible: true, blocked: false);
+            Assert.That(guide.HighlightVisible, Is.False);
+
+            // 응답이 오거나 시간이 지나 대기가 풀리면 다시 버튼을 가리킨다.
+            hud.ConstructionResult(string.Empty);
+            PointAt(core, pressed: false);
+            Assert.That(hud.TutorialTarget(TutorialObjective.UpgradeBase), Is.SameAs(button));
+        }
+
+        /// <summary>강화 단계에서 전장의 원시핵을 실제 좌클릭해 카드를 열고 업그레이드 버튼을 돌려준다.</summary>
+        private RectTransform OpenCoreCard(out Vector2 onScreen)
+        {
+            connection = StartTutorial();
+            while (connection.Tutorial.Stage < TutorialStages.Growth) Assert.That(connection.SkipTutorialStage(), Is.True);
+            Assert.That(Pump(() => connection.Gameplay.State.CoreBalance >= rules.UpgradeCost(2)), Is.True, "업그레이드 비용 보충");
+            GameplayFrame frame = connection.Gameplay.State;
+            hud.Apply(frame);
+            BuildingView core = default;
+            foreach (BuildingView building in frame.Buildings)
+                if (building.Kind == BuildingKind.Base && building.OwnerId == frame.PlayerId) core = building;
+            var camera = (LegionCamera)Field("legionCamera");
+            camera.SnapFollow(core.Position, core.Position);
+            Canvas.ForceUpdateCanvases();
+            onScreen = camera.View.WorldToScreenPoint(root.GetComponent<ElementalVisuals>().VisualBuildingBounds(core).center);
+            PointAt(onScreen, pressed: true);
+            RectTransform button = hud.TutorialTarget(TutorialObjective.UpgradeBase);
+            Assert.That(button, Is.Not.Null);
+            StringAssert.Contains("원시핵 Lv2 업그레이드", button.GetComponentInChildren<TMP_Text>().text);
+            return button;
+        }
+
+        private void PointAt(Vector2 screen, bool pressed)
+        {
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = screen });
+            InputSystem.Update();
+            if (pressed)
+            {
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = screen }.WithButton(MouseButton.Left));
+                InputSystem.Update();
+            }
+            hud.TickBuildingPointer(true, false);
+        }
+
+        [Test]
         public void ShiftAndSiegeGuidanceExplainsTheActualRules()
         {
             connection = StartTutorial();

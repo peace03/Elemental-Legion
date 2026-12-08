@@ -229,6 +229,23 @@ public sealed class TutorialSessionTests
     }
 
     [Fact]
+    public void GrowthStageNeverLeavesTooFewCoresForTheBaseUpgrade()
+    {
+        using var driver = new Driver();
+        while (driver.Stage < TutorialStages.Growth) Assert.True(driver.Client.SkipTutorialStage());
+        long cost = driver.Rules.UpgradeCost(2);
+        // 원시핵 업그레이드 전에 양성으로 핵을 계속 써도, 매 틱 뒤에는 업그레이드 비용이 남는다.
+        for (int index = 0; index < driver.Rules.TickRate * 10; index++)
+        {
+            driver.Client.SendTrain(driver.Next, driver.Human.MainElement, 1, 1, TrainingForgeChoice.EachForge);
+            driver.Step();
+            Assert.True(driver.Human.Cores >= cost, $"{index}틱: 핵 {driver.Human.Cores} < {cost}");
+        }
+        Assert.True(driver.Human.BaseLevel < 2);
+        Assert.True(driver.Status.IsDone(TutorialObjective.TrainEachForge), "핵을 실제로 쓰는 양성이 없었습니다.");
+    }
+
+    [Fact]
     public void ConstructionStageTopsUpOnlyTheMissingCost()
     {
         using var driver = new Driver();
