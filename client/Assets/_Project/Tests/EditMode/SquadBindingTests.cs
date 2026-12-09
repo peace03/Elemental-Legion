@@ -205,14 +205,14 @@ namespace ElementalLegion.Client.Tests
             Assert.That(new[] { ControlBindings.Rally, ControlBindings.Menu, ControlBindings.Dashboard,
                 ControlBindings.Squad1, ControlBindings.Squad2, ControlBindings.Squad3, ControlBindings.Squad4,
                 ControlBindings.AllField, ControlBindings.BaseFocus, ControlBindings.Recall, ControlBindings.Evacuation,
-                ControlBindings.Training, ControlBindings.Construction, ControlBindings.Count },
-                Is.EqualTo(new[] { 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21 }));
+                ControlBindings.Training, ControlBindings.Construction, ControlBindings.Split, ControlBindings.Count },
+                Is.EqualTo(new[] { 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 }));
             var controls = new ControlBindings();
             Assert.That(Enumerable.Range(0, ControlBindings.Count).Select(slot => controls[slot]), Is.EqualTo(new[]
             {
                 Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow,
                 Key.G, Key.Escape, Key.Tab, Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-                Key.Q, Key.E
+                Key.Q, Key.E, Key.F
             }));
         }
 

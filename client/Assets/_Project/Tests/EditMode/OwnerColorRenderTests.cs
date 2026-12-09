@@ -94,7 +94,9 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(mesh.bounds.size.y, Is.Zero.Within(.0001f));
                 Assert.That(mesh.bounds.size.z, Is.EqualTo(2).Within(.0001f));
                 Vector3[] vertices = mesh.vertices;
-                float footprint = Mathf.Min(settings.FindProperty("unitFootprintRadius").floatValue, Rules().MinimumSeparation * .5f);
+                // 이 장면의 원소는 각 진영의 첫 원소라 대장이므로 대장 표시 배율만큼 크게 그린다.
+                float footprint = Mathf.Min(settings.FindProperty("unitFootprintRadius").floatValue, Rules().MinimumSeparation * .5f) *
+                    settings.FindProperty("captainScale").floatValue;
                 var matrices = (Matrix4x4[][])typeof(ElementalVisuals).GetField("matrices", Private).GetValue(visuals);
                 Matrix4x4 matrix = matrices[Constant("OwnershipStart") + 2 * Constant("OwnershipKinds") + Constant("OwnerUnitRing")][0];
                 Vector3 center = matrix.GetColumn(3);
