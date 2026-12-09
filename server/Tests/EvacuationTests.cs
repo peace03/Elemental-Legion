@@ -116,6 +116,8 @@ public sealed class EvacuationTests
         var guard = state.AddUnit(owner.Id, owner.MainElement, owner.RecallArrivalSlots[0], garrison: true);
         float guardHealth = guard.Health - 12;
         guard.Health = guardHealth;
+        // 비어 있던 4번 분대에 들어온 원소는 대장으로 승격되며 체력 비율을 유지한 채 최대 체력이 배율만큼 커진다.
+        float guardRatio = guardHealth / guard.MaxHealth;
         Vector2 guardPosition = guard.Position;
         Vector2 fieldPosition = owner.Squads[0].Position;
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Train(1, "water", 3, 4)));
@@ -150,7 +152,7 @@ public sealed class EvacuationTests
         Assert.False(view.Evacuation.IsCasting);
         Assert.True(view.Evacuation.Used);
         Assert.Equal(ownBuildingCount, view.OwnBuildingCount);
-        Assert.Equal(guardHealth, guard.Health);
+        Assert.Equal(guardRatio * guard.MaxHealth, guard.Health, 3);
         Assert.NotEqual(guardPosition, guard.Position);
         Assert.Equal(fieldPosition, view.Squads[0].Position);
         Assert.Equal(trainingStart, view.TrainingLanes[0].StartTick);

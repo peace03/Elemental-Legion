@@ -102,23 +102,23 @@ public sealed class MultiForgeTests
         Assert.Equal(0, player.TrainingCount);
         Assert.Equal(cost * 3 - 1, player.Cores);
 
-        // 수비대 자리가 2개뿐이면 3기 전체를 거절한다.
+        // 인구 자리가 2개뿐이면 3기 전체를 거절한다(4번 분대는 상한이 없으므로 전체 인구 상한으로 본다).
         player.Cores = 1000;
-        int guardRoom = state.Rules.GarrisonCap(player.BaseLevel) - TrainingSystem.GarrisonSlotsUsed(state, player);
-        ulong sequence = 1;
-        for (int left = guardRoom - 2; left > 0; left -= state.Rules.MaxTrainingBatchCount)
-            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1,
-                SimCommand.Train(++sequence, "water", Math.Min(left, state.Rules.MaxTrainingBatchCount), 4, forges[0].Id)));
+        UnitState last = null!;
+        for (int index = 0; player.PopulationCap - player.Population - player.ReservedPopulation > 2; index++)
+            last = state.AddUnit(player.Id, water, Base + new Vector2(index % 10 * 1.5f - 7, 12 + index / 10 * 1.5f), garrison: true);
         world.Step();
-        int queued = player.TrainingCount;
-        Assert.Equal(guardRoom - 2, queued);
-        Reject(world, SimCommand.Train(++sequence, "water", 1, 4, TrainingForgeChoice.EachForge), CommandFailure.PopulationCap);
-        Assert.Equal(queued, player.TrainingCount);
+        Reject(world, SimCommand.Train(2, "water", 1, 4, TrainingForgeChoice.EachForge), CommandFailure.PopulationCap);
+        Assert.Equal(0, player.TrainingCount);
 
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(++sequence, "water", 1, 1, TrainingForgeChoice.EachForge)));
+        // 원소 하나가 쓰러져 자리가 3개가 되면 세 채 모두에 1기씩 들어간다.
+        last.Health = 0; last.Dead = true;
         world.Step();
-        Assert.All(forges, forge => Assert.Contains(player.LaneOf(forge.Id).Queue, order => order.Id >= (ulong)queued + 1));
-        Assert.Equal(queued + 3, player.TrainingCount);
+        Assert.Equal(3, player.PopulationCap - player.Population - player.ReservedPopulation);
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, "water", 1, 1, TrainingForgeChoice.EachForge)));
+        world.Step();
+        Assert.All(forges, forge => Assert.Single(player.LaneOf(forge.Id).Queue));
+        Assert.Equal(3, player.TrainingCount);
     }
 
     [Fact]
@@ -267,6 +267,7 @@ public sealed class MultiForgeTests
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", Base, new Vector2(200, 230), 3, 2000, natureForge: true, energyForge: true));
         var world = new SimulationWorld(rules, setup, 1);
+        RuleTestSupport.GrantRoster(world);
         WorldState state = State(world);
         PlayerState player = state.PlayerById[1];
         state.AddBuilding(player, BuildingKind.NatureForge, Sites[0]);

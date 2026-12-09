@@ -201,11 +201,16 @@ public sealed class MainWorldLoadScenarioTests
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 220)));
         setup.Players.Add(new PlayerSpawn(2, "fire", new Vector2(600), new Vector2(207, 200)));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 220)));
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(201.5f, 220)));
         setup.Units.Add(new UnitSpawn(2, "fire", new Vector2(207, 200)));
         var world = new SimulationWorld(rules, setup, 1);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.MoveTo(2, 2, new Vector2(200, 400))));
         for (int tick = 0; tick < 100; tick++) world.Step();
+        // 대장은 분대를 떠나지 않으므로, 1번 분대를 비우려면 대장이 쓰러져 분대가 사라져야 한다.
+        var captain = RuleTestSupport.State(world).UnitById[1];
+        captain.Health = 0; captain.Dead = true;
+        world.Step();
         Assert.Equal(0, world.GetView(1).Squads[0].JoinedCount);
         Assert.Equal(1, world.GetView(1).Squads[1].JoinedCount);
         // 억제 주기가 끝난 실제 다음 피격 경보를 기다린다.
@@ -296,9 +301,11 @@ public sealed class MainWorldLoadScenarioTests
         var rules = ReactionEconomyTests.CertainConversion();
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(200)));
-        setup.Players.Add(new PlayerSpawn(2, "fire", new Vector2(600), new Vector2(203, 200)));
+        // 2번 진영 대장은 물의 사거리(6) 밖이되 따라잡기 거리(8) 안에 두어, 쓰러지는 두 흙이 모두 일반 원소가 되게 한다.
+        setup.Players.Add(new PlayerSpawn(2, "fire", new Vector2(600), new Vector2(203, 207)));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200)));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(204, 200)));
+        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(203, 207)));
         setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(201, 200), health: 1));
         setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(205, 200), health: 1));
         var world = new SimulationWorld(rules, setup, 1);

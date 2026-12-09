@@ -84,7 +84,8 @@ public sealed class SquadCombatObservationTests
     public void TowerAttackUpdatesTheReinforcementDestinationOnTheDeathTick()
     {
         var rules = GameRulesTests.Rules();
-        var setup = CombatTests.Battle(CombatTests.Unit(1, "life", 50, hp: 1));
+        // 4번 분대 대장(1번)은 탑 사거리 밖에 남고, 옮겨 가던 2번 원소가 탑에 쓰러진다.
+        var setup = CombatTests.Battle(CombatTests.Unit(1, "life", 46), CombatTests.Unit(1, "life", 50, hp: 1));
         var world = new SimulationWorld(rules, setup, 1);
         var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(world)!;
@@ -94,7 +95,7 @@ public sealed class SquadCombatObservationTests
         world.Step();
 
         WorldView view = world.GetView(1);
-        Assert.Equal(0, view.Population);
+        Assert.Equal(1, view.Population);
         Assert.Equal(1L, view.Squads[1].LastCombatTick);
         Assert.Equal(0L, view.Squads[3].LastCombatTick);
     }

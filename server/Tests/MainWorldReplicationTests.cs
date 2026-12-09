@@ -21,11 +21,12 @@ public sealed class MainWorldReplicationTests
         var setup = new WorldSetup { CameraVisibility = true };
         var anchor = new Vector2(farAnchor ? rules.MapSize - 8 : 8);
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(300), anchor, 4));
+        // 99번은 3번 분대로 옮겨 그 자리에서 대장이 된다. 귀환 고정 칸(본진 가까운 고리)을 막지 않도록 수비 반경 끝에 둔다.
         for (int i = 0; i < 100; i++)
         {
             float x = (i / 25 & 1) == 0 ? 5 : rules.MapSize - 5;
             float z = (i / 50) == 0 ? 5 : rules.MapSize - 5;
-            Vector2 point = i == 99 ? new Vector2(310, 300) : new Vector2(x, z) + new Vector2(i % 5 * .37f, i % 7 * .21f);
+            Vector2 point = i == 99 ? new Vector2(300, 322) : new Vector2(x, z) + new Vector2(i % 5 * .37f, i % 7 * .21f);
             setup.Units.Add(new UnitSpawn(1, "water", point));
         }
         setup.Units.Add(new UnitSpawn(-1, "fire", new Vector2(rules.MapSize / 2)));

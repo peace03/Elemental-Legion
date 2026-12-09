@@ -34,7 +34,7 @@ public sealed class BatchTrainingProtocolTests
     public void ActiveAndWaitingDestinationsConserveTheirOwnSquadReservationsAfterReplication()
     {
         var rules=GameRulesTests.Rules();var setup=WorldCoreTests.Setup(cores:10000);
-        var world=new SimulationWorld(rules,setup,1);
+        var world=new SimulationWorld(rules,setup,1);RuleTestSupport.GrantRoster(world);
         Assert.Equal(CommandAdmission.Accepted,world.TryEnqueue(1,SimCommand.Train(1,"water",4,2)));
         Assert.Equal(CommandAdmission.Accepted,world.TryEnqueue(1,SimCommand.Train(2,"fire",2,4)));world.Step();
         var view=world.GetView(1);Assert.Equal(6,view.ReservedPopulation);

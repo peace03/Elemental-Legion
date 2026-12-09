@@ -76,6 +76,8 @@ public sealed class RecallTests
         var statusUnit = State(world).Units[0];
         statusUnit.Shield = 7;
         statusUnit.Statuses[(int)StatusKind.Chill] = new TimedStatus { Expires = 100, Amount = -0.5f };
+        // 대장 승격이 분대 중심을 대장 자리로 맞추며 이동 판본을 한 번 올리므로 귀환 전 값을 기준으로 삼는다.
+        uint squadRevision = world.GetView(1).Squads[0].MovementRevision;
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(1, 1)));
         world.Step();
         long start = world.GetView(1).Tick;
@@ -98,7 +100,7 @@ public sealed class RecallTests
         Assert.Equal(before.Select(x => x.StatusMask), after.Units.Select(x => x.StatusMask));
         Assert.All(after.Units, x => Assert.Contains(x.Position, after.RecallArrivalSlots));
         Assert.All(after.Units, x => Assert.Equal(1U, x.MovementRevision));
-        Assert.Equal(1U, after.Squads[0].MovementRevision);
+        Assert.Equal(squadRevision + 1, after.Squads[0].MovementRevision);
         Assert.Contains(after.Squads[0].Position, after.RecallArrivalSlots);
         Assert.True(Vector2.Distance(after.Squads[0].Position, after.BasePosition) > rules.BaseRadius);
         world.TryEnqueue(1, SimCommand.Recall(2, 1)); world.Step();
@@ -279,7 +281,8 @@ public sealed class RecallTests
             if (baseLoss)
             {
                 Assert.True(world.TryAddPlayer(new PlayerSpawn(2, "water", new Vector2(500), new Vector2(500, 510))));
-                var attacker = state.Units.First(x => x.OwnerId == 2);
+                // 대장을 다른 분대로 빼면 원래 분대가 무너지므로 일반 원소를 공격자로 쓴다.
+                var attacker = state.Units.Last(x => x.OwnerId == 2 && !x.Captain);
                 attacker.SquadId = 2; attacker.Position = new Vector2(100, 107);
                 state.PlayerById[2].Squads[1].Position = attacker.Position;
                 var home = state.Buildings.Single(x => x.OwnerId == 1);
@@ -301,7 +304,8 @@ public sealed class RecallTests
                 Assert.Equal((byte)0, world.GetView(1).RecallSquad);
                 Assert.Equal(0, world.GetView(1).RecallReadyTick);
             }
-            Assert.All(state.Units, unit => Assert.Equal(0U, unit.MovementRevision));
+            // 중간에 참가한 공격자 진영은 대장 진형 배치로 이동 판본이 오를 수 있으므로 귀환 진영만 본다.
+            Assert.All(state.Units.Where(unit => unit.OwnerId != 2), unit => Assert.Equal(0U, unit.MovementRevision));
         }
     }
 

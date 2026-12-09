@@ -241,7 +241,9 @@ public sealed class M4SimulationTests
         setup.Players.Add(new PlayerSpawn(1, "earth", new Vector2(400), attacker));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200), new Vector2(200, 225), 4, 100, natureForge: true, energyForge: true));
         setup.Units.Add(new UnitSpawn(1, "earth", attacker));
+        setup.Units.Add(new UnitSpawn(1, "earth", attacker));
         var world = new SimulationWorld(rules, setup, 1);
+        RuleTestSupport.GrantRoster(world);
         world.TryEnqueue(2, SimCommand.Train(1, "water"));
         world.TryEnqueue(2, SimCommand.Train(2, "fire"));
         world.TryEnqueue(2, SimCommand.Train(3, "light"));
@@ -252,9 +254,12 @@ public sealed class M4SimulationTests
         Assert.Equal(rules.ElementIndex("light"), Assert.Single(view.TrainingLanes).Element);
         Assert.Equal(1, view.ReservedPopulation);
         Assert.Empty(view.TrainingQueue);
-        Assert.Equal(75, view.CoreBalance);
-        Assert.Equal(35, view.Journey.Total.CoresSpent);
-        Assert.Equal(110, view.Journey.Total.CoresIn);
+        // 진행 중이던 물(주력 원소 반값)은 소실, 대기하던 불은 환불, 빛은 계속 진행한다.
+        int main = rules.ElementIndex("water");
+        int water = rules.TrainingCost(main, main), fire = rules.TrainingCost(rules.ElementIndex("fire"), main), light = rules.TrainingCost(rules.ElementIndex("light"), main);
+        Assert.Equal(100 - water - light, view.CoreBalance);
+        Assert.Equal(water + fire + light, view.Journey.Total.CoresSpent);
+        Assert.Equal(100 + fire, view.Journey.Total.CoresIn);
         Assert.Equal(1, world.GetView(1).Journey.Total.BuildingsDestroyed);
     }
 
@@ -279,8 +284,8 @@ public sealed class M4SimulationTests
         Assert.Equal(0, world.GetView(2).CoreBalance);
         Assert.Single(view.Cores);
         for (int elapsed = 0; elapsed < 6 * rules.TickRate; elapsed++) world.Step();
-        Assert.Equal(1, view.CoreBalance);
-        Assert.Equal(1, world.GetView(2).CoreBalance);
+        Assert.Equal(rules.CollectorCoresPerCycle, view.CoreBalance);
+        Assert.Equal(rules.CollectorCoresPerCycle, world.GetView(2).CoreBalance);
         Assert.Equal(0, world.Metrics.Pickups);
     }
 
@@ -342,6 +347,8 @@ public sealed class M4SimulationTests
         Vector2 start = basePosition + new Vector2(MathF.Cos(radians), MathF.Sin(radians)) * 9;
         setup.Players.Add(new PlayerSpawn(1, "earth", new Vector2(400), start));
         setup.Players.Add(new PlayerSpawn(2, "water", basePosition, basePosition - new Vector2(0, 25)));
+        // 대장은 분대 중심에 고정되어 스스로 추격하지 않으므로, 추격해 공성할 원소를 대장 뒤에 둔다.
+        setup.Units.Add(new UnitSpawn(1, "earth", start));
         setup.Units.Add(new UnitSpawn(1, "earth", start));
         var world = new SimulationWorld(rules, setup, 1);
 

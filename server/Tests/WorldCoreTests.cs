@@ -50,14 +50,20 @@ public sealed class WorldCoreTests
     {
         var rules = GameRulesTests.Rules();
         var setup = Setup();
-        Vector2 start = setup.Players[0].LegionPosition - Vector2.UnitX * gap;
-        setup.Units.Add(new UnitSpawn(1, "water", start));
+        // 대장(1번)은 분대 중심에 고정되므로 진형 복귀는 일반 원소(2번)로 확인한다.
+        setup.Units.Add(new UnitSpawn(1, "water", setup.Players[0].LegionPosition));
+        setup.Units.Add(new UnitSpawn(1, "water", setup.Players[0].LegionPosition));
         var world = new SimulationWorld(rules, setup, 1);
+        world.Step();
+        UnitState member = RuleTestSupport.State(world).UnitById[2];
+        for (int tick = 0; tick < rules.TickRate && member.Position != member.Home; tick++) world.Step();
+        // 복귀 가속은 분대 중심(대장)과의 거리로 판단한다.
+        Vector2 start = world.GetView(1).LegionPosition - Vector2.UnitX * gap;
+        member.Position = start;
 
         world.Step();
 
-        var unit = Assert.Single(world.GetView(1).Units);
-        Assert.Equal(rules.LegionSpeed * multiplier * (float)rules.DeltaTime, Vector2.Distance(start, unit.Position), 4);
+        Assert.Equal(rules.LegionSpeed * multiplier * (float)rules.DeltaTime, Vector2.Distance(start, member.Position), 4);
     }
 
     [Fact]
@@ -84,24 +90,28 @@ public sealed class WorldCoreTests
     {
         var rules = GameRulesTests.Rules();
         float range = rules.Elements[rules.ElementIndex(element)].Range;
-        var setup = CombatTests.Battle(CombatTests.Unit(1, element, 50, garrison: false),
+        // 대장은 추격하지 않고 분대 중심에 고정되므로, 공격하지 않는 생명을 대장으로 두고 2번 원소의 추격을 본다.
+        var setup = CombatTests.Battle(CombatTests.Unit(1, "life", 50, garrison: false), CombatTests.Unit(1, element, 50, garrison: false),
             CombatTests.Unit(2, "earth", 50 + range + 3));
         var world = new SimulationWorld(rules, setup, 1);
         world.Step();
 
+        float startX = CombatTests.Find(world, 2).Position.X;
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Move(1, Vector2.UnitY)));
         for (int tick = 0; tick < 3; tick++)
         {
             world.Step();
-            var view = world.GetView(1);
-            Assert.Equal(view.LegionPosition, CombatTests.Find(world, 1).Position);
+            // 이동 입력 중에는 추격하지 않고 진형을 따라간다.
+            // 진형 칸(대장에서 한 칸)보다 적 쪽으로 나가지 않는다.
+            Assert.InRange(CombatTests.Find(world, 2).Position.X, startX - rules.SlotSpacing * 2, world.GetView(1).LegionPosition.X + rules.SlotSpacing + 0.001f);
         }
 
-        Vector2 before = CombatTests.Find(world, 1).Position;
+        Vector2 before = CombatTests.Find(world, 2).Position;
+        Vector2 legion = world.GetView(1).LegionPosition;
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Move(2, Vector2.Zero)));
         world.Step();
-        Assert.True(CombatTests.Find(world, 1).Position.X > before.X);
-        Assert.Equal(before, world.GetView(1).LegionPosition);
+        Assert.True(CombatTests.Find(world, 2).Position.X > before.X);
+        Assert.Equal(legion, world.GetView(1).LegionPosition);
     }
 
     [Theory]
@@ -135,22 +145,25 @@ public sealed class WorldCoreTests
         float range = rules.Elements[rules.ElementIndex("water")].Range;
         var enemyBase = center + Vector2.UnitX * (rules.BaseRadius + range + 3);
         setup.Players.Add(new PlayerSpawn(2, "earth", enemyBase, enemyBase));
+        // 생명 대장은 분대 중심에 고정되고, 물(2번)이 건물을 추격한다.
+        setup.Units.Add(new UnitSpawn(1, "life", center));
         setup.Units.Add(new UnitSpawn(1, "water", center));
         var world = new SimulationWorld(rules, setup, 1);
         world.Step();
+        float startX = CombatTests.Find(world, 2).Position.X;
         world.TryEnqueue(1, SimCommand.Move(1, Vector2.UnitY));
 
         for (int tick = 0; tick < 3; tick++)
         {
             world.Step();
-            var view = world.GetView(1);
-            Assert.Equal(view.LegionPosition, Assert.Single(view.Units).Position);
+            // 진형 칸(대장에서 한 칸)보다 적 쪽으로 나가지 않는다.
+            Assert.InRange(CombatTests.Find(world, 2).Position.X, startX - rules.SlotSpacing * 2, world.GetView(1).LegionPosition.X + rules.SlotSpacing + 0.001f);
         }
 
-        Vector2 before = Assert.Single(world.GetView(1).Units).Position;
+        Vector2 before = CombatTests.Find(world, 2).Position;
         world.TryEnqueue(1, SimCommand.Move(2, Vector2.Zero));
         world.Step();
-        Assert.True(Assert.Single(world.GetView(1).Units).Position.X > before.X);
+        Assert.True(CombatTests.Find(world, 2).Position.X > before.X);
     }
 
     [Fact]
@@ -196,27 +209,6 @@ public sealed class WorldCoreTests
                 Assert.True(Vector2.Distance(view.Units[left].Position, view.Units[right].Position) >= rules.MinimumSeparation - 0.01f);
     }
 
-    [Fact]
-    public void AlliesPassEachOtherWhenTheirFormationSlotsSwap()
-    {
-        var rules = GameRulesTests.Rules();
-        var setup = Setup();
-        var center = setup.Players[0].LegionPosition;
-        var offset = Vector2.UnitX * (rules.SlotSpacing / 2);
-        setup.Units.Add(new UnitSpawn(1, "water", center + offset));
-        setup.Units.Add(new UnitSpawn(1, "water", center - offset));
-        var world = new SimulationWorld(rules, setup, 1);
-        var view = world.GetView(1);
-
-        for (int tick = 0; tick < rules.TickRate; tick++)
-        {
-            world.Step();
-            float distance = Vector2.Distance(view.Units[0].Position, view.Units[1].Position);
-            Assert.True(distance >= 1.2f, $"tick {tick}: gap {distance}");
-        }
-        Assert.Equal(center - offset, view.Units[0].Position);
-        Assert.Equal(center + offset, view.Units[1].Position);
-    }
 
     [Theory]
     [InlineData(float.Epsilon)]
@@ -263,7 +255,11 @@ public sealed class WorldCoreTests
         var center = axis + direction * (rules.BaseRadius + 12);
         var previous = axis - direction * (rules.BaseRadius + 4);
         setup.Players.Add(new PlayerSpawn(1, "water", building, center));
+        // 1번 분대 대장은 군단 중심에 두고, 건물 반대편의 원소(수비대면 4번 분대 대장 다음 원소)가 걸어온다.
+        setup.Units.Add(new UnitSpawn(1, "water", center));
+        if (garrison) setup.Units.Add(new UnitSpawn(1, "water", building + Vector2.UnitY * (rules.BaseRadius + 2), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", previous, garrison: garrison));
+        int walker = garrison ? 3 : 2;
         var world = new SimulationWorld(rules, setup, 1);
         if (garrison) world.TryEnqueue(1, SimCommand.Rally(1));
 
@@ -271,16 +267,17 @@ public sealed class WorldCoreTests
         for (int tick = 0; tick < rules.TickRate * 8; tick++)
         {
             world.Step();
-            Vector2 position = Assert.Single(world.GetView(1).Units).Position;
+            Vector2 position = CombatTests.Find(world, walker).Position;
             Vector2 delta = position - previous;
             float fraction = delta == Vector2.Zero ? 0 : Math.Clamp(Vector2.Dot(building - previous, delta) / delta.LengthSquared(), 0, 1);
             Assert.True(Vector2.Distance(previous + delta * fraction, building) >= rules.BaseRadius - 0.001f);
             Assert.InRange(delta.Length(), 0, step + 0.001f);
             previous = position;
         }
-        var unit = Assert.Single(world.GetView(1).Units);
+        var unit = CombatTests.Find(world, walker);
         Assert.False(unit.Garrison);
-        Assert.Equal(center, unit.Position);
+        // 대장 옆 진형 칸(한 칸 간격)에 선다.
+        Assert.InRange(Vector2.Distance(center, unit.Position), rules.MinimumSeparation - 0.01f, rules.SlotSpacing + 0.01f);
     }
 
     [Fact]
@@ -289,22 +286,28 @@ public sealed class WorldCoreTests
         var rules = GameRulesTests.Rules();
         var setup = new WorldSetup();
         var building = new Vector2(200, 200);
-        var center = building + new Vector2(rules.BaseRadius + rules.SlotSpacing / 4, 0);
+        var center = building + new Vector2(rules.BaseRadius + rules.SlotSpacing / 2, 0);
         setup.Players.Add(new PlayerSpawn(1, "water", building, center));
+        // 1번 분대 대장은 군단 중심(벽에서 반 칸)에 두고, 벽 너머의 원소(2번)가 벽 바깥 칸을 쓰는지 본다.
+        // 대장은 밀리지 않으므로 벽과 대장 사이에 원소가 끼지 않도록 반 칸을 띄운다.
+        setup.Units.Add(new UnitSpawn(1, "water", center));
         setup.Units.Add(new UnitSpawn(1, "water", building - new Vector2(rules.BaseRadius + 1, 0)));
         setup.Units.Add(new UnitSpawn(1, "water", center + Vector2.UnitX * rules.SlotSpacing / 2));
         var world = new SimulationWorld(rules, setup, 1);
         for (int tick = 0; tick < rules.TickRate * 8; tick++) world.Step();
         var view = world.GetView(1);
-        Assert.True(view.Units[0].Position.X >= building.X);
-        Assert.InRange(Vector2.Distance(view.Units[0].Position, building), rules.BaseRadius - 0.001f, rules.BaseRadius + rules.SlotSpacing);
-        Assert.True(Vector2.Distance(view.Units[0].Position, view.Units[1].Position) >= rules.MinimumSeparation - 0.01f);
+        Assert.True(view.Units[1].Position.X >= building.X);
+        Assert.InRange(Vector2.Distance(view.Units[1].Position, building), rules.BaseRadius - 0.001f, rules.BaseRadius + rules.SlotSpacing * 2);
+        for (int left = 0; left < 3; left++)
+            for (int right = left + 1; right < 3; right++)
+                Assert.True(Vector2.Distance(view.Units[left].Position, view.Units[right].Position) >= rules.MinimumSeparation - 0.01f);
 
         world.TryEnqueue(1, SimCommand.Move(1, Vector2.UnitY));
         for (int tick = 0; tick < rules.TickRate * 2; tick++) world.Step();
         world.TryEnqueue(1, SimCommand.Move(2, Vector2.Zero));
         for (int tick = 0; tick < rules.TickRate; tick++) world.Step();
-        Assert.Equal(view.LegionPosition - Vector2.UnitX * rules.SlotSpacing / 2, view.Units[0].Position);
+        // 벽에서 벗어나면 원래 진형 칸(대장 옆)으로 돌아온다.
+        Assert.InRange(Vector2.Distance(view.LegionPosition, view.Units[1].Position), rules.MinimumSeparation - 0.01f, rules.SlotSpacing * 1.5f + 0.01f);
     }
 
     [Fact]

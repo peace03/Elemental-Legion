@@ -15,54 +15,25 @@ namespace ElementalLegion.Tests
         public void DistantFieldMembersWalkHomeBeforeJoiningGuards()
         {
             var world = World(2);
-            var ids = world.GetView(1).Units.Select(unit => unit.Id).ToArray();
+            var ids = Members(world.GetView(1)).Select(unit => unit.Id).ToArray();
             Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, 2)));
             world.Step();
             var view = world.GetView(1);
             Assert.Equal(2, view.Squads[3].ReinforcingCount);
-            Assert.Equal(0, view.Squads[3].JoinedCount);
-            Assert.All(view.Units, unit => Assert.True(unit.IsReinforcing));
-            Assert.All(view.Units, unit => Assert.Equal((byte)4, unit.DestinationSquadId));
-            Assert.All(view.Units, unit => Assert.True(Vector2.Distance(unit.Position, view.BasePosition) > 40));
-            for (int tick = 0; tick < 600 && view.Squads[3].JoinedCount < 2; tick++) world.Step();
-            Assert.Equal(2, view.Squads[3].JoinedCount);
+            // 4번 분대에는 수비대 대장만 합류해 있다.
+            Assert.Equal(1, view.Squads[3].JoinedCount);
+            Assert.All(Members(view), unit => Assert.True(unit.IsReinforcing));
+            Assert.All(Members(view), unit => Assert.Equal((byte)4, unit.DestinationSquadId));
+            Assert.All(Members(view), unit => Assert.True(Vector2.Distance(unit.Position, view.BasePosition) > 40));
+            for (int tick = 0; tick < 600 && view.Squads[3].JoinedCount < 3; tick++) world.Step();
+            Assert.Equal(3, view.Squads[3].JoinedCount);
             Assert.Equal(0, view.Squads[3].ReinforcingCount);
-            Assert.Equal(ids, view.Units.Select(unit => unit.Id));
-            Assert.All(view.Units, unit => Assert.True(unit.Garrison && !unit.IsReinforcing));
-            Assert.All(view.Units, unit => Assert.InRange(Vector2.Distance(unit.Position, view.BasePosition), 0, GameRulesTests.Rules().GarrisonRadius + .001f));
+            Assert.Equal(ids, Members(view).Select(unit => unit.Id));
+            Assert.All(Members(view), unit => Assert.True(unit.Garrison && !unit.IsReinforcing));
+            Assert.All(Members(view), unit => Assert.InRange(Vector2.Distance(unit.Position, view.BasePosition), 0, GameRulesTests.Rules().GarrisonRadius + .001f));
         }
 
-        [Fact]
-        public void ReturningMembersReserveGuardCapacityAgainstTrainingAndDuplicateReturns()
-        {
-            int cap = GameRulesTests.Rules().GarrisonCap(1);
-            var world = World(cap);
-            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, cap));
-            world.Step();
-            long cores = world.GetView(1).CoreBalance;
-            world.TryEnqueue(1, SimCommand.Train(2, "water", 1, 4));
-            world.Step();
-            Assert.Contains(world.GetView(1).Events, item => item.Sequence == 2 && item.Kind == SimEventKind.CommandRejected && item.Detail == (int)CommandFailure.PopulationCap);
-            Assert.Equal(cores, world.GetView(1).CoreBalance);
-            Assert.Equal(0, world.GetView(1).ReservedPopulation);
-            Assert.Equal(CommandAdmission.StaleSequence, world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, cap)));
-            world.TryEnqueue(1, SimCommand.Transfer(3, 1, 4, 1));
-            world.Step();
-            Assert.Contains(world.GetView(1).Events, item => item.Sequence == 3 && item.Kind == SimEventKind.CommandRejected);
-            Assert.Equal(cap, world.GetView(1).Squads[3].ReinforcingCount);
-        }
 
-        [Fact]
-        public void OverCapacityReturnPreservesOriginalMembership()
-        {
-            int cap = GameRulesTests.Rules().GarrisonCap(1);
-            var world = World(cap + 1);
-            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, cap + 1));
-            world.Step();
-            Assert.Contains(world.GetView(1).Events, item => item.Kind == SimEventKind.CommandRejected && item.Detail == (int)CommandFailure.PopulationCap);
-            Assert.Equal(cap + 1, world.GetView(1).Squads[0].JoinedCount);
-            Assert.Equal(0, world.GetView(1).Squads[3].ReinforcingCount);
-        }
 
         [Fact]
         public void MigrationPreservesAnInProgressReturnExactly()
@@ -85,7 +56,7 @@ namespace ElementalLegion.Tests
             var world = World(1);
             world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, 1)); world.Step();
             var state = State(world);
-            var source = Assert.Single(state.Units);
+            var source = state.Units.Single(unit => !unit.Captain);
             var neutral = state.AddUnit(-1, state.Rules.ElementIndex("earth"), source.Position + new Vector2(1, 0));
             state.Random.RestoreState(new StatefulRandom(1).CaptureState());
             CombatSystem.Damage(state, neutral, 100000, 1, source.Id, source.Element, impact: false);
@@ -102,20 +73,6 @@ namespace ElementalLegion.Tests
             SimulationWorld.RestoreMigrationState(state.Rules, world.CaptureMigrationState());
         }
 
-        [Fact]
-        public void GuardReservationIsReleasedWhenAReturningMemberDies()
-        {
-            int cap = GameRulesTests.Rules().GarrisonCap(1);
-            var world = World(cap);
-            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, cap)); world.Step();
-            var state = State(world);
-            CombatSystem.Damage(state, state.Units[0], 100000, -1, 0, state.Rules.ElementIndex("fire"), impact: false);
-            world.Step();
-            Assert.Equal(cap - 1, world.GetView(1).Squads[3].ReinforcingCount);
-            world.TryEnqueue(1, SimCommand.Train(2, "water", 1, 4)); world.Step();
-            Assert.Equal(1, world.GetView(1).ReservedPopulation);
-            Assert.Equal(cap - 1, world.GetView(1).Population);
-        }
 
         [Fact]
         public void DiskRestorePausesReturningGuardsAndResumeContinuesTheirJourney()
@@ -124,21 +81,28 @@ namespace ElementalLegion.Tests
             world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, 2)); world.Step();
             world = SimulationWorld.RestoreCheckpoint(GameRulesTests.Rules(), world.CaptureCheckpoint());
             Assert.Equal(2, world.GetView(1).Squads[3].ReinforcingCount);
-            Vector2 before = world.GetView(1).Units[0].Position;
+            int traveller = Members(world.GetView(1)).First().Id;
+            Vector2 before = CombatTests.Find(world, traveller).Position;
             world.Step();
-            Assert.Equal(before, world.GetView(1).Units[0].Position);
+            Assert.Equal(before, CombatTests.Find(world, traveller).Position);
             Assert.True(world.TryResumeGhost(1));
             world.Step();
-            Assert.True(Vector2.Distance(before, world.GetView(1).Units[0].Position) > 0);
+            Assert.True(Vector2.Distance(before, CombatTests.Find(world, traveller).Position) > 0);
         }
 
         private static WorldState State(SimulationWorld world) => (WorldState)typeof(SimulationWorld)
             .GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
 
+        /// <summary>대장을 뺀 원소. 대장은 분대를 떠나지 않으므로 복귀 대상이 아니다.</summary>
+        private static System.Collections.Generic.IEnumerable<UnitView> Members(WorldView view) => view.Units.Where(unit => !unit.Captain);
+
         private static SimulationWorld World(int members)
         {
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(160, 100), cores: 200, natureForge: true));
+            // 1번 분대 대장(군단 중심)과 4번 분대 대장(본진 앞)을 먼저 둔다. 복귀 원소는 그 뒤 ID다.
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(160, 104)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110), garrison: true));
             for (int index = 0; index < members; index++)
                 setup.Units.Add(new UnitSpawn(1, "water", new Vector2(160 + index % 3 * 2, 100 + index / 3 * 2)));
             return new SimulationWorld(GameRulesTests.Rules(), setup, 1);

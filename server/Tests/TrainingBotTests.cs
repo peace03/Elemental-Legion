@@ -103,7 +103,8 @@ public sealed class TrainingBotTests
         Assert.Equal(1, world.Metrics.Drops);
         Assert.Equal(1, world.Metrics.Pickups);
         Assert.True(world.BeginGhost(1));
-        Assert.Equal(105, view.CoreBalance);
+        // 유령 전환은 진행·대기 주문을 모두 환불하므로 주운 핵만 남는다.
+        Assert.Equal(100 + rules.DropAmount(rules.ElementIndex("earth")), view.CoreBalance);
         Assert.Equal(0, view.ReservedPopulation);
         Assert.False(view.IsTraining);
         Assert.Empty(view.TrainingQueue);
@@ -117,6 +118,8 @@ public sealed class TrainingBotTests
         // 수비대 대장(1번)은 분대를 떠나지 않으므로 집결할 예비 병력(2번)을 따로 둔다.
         setup.Units.Add(CombatTests.Unit(1, "earth", 190, 200));
         setup.Units.Add(CombatTests.Unit(1, "earth", 200, 207.5f));
+        // 집결 대상 1번 분대에도 대장(3번)이 있어야 분대 중심이 존재한다.
+        setup.Units.Add(CombatTests.Unit(1, "water", 200, 218, garrison: false));
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.Step();
         UnitView Reserve() => Assert.Single(world.GetView(1).Units, unit => unit.Id == 2);

@@ -87,6 +87,12 @@ public sealed class SquadRouteTests
     public void ReplaceLastMovesOnlyTheLastPointAndPlainOrdersClearTheRoute()
     {
         var world = World();
+        // 대장이 없는 분대는 이동하지 않으므로 2·3번 분대에 대장을 세운다.
+        WorldState state = State(world);
+        PlayerState player = state.PlayerById[1];
+        CaptainSystem.Promote(state, player, state.Units[1], 2);
+        CaptainSystem.Promote(state, player, state.Units[2], 3);
+        player.Squads[0].FormationDirty = true;
         // 정지한 분대의 추가·갱신은 일반 지점 이동과 같다.
         world.TryEnqueue(1, SimCommand.MoveTo(1, 2, First, RouteMode.Append));
         world.TryEnqueue(1, SimCommand.MoveTo(2, 4, First, RouteMode.ReplaceLast));

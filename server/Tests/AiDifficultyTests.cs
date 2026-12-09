@@ -101,6 +101,8 @@ public sealed class AiDifficultyTests
         setup.Units.Add(CombatTests.Unit(1, "water", 50, garrison: false));
         setup.Units.Add(CombatTests.Unit(-1, "water", 60));
         var world = new SimulationWorld(rules, setup, 1);
+        // 상성 대응은 양성 목록 안에서만 고른다. 대응 원소를 고를 수 있도록 모든 원소를 목록에 넣는다.
+        RuleTestSupport.GrantRoster(world);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 180, 200)));
         world.Step();
         Assert.Contains(world.GetView(1).Buildings, building => building.Kind == BuildingKind.Collector);

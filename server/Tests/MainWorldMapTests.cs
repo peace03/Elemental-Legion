@@ -53,7 +53,8 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
         int produced = 0, picked = 0, incoming = 0, pvpAttacks = 0, deaths = 0, moving = 0;
         long safeAfter = 0;
         var ownedUnits = new HashSet<int>(view.Units.Where(unit => unit.OwnerId == 1).Select(unit => unit.Id));
-        Vector2 last = start;
+        // 첫 원소(줄 왼쪽 끝)가 대장이 되어 군단 중심이 그 자리에 있으므로 출발 위치는 현재 군단 중심이다.
+        Vector2 last = view.LegionPosition;
         for (int tick = 1; tick <= 360 * rules.TickRate; tick++)
         {
             if (enemy != null && world.GetView(2) is WorldView observation && enemy.Decide(observation) is SimCommand order)
@@ -377,7 +378,10 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
         Vector2 destination = rock.Position + Vector2.UnitX * (rock.Radius + 9);
         var setup = new WorldSetup { MapLayoutVersion = WorldMapLayout.CurrentVersion };
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(110, 110), start));
-        for (int index = 0; index < 24; index++) setup.Units.Add(new UnitSpawn(1, "water", start + Vector2.UnitY * (index - 12) * rules.MinimumSeparation));
+        // 첫 원소가 대장이 되어 분대 중심이 그 자리로 오므로, 줄 가운데(start) 원소를 먼저 넣는다.
+        setup.Units.Add(new UnitSpawn(1, "water", start));
+        for (int index = 0; index < 24; index++)
+            if (index != 12) setup.Units.Add(new UnitSpawn(1, "water", start + Vector2.UnitY * (index - 12) * rules.MinimumSeparation));
         var world = new SimulationWorld(rules, setup, 1);
         WorldView view = world.GetView(1);
         var prediction = new MovementPrediction(rules);
@@ -436,19 +440,21 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
 
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(2, 1, 2)));
         world.Step();
-        Assert.Equal(3, view.Units.Count(u => u.IsReinforcing && u.DestinationSquadId == 2));
+        // 대장은 분대를 떠나지 않으므로 1번 분대 대장을 뺀 2기만 옮겨 간다.
+        Assert.Equal(2, view.Units.Count(u => u.IsReinforcing && u.DestinationSquadId == 2));
         for (int step = 0; step < 44 * rules.TickRate; step++)
         {
             world.Step();
             Assert.All(view.Units, unit => Assert.False(layout.OverlapsObstacle(unit.Position, rules.MinimumSeparation * .5f)));
         }
-        Assert.All(view.Units, unit => Assert.True(unit.SquadId == 2 && !unit.IsReinforcing));
+        Assert.All(view.Units.Where(unit => unit.SquadId != 1), unit => Assert.True(unit.SquadId == 2 && !unit.IsReinforcing));
+        Assert.Equal(3, view.Units.Count(unit => unit.SquadId == 2));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(3, 2)));
         world.Step();
         Assert.Equal(2, view.RecallSquad);
         while (view.RecallSquad != 0) world.Step();
         Assert.True(view.RecallReadyTick > view.Tick);
-        Assert.All(view.Units, unit =>
+        Assert.All(view.Units.Where(unit => unit.SquadId == 2), unit =>
         {
             Assert.Contains(unit.Position, view.RecallArrivalSlots);
             Assert.False(layout.OverlapsObstacle(unit.Position, rules.MinimumSeparation * .5f));

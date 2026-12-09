@@ -165,8 +165,14 @@ public sealed class DiskTrainingPauseTests
         var attacker = new Vector2(214, 208);
         setup.Players.Add(new PlayerSpawn(1, "earth", new Vector2(400), attacker));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200), new Vector2(200, 225), 4, 100, true, true));
+        // 대장은 분대 중심에 고정되므로 응집로를 부술 원소를 대장 뒤에 하나 더 둔다.
+        setup.Units.Add(new UnitSpawn(1, "earth", attacker));
         setup.Units.Add(new UnitSpawn(1, "earth", attacker));
         var world = new SimulationWorld(rules, setup, 1);
+        RuleTestSupport.GrantRoster(world);
+        int main = rules.ElementIndex("water");
+        // 진행 중이던 물(주력 반값)은 소실, 대기하던 불은 환불, 빛은 계속 진행한다.
+        int balance = 100 - rules.TrainingCost(main, main) - rules.TrainingCost(rules.ElementIndex("light"), main);
         world.TryEnqueue(2, SimCommand.Train(1, "water"));
         world.TryEnqueue(2, SimCommand.Train(2, "fire"));
         world.TryEnqueue(2, SimCommand.Train(3, "light"));
@@ -177,7 +183,7 @@ public sealed class DiskTrainingPauseTests
         for (int tick = 0; tick < 100 && world.GetView(2).NatureForge; tick++) world.Step();
         var view = world.GetView(2);
         Assert.False(view.NatureForge);
-        Assert.Equal(75, view.CoreBalance);
+        Assert.Equal(balance, view.CoreBalance);
         // 부서진 응집로의 줄은 사라지고 점화로 줄만 남는다.
         Assert.Equal(rules.ElementIndex("light"), Assert.Single(view.TrainingLanes).Element);
         Assert.Equal(1, view.ReservedPopulation);
@@ -188,7 +194,7 @@ public sealed class DiskTrainingPauseTests
             JsonConvert.SerializeObject(world.CaptureMigrationState()))!);
         Assert.True(world.TryResumeGhost(2));
         view = world.GetView(2);
-        Assert.Equal(75, view.CoreBalance);
+        Assert.Equal(balance, view.CoreBalance);
         long remaining = view.TrainingLanes[0].EndTick - view.Tick;
         Assert.Equal((long)Math.Ceiling(rules.TrainingSeconds(view.TrainingLanes[0].Element, view.MainElement) * rules.TickRate), remaining);
         for (int tick = 0; tick < remaining - 1; tick++) world.Step();

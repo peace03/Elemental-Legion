@@ -92,7 +92,8 @@ public sealed class MainWorldMigrationTests
             Assert.Equal(1, view.TrainedCount);
             Assert.Contains(view.Buildings, building => building.Kind == BuildingKind.Collector && !building.IsUnderConstruction);
             Assert.Equal((ulong)4, view.Squads[0].AppliedSequence);
-            Assert.True(view.Squads[1].ReinforcingCount > 0);
+            // 대장이 없는 2번 분대로 향하던 원소는 그 자리에서 2번 분대 대장이 된다(이동 중 분대 생성 규칙).
+            Assert.Equal(1, view.Squads[1].JoinedCount);
             Assert.Equal(rules.TrainingCost(rules.ElementIndex("water"), rules.ElementIndex("water")), view.Journey.SinceLast.CoresSpent);
             Assert.Equal(expires ? rules.DropAmount(rules.ElementIndex("earth")) : 0, view.Journey.SinceLast.CoresIn);
             Assert.Equal(expires ? 0 : 1, view.Journey.SinceLast.Converted);

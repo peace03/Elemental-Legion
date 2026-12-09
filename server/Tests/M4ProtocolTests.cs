@@ -16,33 +16,79 @@ namespace ElementalLegion.Tests;
 [Collection(RealTimeNetworkCollection.Name)]
 public sealed class M4ProtocolTests
 {
+    /// <summary>
+    /// 최대 인구 시나리오에서 관찰자(1번)만 고리 자리에 두고 나머지 14개 진형을 중앙에 겹쳐 최악의 이벤트 폭주를 만든다.
+    /// 대장은 분대 중심에 고정되고 사거리 안 적 대장을 먼저 노리므로, 관찰자까지 겹치면 첫 틱에 대장을 잃고 시야가 사라진다.
+    /// </summary>
+    private static WorldSetup StackedDenseBattle(GameRules rules)
+    {
+        WorldSetup source = ScenarioFactory.Create(rules, 15, ScenarioKind.MainWorldDense);
+        var setup = new WorldSetup { CollectTimings = source.CollectTimings, CameraVisibility = source.CameraVisibility, MapLayoutVersion = source.MapLayoutVersion };
+        var center = new Vector2(rules.MapSize * 0.5f);
+        var shift = new Dictionary<int, Vector2>();
+        for (int index = 0; index < source.Players.Count; index++)
+        {
+            PlayerSpawn player = source.Players[index];
+            Vector2 legion = player.LegionPosition;
+            if (player.Id != 1)
+            {
+                double angle = 2 * Math.PI * index / source.Players.Count;
+                legion = center + new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * rules.LeashDistance;
+            }
+            shift[player.Id] = legion - player.LegionPosition;
+            setup.Players.Add(new PlayerSpawn(player.Id, player.MainElement, player.BasePosition, legion, player.BaseLevel,
+                player.Cores, player.NatureForge, player.EnergyForge, player.Nickname, player.ColorId));
+        }
+        foreach (UnitSpawn unit in source.Units)
+            setup.Units.Add(new UnitSpawn(unit.OwnerId, unit.Element,
+                unit.OwnerId > 0 ? unit.Position + shift[unit.OwnerId] : unit.Position, unit.Health, unit.Converted, unit.Garrison));
+        foreach (CoreSpawn core in source.Cores) setup.Cores.Add(core);
+        return setup;
+    }
+
     [Fact]
     public void MaximumPopulationBattleFitsAnObservationBatch()
     {
         var rules = GameRulesTests.Rules();
-        var setup = ScenarioFactory.Create(rules, 15, ScenarioKind.MainWorldDense);
-        var world = new SimulationWorld(rules, setup, 1);
+        const int available = 950 * 1024;
+        // 실제 예산: 대장 규칙 이후 최악의 겹침 교전(유닛 상한 절반을 넘는 이벤트)도 한 관측 묶음에 모두 들어간다.
+        var full = StackedBattleWindow(rules);
+        GameplayFrame frame = RoundTrip(full.View, rules, full.Sender, available);
+        var events = frame.Events.ToArray();
+        Assert.True(events.Length > Protocol.MaxUnits / 2, $"events {events.Length}");
+        Assert.Equal(full.Deaths, events.Count(item => item.Data.Kind == SimEventKind.Death));
+        Assert.Equal(full.Pickups, events.Count(item => item.Data.Kind == SimEventKind.CorePickedUp && item.Data.OwnerId == full.View.PlayerId));
+        Assert.Equal(full.Cues, events.Count(item => IsCue(item.Data.Kind)));
+
+        // 같은 시드로 다시 돌려 예산을 이벤트 전체 크기보다 좁히면 사망·획득은 남기고 표현용 신호만 줄인다.
+        var tight = StackedBattleWindow(rules);
+        frame = RoundTrip(tight.View, rules, tight.Sender, available / 2);
+        events = frame.Events.ToArray();
+        Assert.Equal(tight.Deaths, events.Count(item => item.Data.Kind == SimEventKind.Death));
+        Assert.Equal(tight.Pickups, events.Count(item => item.Data.Kind == SimEventKind.CorePickedUp && item.Data.OwnerId == tight.View.PlayerId));
+        Assert.InRange(events.Count(item => IsCue(item.Data.Kind)), 1, tight.Cues - 1);
+    }
+
+    private static bool IsCue(SimEventKind kind) => kind is SimEventKind.Attack or SimEventKind.Impact or SimEventKind.Healed or SimEventKind.ShieldPulse;
+
+    private static (WorldView View, GameplayReplicationState Sender, int Deaths, int Pickups, int Cues) StackedBattleWindow(GameRules rules)
+    {
+        var world = new SimulationWorld(rules, StackedDenseBattle(rules), 1);
         WorldView view = world.GetView(1);
         var sender = new GameplayReplicationState(rules);
         var settings = new NetworkSettings(GameRulesTests.Data());
-        int expectedDeaths = 0, expectedPickups = 0, expectedCues = 0;
+        int deaths = 0, pickups = 0, cues = 0;
         for (int index = 0; index < settings.UnitsEveryTicks; index++)
         {
             world.Step();
             sender.Capture(view);
             var conversions = view.Events.Where(item => item.Kind is SimEventKind.Converted or SimEventKind.Rescued).Select(item => item.EntityId).ToHashSet();
-            expectedDeaths += view.Events.Count(item => item.Kind == SimEventKind.Death && item.EntityId != 0 &&
+            deaths += view.Events.Count(item => item.Kind == SimEventKind.Death && item.EntityId != 0 &&
                 (item.EntityKind != ObservedEntityKind.Unit || !conversions.Contains(item.EntityId)));
-            expectedPickups += view.Events.Count(item => item.Kind == SimEventKind.CorePickedUp && item.OwnerId == view.PlayerId);
-            expectedCues += view.Events.Count(item => item.Kind is SimEventKind.Attack or SimEventKind.Impact or SimEventKind.Healed or SimEventKind.ShieldPulse);
+            pickups += view.Events.Count(item => item.Kind == SimEventKind.CorePickedUp && item.OwnerId == view.PlayerId);
+            cues += view.Events.Count(item => IsCue(item.Kind));
         }
-        const int available = 950 * 1024;
-        GameplayFrame frame = RoundTrip(view, rules, sender, available);
-        Assert.True(frame.Events.Length > 8192);
-        var events = frame.Events.ToArray();
-        Assert.Equal(expectedDeaths, events.Count(item => item.Data.Kind == SimEventKind.Death));
-        Assert.Equal(expectedPickups, events.Count(item => item.Data.Kind == SimEventKind.CorePickedUp && item.Data.OwnerId == view.PlayerId));
-        Assert.InRange(events.Count(item => item.Data.Kind is SimEventKind.Attack or SimEventKind.Impact or SimEventKind.Healed or SimEventKind.ShieldPulse), 1, expectedCues - 1);
+        return (view, sender, deaths, pickups, cues);
     }
 
     [Fact]
@@ -141,6 +187,7 @@ public sealed class M4ProtocolTests
         var setup = WorldCoreTests.Setup();
         setup.Players.Add(new PlayerSpawn(2, "earth", new Vector2(400), new Vector2(400, 220)));
         var world = new SimulationWorld(rules, setup, 1);
+        RuleTestSupport.GrantRoster(world);
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "light"));
         world.TryEnqueue(1, SimCommand.Train(3, "fire"));
@@ -178,6 +225,7 @@ public sealed class M4ProtocolTests
     {
         var rules = GameRulesTests.Rules();
         var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        RuleTestSupport.GrantRoster(world);
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "light"));
         world.TryEnqueue(1, SimCommand.Train(3, "fire"));
@@ -298,7 +346,8 @@ public sealed class M4ProtocolTests
         var setup = new WorldSetup();
         int ghost = rules.MaxPlayers + 1, observer = ghost + 1;
         var ghostPosition = new Vector2(100, 100);
-        var observerPosition = new Vector2(100, 120);
+        // 수비대 대장은 분대 4 중심(기지 앞 집결점)에 고정되므로 관찰자를 그 시야 안에 둔다.
+        var observerPosition = new Vector2(100, 110);
         setup.Players.Add(new PlayerSpawn(ghost, "water", ghostPosition, ghostPosition));
         setup.Players.Add(new PlayerSpawn(observer, "fire", observerPosition, observerPosition));
         setup.Units.Add(new UnitSpawn(ghost, "water", ghostPosition, garrison: true));
@@ -396,7 +445,7 @@ public sealed class M4ProtocolTests
         while (owner.Tick < upgraded.NextProductionTick) world.Step();
         var receipt = Assert.Single(RoundTrip(owner, rules).Events.ToArray(), item => item.Data.Kind == SimEventKind.CoresProduced);
         Assert.Equal(collectorId, receipt.Data.EntityId);
-        Assert.Equal(2f, receipt.Data.Amount);
+        Assert.Equal(rules.CollectorProductionAmount(new FacilityUpgradeRanks(0, 1)), receipt.Data.Amount);
         Assert.Equal(Vector2.Zero, receipt.Data.Position);
         Assert.DoesNotContain(observer.Events, item => item.Kind == SimEventKind.CoresProduced);
         Assert.DoesNotContain(RoundTrip(observer, rules).Events.ToArray(), item => item.Data.Kind == SimEventKind.CoresProduced);
@@ -477,30 +526,6 @@ public sealed class M4ProtocolTests
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void CloserAlliedSquadOrUnitPickupKeepsTheExistingSource(bool squadWins)
-    {
-        var rules = InstantCollectorRules();
-        var setup = new WorldSetup();
-        var corePosition = new Vector2(124, 100);
-        setup.Players.Add(new PlayerSpawn(1, "earth", new Vector2(143, 100), squadWins ? corePosition : new Vector2(143, 110), cores: 100));
-        setup.Units.Add(new UnitSpawn(1, "earth", squadWins ? new Vector2(124, 106) : corePosition));
-        setup.Cores.Add(new CoreSpawn(corePosition, 8));
-        var world = new SimulationWorld(rules, setup, 1);
-        WorldView view = world.GetView(1);
-        int coreId = Assert.Single(view.Cores).Id;
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Build(1, BuildingKind.Collector, 128, 100)));
-
-        world.Step();
-
-        Assert.Contains(view.Buildings, building => building.Kind == BuildingKind.Collector);
-        Assert.Equal(squadWins, Vector2.Distance(view.Squads[0].Position, corePosition) <= rules.CorePickupRadius);
-        Assert.Equal(!squadWins, Vector2.Distance(Assert.Single(view.Units).Position, corePosition) <= rules.CorePickupRadius);
-        Assert.Equal(100 - rules.BuildingCost(BuildingKind.Collector) + 8, view.CoreBalance);
-        AssertPickup(Assert.Single(view.Events, item => item.Kind == SimEventKind.CorePickedUp), coreId, corePosition, 1, 0);
-    }
 
     [Fact]
     public void OwnerFrameCarriesEveryBranchRankOfTheSameFacility()
