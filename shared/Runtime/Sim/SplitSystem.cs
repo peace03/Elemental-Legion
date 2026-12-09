@@ -23,7 +23,8 @@ namespace ElementalLegion.Shared.Sim
             if (!player.SplitUnlocked || !player.SplitArmed || world.Tick < player.SplitReadyTick) return CommandFailure.SplitUnavailable;
             if (player.RecallSquad == command.TargetSquad) return CommandFailure.SplitUnavailable;
             SquadState squad = player.Squads[command.TargetSquad - 1];
-            if (CaptainSystem.Captain(world, player, squad) == null) return CommandFailure.SplitUnavailable;
+            UnitState captain = CaptainSystem.Captain(world, player, squad);
+            if (captain == null) return CommandFailure.SplitUnavailable;
             Vector2 target = command.Direction;
             Vector2 offset = target - squad.Position;
             if (offset.LengthSquared() < 1e-6f) return CommandFailure.SplitUnavailable;
@@ -55,8 +56,9 @@ namespace ElementalLegion.Shared.Sim
                 unit.MovementRevision = unchecked(unit.MovementRevision + 1);
             }
             player.SplitReadyTick = world.Tick + world.Rules.SplitCooldownTicks;
+            // 출발점(돌진 목표)을 함께 보내는 이벤트는 원소가 있어야 코덱 검증을 통과하므로 대장 원소를 싣는다.
             world.Events.Add(new SimEvent(SimEventKind.SplitDash, player.Id, squad.CaptainId, 0, squad.Position, count,
-                detail: squad.Id, sourcePosition: target, hasSourcePosition: true));
+                detail: squad.Id, element: captain.Element, sourcePosition: target, hasSourcePosition: true));
             return CommandFailure.None;
         }
     }

@@ -299,6 +299,16 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
+        /// <summary>고정된 대장에게서 비키는 보정이다. 간격 전체를 비키고, 자리가 대장 너머에 있으면 그쪽 옆으로 돈다.</summary>
+        private static Vector2 AroundCaptain(UnitState unit, Vector2 away)
+        {
+            Vector2 push = away * 2;
+            Vector2 toHome = unit.Home - unit.Position;
+            if (Vector2.Dot(toHome, away) >= 0) return push;
+            Vector2 side = Perpendicular(away);
+            return push + (Vector2.Dot(side, toHome) >= 0 ? side : -side) * 2;
+        }
+
         private static void AccumulateSeparation(List<UnitState> units, float distance)
         {
             int count = units.Count;
@@ -344,9 +354,12 @@ namespace ElementalLegion.Shared.Sim
                         if (Vector2.Dot(unit.Position - unit.MoveStart, direction) > 0 &&
                             Vector2.Dot(other.Position - other.MoveStart, direction) < 0)
                             correction += Perpendicular(correction);
-                        // 대장은 분대 중심에 고정되어 밀리지 않으므로 상대 원소가 간격 전체를 비킨다.
-                        unit.Separation -= other.Captain ? correction * 2 : unit.Captain ? Vector2.Zero : correction;
-                        other.Separation += unit.Captain ? correction * 2 : other.Captain ? Vector2.Zero : correction;
+                        // 대장은 분대 중심에 고정되어 밀리지 않으므로 상대 원소가 간격 전체를 비키고,
+                        // 자기 자리 쪽으로 옆걸음해 대장을 돌아간다(정면에서 막혀 멈추지 않도록).
+                        if (other.Captain) unit.Separation += AroundCaptain(unit, -correction);
+                        else if (!unit.Captain) unit.Separation -= correction;
+                        if (unit.Captain) other.Separation += AroundCaptain(other, correction);
+                        else if (!other.Captain) other.Separation += correction;
                     }
                 }
             }
