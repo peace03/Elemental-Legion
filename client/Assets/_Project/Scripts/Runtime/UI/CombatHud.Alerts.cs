@@ -93,6 +93,9 @@ namespace ElementalLegion.Client.UI
 
         private void ShowBaseLevelLock() => ShowCommandAlert(BaseLevelLockMessage, Time.unscaledTimeAsDouble);
 
+        /// <summary>대장 사망·분열 해금 같은 규칙 알림을 전장 상단에 띄운다.</summary>
+        internal void ShowRuleAlert(string message) => ShowCommandAlert(message, Time.unscaledTimeAsDouble);
+
         private void ShowCommandAlert(string message, double now)
         {
             commandAlertMessage = message;

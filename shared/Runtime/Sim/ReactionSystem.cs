@@ -23,7 +23,9 @@ namespace ElementalLegion.Shared.Sim
                 bool applies;
                 if (definition.PreviousHitElement >= 0)
                     applies = target.LastHitOwners[definition.PreviousHitElement] == source.OwnerId && target.LastHitSquads[definition.PreviousHitElement] == source.SquadId && world.Time - target.LastHitTimes[definition.PreviousHitElement] <= definition.Window;
-                else if (definition.Status == StatusKind.Smoke) applies = ((source.SquadId == 1 ? target.SmokeOwners : source.SquadId == 2 ? target.SmokeOwners2 : target.SmokeOwners3) & (1UL << player.Slot)) != 0;
+                else if (definition.Status == StatusKind.Smoke)
+                    applies = ((source.SquadId == 1 ? target.SmokeOwners : source.SquadId == 2 ? target.SmokeOwners2 :
+                        source.SquadId == 3 ? target.SmokeOwners3 : target.SmokeOwners4) & (1UL << player.Slot)) != 0;
                 else
                 {
                     TimedStatus status = target.Statuses[(int)definition.Status];
@@ -31,7 +33,8 @@ namespace ElementalLegion.Shared.Sim
                 }
                 if (!applies) continue;
                 matches |= 1UL << i;
-                if (definition.Kind == ReactionKind.Electrocute) { damageMultiplier *= definition.DamageMultiplier; chainBonus += definition.ChainBonus; }
+                // 증폭형(감전·항성 섬광)은 발동 공격의 피해와 연쇄 반경을 키운다.
+                if (definition.Behavior == ReactionBehavior.Amplify) { damageMultiplier *= definition.DamageMultiplier; chainBonus += definition.ChainBonus; }
             }
             return matches;
         }
@@ -46,17 +49,17 @@ namespace ElementalLegion.Shared.Sim
                 world.Metrics.ReactionBuffer[(int)definition.Kind]++;
                 world.Events.Add(new SimEvent(SimEventKind.Reaction, source.OwnerId, source.Id, target.Id, target.Position, detail: (int)definition.Kind,
                     element:source.Element,sourcePosition:source.Position,hasSourcePosition:true,entityId:target.Id));
-                switch (definition.Kind)
+                switch (definition.Behavior)
                 {
-                    case ReactionKind.Freeze:
+                    case ReactionBehavior.Slow:
+                        // 빙결·결정화: 같은 둔화 상태(Freeze)를 더 강한 값으로 덮어쓴다.
                         CombatSystem.ApplyStatus(world, target, StatusKind.Freeze, source, definition.Duration, definition.SpeedDebuff);
                         CombatSystem.RefreshMultipliers(target, world.Time);
                         break;
-                    case ReactionKind.Steam:
-                    case ReactionKind.Sandstorm:
+                    case ReactionBehavior.Zone:
                         CreateArea(world, source, target, definition);
                         break;
-                    case ReactionKind.BurnSpread:
+                    case ReactionBehavior.Spread:
                         TimedStatus burn = target.Statuses[(int)StatusKind.Burn];
                         world.Grid.Query(target.Position, definition.Radius, candidates, source.OwnerId, sameOwner: false);
                         foreach (UnitState extra in candidates)
@@ -72,7 +75,7 @@ namespace ElementalLegion.Shared.Sim
                             }
                         }
                         break;
-                    case ReactionKind.PlasmaBurst:
+                    case ReactionBehavior.Burst:
                         world.Grid.Query(target.Position, definition.Radius, candidates, source.OwnerId, sameOwner: false);
                         float damage = definition.Damage * CombatSystem.AttackMultiplier(world, source);
                         foreach (UnitState extra in candidates)

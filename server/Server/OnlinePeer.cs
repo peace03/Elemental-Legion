@@ -29,6 +29,8 @@ internal sealed class OnlinePeer(AccountIdentity account, int element)
     public bool Disconnected => abort.IsCancellationRequested;
     public int Element { get; set; } = element;
     public bool Ready { get; set; }
+    /// <summary>대기실에서 고를 수 있는 주력 원소 비트. 0이면 제한하지 않는다(계정 진행이 없는 로컬 경로).</summary>
+    public ulong AllowedElements { get; set; }
     internal long? LastLobbyChatAt;
     internal long? LastPongAt;
     public bool OpeningParticipant { get; set; }

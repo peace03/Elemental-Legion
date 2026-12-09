@@ -28,6 +28,9 @@ namespace ElementalLegion.Client.Bootstrap
         private bool singleplayerSession;
         /// <summary>true면 현재 전장이 튜토리얼이다. 승리하면 완료를 저장한다.</summary>
         private bool tutorialSession;
+        /// <summary>마지막으로 받은 인터넷 계정 진행. 서버 검증 결과를 보여 주기만 하고 판단은 서버가 한다.</summary>
+        private OnlineRoomService.Progression onlineProgression;
+        private string progressionServiceUrl;
 
         private static string ReadRelayTestUrl()
         {
@@ -89,7 +92,7 @@ namespace ElementalLegion.Client.Bootstrap
             PlayMenuBackgroundMusic();
             showingRoomForm = false;
             NewScreen();
-            screen.BuildRoomIndex(roomCards, ShowRoomForm, RefreshRooms, ServerBack);
+            screen.BuildRoomIndex(roomCards, ShowRoomForm, RefreshRooms, ServerBack, ProgressionSummary(), ProgressionUnlocks());
             if (detail.Length > 0) screen.SetConnecting(false, detail);
             screen.Focus();
         }
@@ -105,6 +108,60 @@ namespace ElementalLegion.Client.Bootstrap
                 () => Navigate("ServerBrowser"), StartSingleplayer, StartTutorial, OpenSettings,
                 () => screen.ShowMatchups(rules, document, elementNames), Quit, preferences.TutorialCompleted);
             screen.Focus();
+        }
+
+        /// <summary>시작 원소 목록 순번이 계정 해금 범위 밖이면 해금한 첫 원소로 바꾼다. 진행이 없으면 그대로 둔다.</summary>
+        private int UnlockedStartingIndex(int index)
+        {
+            if (onlineProgression == null || IsStartingUnlocked(index)) return index;
+            for (int option = 0; option < rules.StartingElements.Count; option++)
+                if (IsStartingUnlocked(option)) return option;
+            return index;
+        }
+
+        private bool IsStartingUnlocked(int index) =>
+            onlineProgression == null || Array.IndexOf(onlineProgression.unlocked, rules.Elements[rules.StartingElements[index]].Id) >= 0;
+
+        private bool[] LockedStartingElements()
+        {
+            if (onlineProgression == null) return null;
+            var locked = new bool[rules.StartingElements.Count];
+            for (int index = 0; index < locked.Length; index++) locked[index] = !IsStartingUnlocked(index);
+            return locked;
+        }
+
+        private string ProgressionSummary()
+        {
+            if (onlineProgression == null) return null;
+            var unlocked = new List<string>();
+            foreach (string id in onlineProgression.unlocked)
+                if (rules.TryElementIndex(id, out int index)) unlocked.Add(elementNames[index]);
+            return $"경험치 {onlineProgression.xp} · 해금 {string.Join(", ", unlocked)} · 해금 비용 {onlineProgression.unlockCost}";
+        }
+
+        private IReadOnlyList<(string Label, Action Unlock)> ProgressionUnlocks()
+        {
+            var unlocks = new List<(string, Action)>();
+            if (onlineProgression == null || onlineProgression.xp < onlineProgression.unlockCost) return unlocks;
+            foreach (string id in onlineProgression.choices)
+            {
+                if (!rules.TryElementIndex(id, out int index)) continue;
+                string captured = id;
+                unlocks.Add((elementNames[index], () => UnlockElement(captured)));
+            }
+            return unlocks;
+        }
+
+        private void UnlockElement(string id)
+        {
+            if (busy || progressionServiceUrl == null) return;
+            string serviceUrl = progressionServiceUrl;
+            StartCoroutine(RoomRequest(async token =>
+                await new OnlineRoomService(serviceUrl).Unlock(preferences.Nickname, id, token), progress =>
+            {
+                onlineProgression = progress;
+                ShowBrowser("주력 원소를 해금했습니다.");
+            }, "원소를 해금하는 중…"));
         }
 
         private void ShowRoomForm()
@@ -127,9 +184,18 @@ namespace ElementalLegion.Client.Bootstrap
             StartCoroutine(RoomRequest(async token =>
             {
                 string serviceUrl = await ResolveOnlineService(token);
-                return new { ServiceUrl = serviceUrl, Rooms = await new OnlineRoomService(serviceUrl).List(token) };
+                var service = new OnlineRoomService(serviceUrl);
+                OnlineRoomService.Room[] rooms = await service.List(token);
+                OnlineRoomService.Progression progress = null;
+                // 진행 조회가 실패해도 방 목록은 보여 준다. 입장권 발급 때 서버가 다시 검증한다.
+                try { progress = await service.GetProgression(preferences.Nickname, token); }
+                catch (Exception failure) when (!(failure is OperationCanceledException)) { Debug.Log("계정 진행을 불러오지 못했습니다: " + failure.Message); }
+                return new { ServiceUrl = serviceUrl, Rooms = rooms, Progress = progress };
             }, listing =>
             {
+                onlineProgression = listing.Progress;
+                progressionServiceUrl = listing.ServiceUrl;
+                element = UnlockedStartingIndex(element);
                 var cards = new List<ClientScreen.RoomCard>(listing.Rooms.Length);
                 foreach (OnlineRoomService.Room room in listing.Rooms)
                     cards.Add(new ClientScreen.RoomCard(room.title, room.count, room.capacity, room.running,
@@ -335,6 +401,7 @@ namespace ElementalLegion.Client.Bootstrap
                             },
                                 transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
                             if (singleplayerSession) screen.ConfigureLobbySingleplayer();
+                            else if (target?.ServiceUrl != null) screen.SetLobbyLockedElements(LockedStartingElements());
                             else screen.ConfigureLobbyChat(network.ChatMaxLength, transport.SendLobbyChat);
                             screen.Focus();
                             if (rules.StartingElements[element] != lobby.Members[lobby.SelfIndex].Element)

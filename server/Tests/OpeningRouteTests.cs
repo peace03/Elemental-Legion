@@ -59,15 +59,22 @@ public sealed class OpeningRouteTests
         Assert.True(world.TryChooseSpawn(out var home, out var legion));
         Assert.True(world.TryAddPlayer(new PlayerSpawn(1, "water", home, legion)));
         world.Step();
-        Assert.Equal(4, TotalCores(world));
-        for (int tick = 1; tick < 60 * rules.TickRate; tick++) world.Step();
+        Assert.Equal(rules.OpeningCoreBundleSize, TotalCores(world));
+        // 시작 군단이 근처 묶음을 주울 수 있으므로 주운 양을 근처 공급에 더해 확인한다.
+        int picked = 0;
+        for (int tick = 1; tick < 60 * rules.TickRate; tick++)
+        {
+            world.Step();
+            foreach (SimEvent item in world.GetView(1).Events)
+                if (item.Kind == SimEventKind.CorePickedUp && item.OwnerId == 1) picked += (int)item.Amount;
+        }
         var cores = Snapshot(world)["Cores"]!;
         double baselineExpiry = world.Metrics.Tick * rules.DeltaTime + rules.CoreLifetime;
         var baseline = cores.Where(core => (double)core["Expires"]! <= baselineExpiry).ToArray();
-        Assert.Equal(20, baseline.Sum(core => (int)core["Amount"]!));
+        Assert.Equal(rules.MapCoreSpawnPerPlayerPerMinute, picked + baseline.Sum(core => (int)core["Amount"]!));
         Assert.Equal(baseline.Length, baseline.Select(core => Position(core["Position"]!)).Distinct().Count());
-        Assert.Equal(12, baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) <= rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
-        Assert.Equal(8, baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) > rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
+        Assert.Equal(rules.OpeningNearbyBundlesPerMinute * rules.OpeningCoreBundleSize, picked + baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) <= rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
+        Assert.Equal(rules.OpeningSharedBundlesPerMinute * rules.OpeningCoreBundleSize, baseline.Where(core => Vector2.Distance(Position(core["Position"]!), legion) > rules.OpeningFirstCoreMaxDistance + 0.01f).Sum(core => (int)core["Amount"]!));
     }
 
     [Theory]
@@ -207,7 +214,7 @@ public sealed class OpeningRouteTests
         Assert.Equal(expected["Credit"], actual["Credit"]);
         Assert.Equal(expected["Phase"], actual["Phase"]);
         Assert.Equal((long)expected["NextTick"]! + 301, (long)actual["NextTick"]!);
-        Assert.Equal(20, TotalCores(continuous));
+        Assert.Equal(rules.MapCoreSpawnPerPlayerPerMinute, TotalCores(continuous));
         Assert.Equal(TotalCores(continuous), TotalCores(reused));
     }
 
@@ -223,11 +230,20 @@ public sealed class OpeningRouteTests
         var disk = SimulationWorld.RestoreCheckpoint(rules, before.ToObject<WorldCheckpoint>()!);
         var migrated = SimulationWorld.RestoreMigrationState(rules, JObject.FromObject(world.CaptureMigrationState()).ToObject<MigrationWorldState>()!);
         Assert.True(JToken.DeepEquals(before["Ecology"], Snapshot(disk)["Ecology"]));
-        foreach (string field in new[] { "Units", "Buildings", "Cores" })
+        // 디스크 복원은 플레이어를 유령으로 시작해 원소의 Home을 현재 위치로 고정한다. 대장 승격 직후 진형 자리로
+        // 걷는 중인 수비대가 있을 수 있으므로 Home은 비교에서 뺀다.
+        JToken WithoutHome(JToken units)
+        {
+            var copy = units.DeepClone();
+            foreach (JObject unit in copy) unit.Remove("Home");
+            return copy;
+        }
+        Assert.True(JToken.DeepEquals(WithoutHome(before["Units"]!), WithoutHome(Snapshot(disk)["Units"]!)));
+        foreach (string field in new[] { "Buildings", "Cores" })
             Assert.True(JToken.DeepEquals(before[field], Snapshot(disk)[field]));
         Assert.True(disk.TryResumeGhost(1));
         disk.Step();
-        Assert.Equal(4, TotalCores(disk));
+        Assert.Equal(rules.OpeningCoreBundleSize, TotalCores(disk));
         Assert.Equal(before["Ecology"]!["Schedules"]![0]!["Phase"], Snapshot(disk)["Ecology"]!["Schedules"]![0]!["Phase"]);
         for (int tick = 0; tick < 400; tick++) { world.Step(); migrated.Step(); }
         Assert.True(JToken.DeepEquals(Snapshot(world), Snapshot(migrated)));
@@ -281,7 +297,7 @@ public sealed class OpeningRouteTests
         }
         world.Step();
         Assert.Equal(0, world.Metrics.Attacks);
-        Assert.Equal(players * 4, TotalCores(world));
+        Assert.Equal(players * rules.OpeningCoreBundleSize, TotalCores(world));
     }
 
     [Fact]
@@ -341,7 +357,7 @@ public sealed class OpeningRouteTests
         Assert.Equal(actual, home);
         Assert.True(restored.TryAddPlayer(new PlayerSpawn(1, "water", home, start)));
         restored.Step();
-        Assert.Equal(4, TotalCores(restored));
+        Assert.Equal(rules.OpeningCoreBundleSize, TotalCores(restored));
     }
 
     [Fact]
@@ -361,7 +377,7 @@ public sealed class OpeningRouteTests
         Assert.True(world.TryChooseSpawn(out var laterHome, out var laterStart));
         Assert.True(world.TryAddPlayer(new PlayerSpawn(3, "water", laterHome, laterStart)));
         for (int tick = 0; tick < 30 * rules.TickRate; tick++) world.Step();
-        Assert.Equal(20 + 20 + 8, TotalCores(world));
+        Assert.Equal(2 * rules.MapCoreSpawnPerPlayerPerMinute + 2 * rules.OpeningCoreBundleSize, TotalCores(world));
         var schedules = Snapshot(world)["Ecology"]!["Schedules"]!;
         var empty = Assert.Single(schedules, item => !(bool)item["FirstGranted"]!);
         Assert.Equal(0, (long)empty["Credit"]!);

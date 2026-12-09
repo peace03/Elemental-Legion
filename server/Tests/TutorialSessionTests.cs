@@ -180,9 +180,9 @@ public sealed class TutorialSessionTests
         int second = driver.Rules.TickRate;
         while (driver.Stage < TutorialStages.Reinforce) Assert.True(driver.Client.SkipTutorialStage());
         int Garrison() => driver.World.Units.Count(unit => unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 &&
-            unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing);
+            unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing && !unit.Captain);
         Assert.True(Garrison() > 0);
-        // 수비대를 야전으로 모두 내보내 G 집결로 보낼 병력이 없게 만든다.
+        // 대장을 뺀 수비대를 야전으로 모두 내보내 G 집결로 보낼 병력이 없게 만든다(대장은 분대를 떠나지 않는다).
         driver.StepUntil(() => Garrison() == 0, 10 * second, "수비대 비우기", () =>
         {
             if (Garrison() > 0) driver.Client.SendQuickTransfer(driver.Next, 4, 1);
@@ -221,7 +221,7 @@ public sealed class TutorialSessionTests
             if (unit.Health > 0 && (unit.OwnerId < 0 || unit.OwnerId == TutorialScenario.HumanId && !unit.Garrison))
             { unit.Health = 0; unit.Dead = true; }
         driver.Step(driver.Rules.TickRate * 5);
-        Assert.Equal(ConnectionState.Connected, driver.Client.State);
+        Assert.True(driver.Client.State == ConnectionState.Connected, driver.Client.Error);
         Assert.Equal(TutorialStages.Combat, driver.Stage);
         Assert.Equal(driver.Rules.StartFieldUnitCount,
             driver.World.Units.Count(unit => unit.OwnerId == TutorialScenario.HumanId && !unit.Garrison && unit.Health > 0));

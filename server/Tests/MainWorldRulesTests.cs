@@ -52,7 +52,7 @@ public sealed class MainWorldRulesTests
         Assert.Equal(140f, rules.OpeningNextGroupMaxDistance);
         Assert.Equal(20f, rules.OpeningFirstCoreMinDistance);
         Assert.Equal(35f, rules.OpeningFirstCoreMaxDistance);
-        Assert.Equal(20, rules.OpeningCoreBundleSize * (rules.OpeningNearbyBundlesPerMinute + rules.OpeningSharedBundlesPerMinute));
+        Assert.Equal(rules.MapCoreSpawnPerPlayerPerMinute, rules.OpeningCoreBundleSize * (rules.OpeningNearbyBundlesPerMinute + rules.OpeningSharedBundlesPerMinute));
     }
 
     [Fact]

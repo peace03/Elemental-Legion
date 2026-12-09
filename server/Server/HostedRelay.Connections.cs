@@ -63,7 +63,7 @@ internal sealed partial class HostedRelay
             {
                 string key = NewKey(out byte[] proof);
                 slot = new Slot(ticket.Account, ticket.FreshElement, key, proof, clock.GetUtcNow() + PairTimeout)
-                { Player = player, Order = ++room!.NextOrder };
+                { Player = player, Order = ++room!.NextOrder, JoinedAt = clock.GetUtcNow() };
                 room.Players.Add(ticket.Account.Id, slot);
             }
         }
@@ -79,8 +79,14 @@ internal sealed partial class HostedRelay
         {
             Candidate? standby;
             bool hostLeaving, close;
+            TimeSpan played = TimeSpan.Zero;
             lock (gate)
             {
+                if (room.RunningSince != default)
+                {
+                    DateTimeOffset from = slot.JoinedAt > room.RunningSince ? slot.JoinedAt : room.RunningSince;
+                    played = clock.GetUtcNow() - from;
+                }
                 room.Players.Remove(ticket.Account.Id);
                 slot.Finished.TrySetResult();
                 slot.Bridge?.Socket.Abort();
@@ -90,6 +96,7 @@ internal sealed partial class HostedRelay
                 close = room.CreatorPaired && room.Players.Count == 0;
             }
             standby?.Session?.Stop.Cancel();
+            AwardProgress(ticket.Account.Id, room.Info.Id, played);
             if (close) await CloseRoom(room, "roomClosed");
             else if (hostLeaving) await BeginMigration(room, true, ticket.Account.Id);
             else await PrepareCandidate(room);
@@ -246,6 +253,8 @@ internal sealed partial class HostedRelay
                         room.LastState = clock.GetUtcNow();
                         if (running && !room.Info.Running || state.Tick.HasValue && state.Tick != session.LastTick)
                             session.TickChangedAt = room.LastState;
+                        // 경험치는 중계가 직접 본 '시작된 방' 시간으로만 계산한다.
+                        if (running && room.RunningSince == default) room.RunningSince = room.LastState;
                         room.Info = room.Info with { Count = count, Running = running };
                         session.LastTick = state.Tick ?? session.LastTick;
                         if (running && state.Tick == 0)

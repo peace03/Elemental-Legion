@@ -193,7 +193,7 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
         Assert.All(cores, core =>
         {
             Assert.True(core.MapSpawn);
-            Assert.Equal(4, core.Amount);
+            Assert.Equal(rules.OpeningCoreBundleSize, core.Amount);
             Assert.InRange(core.Position.X, 0, rules.MapSize);
             Assert.InRange(core.Position.Y, 0, rules.MapSize);
             Assert.All(StateOf(world).Buildings, building =>

@@ -212,11 +212,11 @@ public sealed class M4EcologyTests
         Assert.Empty(view.Cores);
         Assert.Equal(0, view.CoreBalance);
         network.Step();
-        Assert.Equal(4, view.Cores.Sum(core => core.Amount));
+        Assert.Equal(rules.OpeningCoreBundleSize, view.Cores.Sum(core => core.Amount));
         Assert.All(view.Cores, core => Assert.InRange(Vector2.Distance(core.Position, view.LegionPosition),
             rules.OpeningFirstCoreMinDistance, rules.OpeningFirstCoreMaxDistance));
         for (int tick = 1; tick < 12 * rules.TickRate; tick++) network.Step();
-        Assert.Equal(4, view.CoreBalance + view.Cores.Sum(core => core.Amount));
+        Assert.Equal(rules.OpeningCoreBundleSize, view.CoreBalance + view.Cores.Sum(core => core.Amount));
     }
 
     [Fact]
@@ -270,8 +270,9 @@ public sealed class M4EcologyTests
         for (int tick = 0; tick <= (int)Math.Ceiling(rules.NatureTrainSeconds * rules.TickRate); tick++) network.Step();
         Assert.Equal(rules.StartGarrisonUnitCount + 1, view.GarrisonCount);
         Assert.Equal(CommandAdmission.Accepted, network.Command(owner, SimCommand.Rally(++sequence)));
-        for (int tick = 0; tick < rules.TickRate * 20 && view.GarrisonCount != 0; tick++) network.Step();
-        Assert.Equal((long)rules.StartGarrisonUnitCount + 1, view.GarrisonArrivals);
+        // 수비대 대장은 분대를 떠나지 않으므로 대장을 뺀 수비대 전원이 군단에 도착한다.
+        for (int tick = 0; tick < rules.TickRate * 20 && view.GarrisonCount > 1; tick++) network.Step();
+        Assert.Equal((long)rules.StartGarrisonUnitCount, view.GarrisonArrivals);
     }
 
     [Fact]

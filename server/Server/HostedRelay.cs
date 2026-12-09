@@ -34,6 +34,15 @@ internal sealed partial class HostedRelay(GameRules rules, IAccountStore account
     private readonly Dictionary<string, Room> rooms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, OnlineTicket> tickets = new(StringComparer.Ordinal);
     private readonly byte[] passwordPepper = RandomNumberGenerator.GetBytes(KeyBytes);
+    /// <summary>계정 진행(경험치·해금) 저장소다. 없으면 경험치를 주지 않는다.</summary>
+    internal FileProgressionStore? Progression { get; init; }
+
+    private void AwardProgress(string accountId, string roomId, TimeSpan played)
+    {
+        if (Progression == null || played <= TimeSpan.Zero) return;
+        try { Progression.Award(accountId, roomId, played); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { }
+    }
 
     private sealed class Room(OnlineRoomInfo info, AccountIdentity creator, byte[] hostProof, byte[]? passwordDigest,
         DateTimeOffset deadline)
@@ -60,6 +69,8 @@ internal sealed partial class HostedRelay(GameRules rules, IAccountStore account
         public readonly SemaphoreSlim UploadGate = new(1, 1);
         public Task? MigrationTask;
         public DateTimeOffset MigrationStarted;
+        // 호스트가 처음 '시작됨'을 보고한 시각이다. 경험치 계산 기준이다.
+        public DateTimeOffset RunningSince;
         public DateTimeOffset PasswordReset;
         public int RoomFailures;
         public Dictionary<string, int> AccountFailures { get; } = new(StringComparer.Ordinal);
@@ -80,6 +91,7 @@ internal sealed partial class HostedRelay(GameRules rules, IAccountStore account
         public HostBridge? Bridge;
         public readonly SemaphoreSlim SendGate = new(1, 1);
         public bool Capable, Leaving;
+        public DateTimeOffset JoinedAt;
         public bool AuthoritySent;
         public bool Terminal;
         public long Order;

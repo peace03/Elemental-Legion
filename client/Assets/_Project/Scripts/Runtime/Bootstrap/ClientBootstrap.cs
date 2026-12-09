@@ -436,6 +436,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (input.Controls.Pressed(ControlBindings.Rally)) Rally();
             if (input.Controls.Pressed(ControlBindings.Recall)) Recall();
             if (input.Controls.Pressed(ControlBindings.Evacuation)) Evacuate();
+            if (input.Controls.Pressed(ControlBindings.Split)) Split();
             hud.HandleManagementShortcuts();
         }
 
@@ -582,7 +583,7 @@ namespace ElementalLegion.Client.Bootstrap
             PresentQuickTransferResult(request, failure switch
             {
                 CommandFailure.Busy => "보낼 병력이 없습니다.",
-                CommandFailure.PopulationCap => "수비대 자리가 부족합니다.",
+                CommandFailure.PopulationCap => "인구 상한에 도달했습니다.",
                 _ => CombatHud.FailureMessage(failure)
             });
             audioPool.PlayUi("command_rejected");
@@ -896,6 +897,33 @@ namespace ElementalLegion.Client.Bootstrap
             audioPool.Click();
         }
 
+        /// <summary>
+        /// 분열: 선택한 대표 분대의 절반을 마우스 커서 방향으로 돌진시킨다. 해금·무장·재사용 대기는 서버가 판정하고,
+        /// 여기서는 불가능한 경우의 불필요한 전송과 안내만 줄인다.
+        /// </summary>
+        private void Split()
+        {
+            if (GameplayInputBlocked || connection?.State != ConnectionState.Connected || Mouse.current == null) return;
+            GameplayFrame frame = connection.Gameplay.State;
+            if (!frame.SplitUnlocked) { hud.ShowRuleAlert("분열은 30기 이상 분대를 대장째 무너뜨리면 해금됩니다."); return; }
+            if (!frame.SplitArmed) { hud.ShowRuleAlert("양성한 원소를 분대에 넣으면 분열을 쓸 수 있습니다."); return; }
+            if (frame.SplitReadyTick > frame.Tick)
+            {
+                hud.ShowRuleAlert($"분열 재사용 대기 {(frame.SplitReadyTick - frame.Tick) / (float)rules.TickRate:0}초");
+                return;
+            }
+            byte squad = squadControl.Representative;
+            if (squad < 1 || squad > 4) return;
+            Vector2 cursor = Mouse.current.position.ReadValue();
+            if (!legionCamera.View.pixelRect.Contains(cursor)) return;
+            Ray ray = legionCamera.View.ScreenPointToRay(cursor);
+            if (!visuals.TryProjectGround(ray, out Vector3 point)) return;
+            float mapSize = connection.WorldRules.MapSize;
+            if (point.x < 0 || point.x > mapSize || point.z < 0 || point.z > mapSize) return;
+            connection.SendSplit(++sequence, squad, new System.Numerics.Vector2(point.x, point.z));
+            audioPool.Click();
+        }
+
         private void Rally()
         {
             if (GameplayInputBlocked || connection == null || connection.State != ConnectionState.Connected || !CanRally) return;
@@ -1077,6 +1105,11 @@ namespace ElementalLegion.Client.Bootstrap
                     }
                     continue;
                 }
+                if (data.OwnerId == connection.PlayerId && data.Kind == SimEventKind.CaptainFallen)
+                    hud.ShowRuleAlert(data.Amount > 0 ? $"{data.Detail}분대 대장이 쓰러졌습니다 · {data.Amount:N0}기 전향 가능"
+                        : $"{data.Detail}분대 대장이 쓰러졌습니다");
+                else if (data.OwnerId == connection.PlayerId && data.Kind == SimEventKind.SplitUnlocked)
+                    hud.ShowRuleAlert("분열 해금 · 양성한 원소를 분대에 넣으면 F로 사용");
                 if(data.Kind==SimEventKind.CommandRejected)
                 {
                     if (PresentRejectedQuickTransfer(data)) continue;

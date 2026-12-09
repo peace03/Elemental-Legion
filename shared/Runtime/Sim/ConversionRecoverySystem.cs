@@ -9,8 +9,8 @@ namespace ElementalLegion.Shared.Sim
         internal static bool CanAccept(WorldState world, PlayerState player, byte squad, bool reserved = false)
         {
             int ownReservation = reserved ? 1 : 0;
-            return player.Population + player.ReservedPopulation - ownReservation < player.PopulationCap &&
-                (squad != 4 || TrainingSystem.GarrisonSlotsUsed(world, player) - ownReservation < world.Rules.GarrisonCap(player.BaseLevel));
+            // 4번 분대(본진)도 일반 분대라 인원 상한이 없다. 인구 상한만 본다.
+            return player.Population + player.ReservedPopulation - ownReservation < player.PopulationCap;
         }
 
         internal static void Add(WorldState world, ConversionCandidateState candidate)
@@ -84,6 +84,7 @@ namespace ElementalLegion.Shared.Sim
                         world.Rules.Elements[candidate.Element].Hp * (secured ? world.Rules.PvpRecoveryConvertedHealthRatio : world.Rules.PvpRecoveryRescuedHealthRatio),
                         candidate.Converted || secured, squad == 4, candidate.WasNeutral, world.Rules.Elements.Count)
                     {
+                        MaxHealth = world.Rules.Elements[candidate.Element].Hp,
                         SquadId = squad, RescuedOnce = candidate.RescuedOnce || rescued, Home = candidate.Position,
                         Role = world.Rules.Elements[candidate.Element].Role, MovementRevision = unchecked(candidate.MovementRevision + 1),
                         TrainingAttackBonus = rescued ? candidate.TrainingAttackBonus : 0,

@@ -9,11 +9,13 @@ namespace ElementalLegion.Shared.Sim
     {
         /// <summary>
         /// 원소 count기를 주문한다. forgeTarget은 <see cref="TrainingForgeChoice"/>의 자동·전체 값이거나 내 양성소 ID다.
-        /// 전체(Shift)는 같은 계열 완공 양성소마다 count기씩이며, 합계로 핵·인구·수비대 자리를 검사해 하나라도 모자라면 전부 거절한다.
+        /// 전체(Shift)는 같은 계열 완공 양성소마다 count기씩이며, 합계로 핵·인구를 검사해 하나라도 모자라면 전부 거절한다.
         /// </summary>
         internal static CommandFailure Start(WorldState world, PlayerState player, int element, int count, byte targetSquad,
             int forgeTarget = TrainingForgeChoice.Auto)
         {
+            // 양성 가능 원소는 주 원소와 전향·투입으로 얻은 원소뿐이다.
+            if ((player.Roster & (1UL << element)) == 0) return CommandFailure.NotInRoster;
             ElementGroup group = world.Rules.Elements[element].Group;
             bool nature = group == ElementGroup.Nature;
             bool each = forgeTarget == TrainingForgeChoice.EachForge;
@@ -35,8 +37,6 @@ namespace ElementalLegion.Shared.Sim
             int units = forges * count;
             if (player.NextTrainingOrderId > ulong.MaxValue - (ulong)units) return CommandFailure.Busy;
             if (units > player.PopulationCap - player.Population - player.ReservedPopulation) return CommandFailure.PopulationCap;
-            if (targetSquad == 4 && units > world.Rules.GarrisonCap(player.BaseLevel) - GarrisonSlotsUsed(world, player))
-                return CommandFailure.PopulationCap;
             if (forges == 0 || !world.Rules.IsUnlocked(player.BaseLevel, nature ? "forge_nature" : "forge_energy")) return CommandFailure.NotUnlocked;
             if (player.Cores < totalCost) return CommandFailure.InsufficientCores;
             if (!world.TryReserveUnitSlots(units)) return CommandFailure.PopulationCap;
@@ -124,10 +124,12 @@ namespace ElementalLegion.Shared.Sim
             Vector2 position = ReservePosition(world, player);
             UnitState unit = world.AddUnit(player.Id, element, position, garrison: order.TargetSquad == 4, consumeReservation: true);
             unit.TrainingAttackBonus = order.AttackBonus;
+            unit.FromForge = true;
             if (order.TargetSquad != 4)
             {
                 unit.SquadId = 0; unit.DestinationSquadId = order.TargetSquad; unit.IsReinforcing = true;
             }
+            else CaptainSystem.ArmSplit(player, unit);
             world.Metrics.Trained++;
             if (player.TrainedCount < long.MaxValue - player.ConvertedCount) player.TrainedCount++;
             world.Events.Add(new SimEvent(SimEventKind.Trained, player.Id, 0, unit.Id, position,element:element,entityId:unit.Id));
@@ -145,6 +147,7 @@ namespace ElementalLegion.Shared.Sim
                     unit.SquadId = unit.DestinationSquadId; unit.DestinationSquadId = 0; unit.IsReinforcing = false; unit.Garrison = unit.SquadId == 4;
                     unit.IsSquadTransfer = false;
                     player.FormationDirty = true;
+                    CaptainSystem.ArmSplit(player, unit);
                     if (player.GarrisonArrivals < long.MaxValue) player.GarrisonArrivals++;
                 }
             }

@@ -309,13 +309,24 @@ public static class WorldSaveMigration
         stream.Flush(flushToDisk: true);
     }
 
+    private static long PaidOrders(JToken player)
+    {
+        long paid = 0;
+        if (player["Training"] is JArray training) paid += training.Sum(order => (long?)order["Cost"] ?? 0);
+        if (player["TrainingLanes"] is JArray lanes)
+            foreach (JToken lane in lanes)
+                if (lane["Orders"] is JArray orders) paid += orders.Sum(order => (long?)order["Cost"] ?? 0);
+        return paid;
+    }
+
     private static JObject Summary(string name, string text, JObject before, JObject after, bool backup)
     {
         static JObject Totals(JObject world) => new()
         {
             ["Players"] = ((JArray)world["Players"]!).Count, ["Units"] = ((JArray)world["Units"]!).Count,
             ["Buildings"] = ((JArray)world["Buildings"]!).Count, ["Cores"] = ((JArray)world["Cores"]!).Count,
-            ["Areas"] = ((JArray)world["Areas"]!).Count, ["Balance"] = world["Players"]!.Sum(player => (long)player["Cores"]!),
+            // 값이 내린 대기 주문의 차액 환불은 주문 지불액에서 잔고로 옮겨 갈 뿐이므로 둘을 합쳐 비교한다.
+            ["Areas"] = ((JArray)world["Areas"]!).Count, ["Balance"] = world["Players"]!.Sum(player => (long)player["Cores"]! + PaidOrders(player)),
             ["CoreAmount"] = world["Cores"]!.Sum(core => (long)core["Amount"]!)
         };
         JObject oldTotals = Totals(before), newTotals = Totals(after);

@@ -474,6 +474,12 @@ namespace ElementalLegion.Shared.Net
             Protocol.WriteRecall(writer,sequence,squad);Send();
         }
 
+        public void SendSplit(ulong sequence, byte squad, Vector2 target)
+        {
+            if (State != ConnectionState.Connected || IsMigrating) return;
+            Protocol.WriteSplit(writer, sequence, squad, target); Send();
+        }
+
         public void SendAcknowledgeJourney(ulong sequence)
         {
             if(State!=ConnectionState.Connected||IsMigrating)return;

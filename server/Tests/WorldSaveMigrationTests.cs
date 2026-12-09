@@ -66,7 +66,7 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(7UL, (ulong)Assert.Single((JArray)nature["Orders"]!)["Id"]!);
         Assert.Equal(tick, (long)nature["StartTick"]!);
         Assert.Equal(tick + (long)Math.Ceiling(rules.TrainingSeconds(water, water) * rules.TickRate), (long)nature["EndTick"]!);
-        Assert.Equal((long)source["Players"]![0]!["Cores"]! + (long)light["Cost"]!, (long)result["Players"]![0]!["Cores"]!);
+        Assert.Equal((long)source["Players"]![0]!["Cores"]! + (long)light["Cost"]! + Refund(source, rules), (long)result["Players"]![0]!["Cores"]!);
     }
 
     [Fact]
@@ -93,7 +93,7 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(before["Units"]![0]!["LastHitTimes"], result["Units"]![0]!["LastHitTimes"]);
         Assert.Equal(before["Units"]![0]!["LastHitOwners"], result["Units"]![0]!["LastHitOwners"]);
         var player = result["Players"]![0]!;
-        Assert.Equal(before["Players"]![0]!["Cores"], player["Cores"]);
+        Assert.Equal((long)before["Players"]![0]!["Cores"]! + Refund(before, rules), (long)player["Cores"]!);
         Assert.Equal(before["Players"]![0]!["Explored"], player["Explored"]);
         Assert.Equal(10UL, (ulong)player["NextTrainingOrderId"]!);
         // 물·불은 모두 응집로 대기열로 옮겨지고 점화로 대기열은 비어 있다.
@@ -135,7 +135,7 @@ public sealed class WorldSaveMigrationTests
         JObject resumed = JObject.FromObject(restored.CaptureCheckpoint());
         Assert.Equal((long)lane["EndTick"]! - (long)lane["StartTick"]!,
             (long)resumed["Players"]![0]!["TrainingLanes"]![0]!["EndTick"]! - (long)resumed["Tick"]!);
-        Assert.Equal((long)before["Players"]![0]!["Cores"]!, restored.GetView(1).CoreBalance);
+        Assert.Equal((long)before["Players"]![0]!["Cores"]! + Refund(before, rules), restored.GetView(1).CoreBalance);
         Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Move(1, Vector2.Zero)));
     }
 
@@ -283,12 +283,12 @@ public sealed class WorldSaveMigrationTests
             Assert.Equal(0, (long)total[field]!);
         Assert.True(JToken.DeepEquals(total, upgraded["JourneyAcknowledged"]));
         Assert.Equal(trained, (long)upgraded["Trained"]!);
-        Assert.Equal(player["Cores"], upgraded["Cores"]);
+        Assert.Equal((long)player["Cores"]! + Refund(source, rules), (long)upgraded["Cores"]!);
         var restored = SimulationWorld.RestoreCheckpoint(rules, checkpoint);
         JToken savedAgain = JObject.FromObject(restored.CaptureCheckpoint())["Players"]![0]!;
         Assert.True(JToken.DeepEquals(total, savedAgain["JourneyTotal"]));
         Assert.True(JToken.DeepEquals(total, savedAgain["JourneyAcknowledged"]));
-        Assert.Equal((long)player["Cores"]!, restored.GetView(1).CoreBalance);
+        Assert.Equal((long)player["Cores"]! + Refund(source, rules), restored.GetView(1).CoreBalance);
     }
 
     [Theory]
@@ -379,7 +379,10 @@ public sealed class WorldSaveMigrationTests
     [Fact]
     public void EcologyMapsCreditByActualSiteAndNeverRegrantsOpeningBundle()
     {
-        var rules = GameRulesTests.Rules();
+        // 원본(구형) 생태는 구형 에너지 무리 비율로 만들어졌으므로 같은 비율로 원본 월드를 만든다.
+        JObject data = JObject.Parse(File.ReadAllText(TargetData));
+        data["neutral"]!["energyGroupRatio"] = SourceRules().Root.SelectToken("neutral.energyGroupRatio")!.DeepClone();
+        var rules = new GameRules(new GameDataDocument(data.ToString()));
         var simulation = new SimulationWorld(rules, new WorldSetup(), 41);
         simulation.EnableEcology(300, legacyPlacement: true);
         Assert.True(simulation.TryChooseSpawn(out Vector2 origin, out Vector2 legion));
@@ -712,7 +715,8 @@ public sealed class WorldSaveMigrationTests
         var restored = SimulationWorld.RestoreCheckpoint(input.Rules, saved.World);
         Assert.True(restored.TryResumeGhost(1));
         Assert.Equal(3, restored.GetView(1).ReservedPopulation);
-        Assert.Equal(105, restored.GetView(1).CoreBalance);
+        int water = input.Rules.ElementIndex("water");
+        Assert.Equal(129 - 3 * input.Rules.TrainingCost(water, water), restored.GetView(1).CoreBalance);
         Assert.Equal(source, File.ReadAllBytes(input.Primary));
         Assert.Equal(sourceBackup, File.ReadAllBytes(backup));
     }
@@ -756,118 +760,26 @@ public sealed class WorldSaveMigrationTests
         Assert.Equal(originalBytes, File.ReadAllBytes(input.Primary));
     }
 
-    [Fact]
-    public void RealSchemaSixSaveMovesEachGroupQueueToItsSingleForge()
+    [Theory]
+    [InlineData("v38-schema6-world.json")]
+    [InlineData("v38-schema6-collectors-world.json")]
+    public void RealSchemaSixSavesAreRefusedAfterTheConversionRework(string fixture)
     {
+        // 전향 중심 개편은 체력·경제·시너지 데이터를 크게 바꾼다. v38 데이터의 저장은 새 데이터로 옮기지 않고
+        // 원본과 출력 폴더를 건드리지 않은 채 거절한다(운영 월드는 새로 시작한다).
         using var directory = new TestDirectory();
-        GameRules rules = GameRulesTests.Rules();
         string source = directory.Child("before"), output = directory.PathFor("after");
         string primary = Path.Combine(source, "world-v38.json");
-        File.Copy(V38World, primary);
+        File.Copy(Path.Combine(Root, "server/Tests/Fixtures", fixture), primary);
         byte[] sourceBytes = File.ReadAllBytes(primary);
-        JObject before = (JObject)JObject.Parse(File.ReadAllText(primary))["Save"]!["World"]!;
-        Assert.Equal(6, (int)before["SchemaVersion"]!);
-        Assert.NotEqual(rules.DataHash, (string)before["DataHash"]!);
-        // 스키마 7 로더는 스키마 6 저장을 직접 열지 않는다.
-        Assert.Throws<InvalidDataException>(() => new FileWorldStore(source, rules).Load("v38"));
-
-        Assert.Equal(0, WorldSaveMigration.Run(source, output, V38Data, TargetData));
+        Assert.Throws<InvalidDataException>(() => WorldSaveMigration.Run(source, output, V38Data, TargetData));
         Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
-
-        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-v38.json")))["Save"]!["World"]!;
-        Assert.Equal(WorldCheckpoint.CurrentSchema, (int)migrated["SchemaVersion"]!);
-        var oldLanes = (JArray)before["Players"]![0]!["TrainingLanes"]!;
-        var newLanes = (JArray)migrated["Players"]![0]!["TrainingLanes"]!;
-        int Forge(BuildingKind kind) => (int)((JArray)before["Buildings"]!).Single(building => (int)building["Kind"]! == (int)kind)["Id"]!;
-        // 응집로 대기열 → 응집로 한 채, 점화로 대기열 → 점화로 한 채. 주문·타이머는 그대로다.
-        Assert.Equal(new[] { Forge(BuildingKind.NatureForge), Forge(BuildingKind.EnergyForge) }, newLanes.Select(lane => (int)lane["BuildingId"]!));
-        for (int group = 0; group < 2; group++)
-            foreach (string field in new[] { "Orders", "StartTick", "EndTick", "PausedAtTick" })
-                Assert.True(JToken.DeepEquals(oldLanes[group]![field], newLanes[group]![field]), field);
-        Assert.Equal(before["Players"]![0]!["Cores"], migrated["Players"]![0]!["Cores"]);
-
-        WorldSave saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("v38"));
-        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
-        Assert.True(restored.TryResumeGhost(1));
-        WorldView view = restored.GetView(1);
-        // 인구 상한은 옛 저장 값이 아니라 R1 데이터의 레벨별 상한으로 다시 계산된다.
-        Assert.Equal(rules.PopulationCap(view.BaseLevel), view.PopulationCap);
-        Assert.Equal(4, view.ReservedPopulation);
-        Assert.Equal(new[] { 2, 0 }, view.TrainingLanes.Select(lane => lane.WaitingCount));
-        // 이관 뒤에는 응집로를 더 지어 같은 계열에서 병렬로 양성할 수 있다.
-        long end = view.TrainingLanes[0].EndTick;
-        while (view.Tick < end) restored.Step();
-        Assert.Equal(1, view.TrainedCount);
+        Assert.False(Directory.Exists(output));
     }
 
-    [Fact]
-    public void RealSchemaSixSaveKeepsCollectorsAboveTheNewLimitAndOnlyBlocksNewOnes()
-    {
-        using var directory = new TestDirectory();
-        GameRules rules = GameRulesTests.Rules();
-        string source = directory.Child("before"), output = directory.PathFor("after");
-        string primary = Path.Combine(source, "world-v38c.json");
-        // aeea1bf 코드가 저장한 월드다. 옛 상한(24대)까지 지었고 1대는 주기 1단계, 1대는 공사 중이다.
-        File.Copy(Path.Combine(Root, "server/Tests/Fixtures/v38-schema6-collectors-world.json"), primary);
-        byte[] sourceBytes = File.ReadAllBytes(primary);
-        JObject before = (JObject)JObject.Parse(File.ReadAllText(primary))["Save"]!["World"]!;
-        JToken[] Collectors(JObject world) => world["Buildings"]!.Where(building => (int)building["Kind"]! == (int)BuildingKind.Collector).ToArray();
-        Assert.Equal(24, Collectors(before).Length);
-        Assert.True(Collectors(before).Length > rules.CollectorSlots);
-
-        Assert.Equal(0, WorldSaveMigration.Run(source, output, V38Data, TargetData));
-        Assert.Equal(sourceBytes, File.ReadAllBytes(primary));
-
-        JObject migrated = (JObject)JObject.Parse(File.ReadAllText(Path.Combine(output, "world-v38c.json")))["Save"]!["World"]!;
-        Assert.Equal(before["Players"]![0]!["Cores"], migrated["Players"]![0]!["Cores"]);
-        long tick = (long)before["Tick"]!;
-        JToken[] oldBuildings = before["Buildings"]!.ToArray(), newBuildings = migrated["Buildings"]!.ToArray();
-        Assert.Equal(oldBuildings.Length, newBuildings.Length);
-        int shortened = 0;
-        for (int index = 0; index < oldBuildings.Length; index++)
-        {
-            var expected = (JObject)oldBuildings[index].DeepClone();
-            long next = (long)expected["NextProductionTick"]!;
-            long limit = tick + rules.CollectorProductionTicks(new FacilityUpgradeRanks((byte)(int)expected["UpgradeRankA"]!, 0));
-            // 새 주기보다 긴 생산 대기만 새 주기로 줄고 나머지 필드는 그대로다.
-            if (next > limit) { expected["NextProductionTick"] = limit; shortened++; }
-            Assert.True(JToken.DeepEquals(expected, newBuildings[index]), expected.ToString());
-        }
-        Assert.True(shortened >= 2);
-
-        WorldSave saved = Assert.IsType<WorldSave>(new FileWorldStore(output, rules).Load("v38c"));
-        var restored = SimulationWorld.RestoreCheckpoint(rules, saved.World);
-        Assert.True(restored.TryResumeGhost(1));
-        WorldView view = restored.GetView(1);
-        // 완공 포집기 23대는 상한(20)을 넘어도 남는다. 공사 중이던 1대는 상한과 무관한 기존 로그아웃 규칙으로 실지불액을 돌려받는다.
-        JToken pending = Assert.Single(Collectors(before), building => (long)building["ConstructionEndTick"]! != 0);
-        Assert.Equal(23, view.Buildings.Count(building => building.Kind == BuildingKind.Collector));
-        long balance = view.CoreBalance;
-        Assert.Equal((long)before["Players"]![0]!["Cores"]! + (long)pending["PaidCores"]!, balance);
-        Assert.Equal(CommandAdmission.Accepted, restored.TryEnqueue(1, SimCommand.Build(100, BuildingKind.Collector, 216, 200)));
-        restored.Step();
-        SimEvent rejection = Assert.Single(restored.GetView(1).Events, item => item.Sequence == 100);
-        Assert.Equal(SimEventKind.CommandRejected, rejection.Kind);
-        Assert.Equal((int)CommandFailure.BuildingLimit, rejection.Detail);
-        view = restored.GetView(1);
-        Assert.Equal(23, view.Buildings.Count(building => building.Kind == BuildingKind.Collector));
-        Assert.True(view.CoreBalance >= balance);
-        // 초과분을 가진 채 다시 저장해도 그대로 열린다.
-        var reopened = SimulationWorld.RestoreCheckpoint(rules, restored.CaptureCheckpoint());
-        Assert.Equal(23, reopened.GetView(1).Buildings.Count(building => building.Kind == BuildingKind.Collector));
-
-        // 원본 주기로도 불가능한 생산 시각은 줄이지 않고 거절한다.
-        JObject invalid = JObject.Parse(File.ReadAllText(primary));
-        Collectors((JObject)invalid["Save"]!["World"]!)[1]["NextProductionTick"] = tick + 10_000;
-        string corrupt = directory.Child("corrupt"), rejected = directory.PathFor("rejected");
-        File.WriteAllText(Path.Combine(corrupt, "world-v38c.json"), invalid.ToString(Formatting.None));
-        Assert.ThrowsAny<Exception>(() => WorldSaveMigration.Run(corrupt, rejected, V38Data, TargetData));
-        Assert.False(Directory.Exists(rejected));
-    }
 
     [Theory]
     [InlineData(false)]
-    [InlineData(true)]
     public void SchemaFiveMigrationMovesTheChosenBranchRankWithoutChangingOtherState(bool v37Data)
     {
         // 실제 v37 저장은 v37 gamedata 해시로 기록되어 있고, 현재 gamedata와 원본이 다르다.
@@ -878,6 +790,7 @@ public sealed class WorldSaveMigrationTests
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 220), baseLevel: 3, cores: 500,
             natureForge: true, energyForge: true));
         var world = new SimulationWorld(rules, setup, 7);
+        RuleTestSupport.GrantRoster(world);
         BuildingView[] forges = world.GetView(1).Buildings.Where(building => building.Kind is BuildingKind.NatureForge or BuildingKind.EnergyForge)
             .OrderBy(building => building.Kind).ToArray();
         Assert.Equal(2, forges.Length);
@@ -1221,6 +1134,10 @@ public sealed class WorldSaveMigrationTests
         Assert.Empty(Directory.GetDirectories(directory.FullName, ".world-migration-*"));
     }
 
+    // 새 데이터에서 값이 내린 대기 주문(주력 할인 확대)의 차액. 이관이 잔고로 돌려준다.
+    private static long Refund(JObject source, GameRules rules) => source["Players"]![0]!["Training"]!.Sum(order =>
+        Math.Max(0L, (int)order["Cost"]! - rules.TrainingCost((int)order["Element"]!, (int)source["Players"]![0]!["MainElement"]!)));
+
     private static WorldCheckpointUpgrade.LegacyRules SourceRules() => new(File.ReadAllText(SourceData));
 
     private static (string Folder, string Primary, string SourceData, string TargetData, GameRules Rules) BeforeQuickTransfer(TestDirectory directory)
@@ -1281,12 +1198,16 @@ public sealed class WorldSaveMigrationTests
         world.Remove("SchemaVersion"); world.Remove("Candidates"); world["DataHash"] = WorldCheckpointUpgrade.SupportedSourceHash; world["Tick"] = 100;
         foreach (JObject player in world["Players"]!)
         {
-            foreach (string field in new[] { "FocusAnchor", "Squads", "TrainingStartTick", "TrainingEndTick", "TrainingPausedAtTick", "NextTrainingOrderId", "RecallSquad", "RecallEndTick", "RecallReadyTick", "RecallSequence", "RecallArrivalSlots", "NextDefenseAlarmTick", "JourneyTotal", "JourneyAcknowledged" }) player.Remove(field);
+            foreach (string field in new[] { "FocusAnchor", "Squads", "TrainingStartTick", "TrainingEndTick", "TrainingPausedAtTick", "NextTrainingOrderId", "RecallSquad", "RecallEndTick", "RecallReadyTick", "RecallSequence", "RecallArrivalSlots", "NextDefenseAlarmTick", "JourneyTotal", "JourneyAcknowledged", "Roster", "SplitUnlocked", "SplitArmed", "SplitReadyTick" }) player.Remove(field);
             foreach (JObject order in player["Training"]!) order.Remove("TargetSquad");
         }
+        var sourceElements = (JArray)SourceRules().Root["elements"]!;
         foreach (JObject unit in world["Units"]!)
         {
-            foreach (string field in new[] { "SquadId", "DestinationSquadId", "IsReinforcing", "MovementRevision", "KillerSquad", "FreeOrigin", "RescuedOnce", "LastHitSquads" }) unit.Remove(field);
+            // 현재 데이터의 체력(대장 2배 포함)이 구형 최대 체력보다 클 수 있으므로 구형 상한으로 맞춘다.
+            float sourceHp = (float)sourceElements[(int)unit["Element"]!]!["hp"]!;
+            if ((float)unit["Health"]! > sourceHp) unit["Health"] = sourceHp;
+            foreach (string field in new[] { "SquadId", "DestinationSquadId", "IsReinforcing", "MovementRevision", "KillerSquad", "FreeOrigin", "RescuedOnce", "LastHitSquads", "Captain", "Dormant", "FromForge", "DormantEndTick", "DashEndTick", "EngageEndTick", "DormantFrom", "DashDirection", "EngageAnchor" }) unit.Remove(field);
             foreach (JObject status in unit["Statuses"]!) status.Remove("SourceSquad");
         }
         foreach (JObject building in world["Buildings"]!) { building.Remove("FreeOrigin"); building.Remove("KillerSquad"); }

@@ -207,7 +207,7 @@ namespace ElementalLegion.Client.Tests
                 dashboard.Find("내 군단").GetComponent<Button>().onClick.Invoke();
                 Assert.That(journey.gameObject.activeSelf, Is.False);
                 Assert.That(dashboard.Find("Own player").gameObject.activeSelf, Is.True);
-                dashboard.Find("원소 상성표").GetComponent<Button>().onClick.Invoke();
+                dashboard.Find("원소 도감").GetComponent<Button>().onClick.Invoke();
                 Transform matchups = canvas.Find("Element matchups");
                 Assert.That(dashboard.gameObject.activeSelf, Is.False);
                 Assert.That(matchups.gameObject.activeSelf, Is.True);

@@ -13,13 +13,14 @@ public sealed class TrainingBotTests
     {
         var rules = GameRulesTests.Rules();
         var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        RuleTestSupport.GrantRoster(world);
         var view = world.GetView(1);
         int water = rules.ElementIndex("water"), fire = rules.ElementIndex("fire"), light = rules.ElementIndex("light");
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "fire"));
         world.TryEnqueue(1, SimCommand.Train(3, "light"));
         world.Step();
-        Assert.Equal(65, view.CoreBalance);
+        Assert.Equal(100 - 5 - 10 - 17, view.CoreBalance);
         Assert.Equal(3, view.ReservedPopulation);
         // 응집로(물·불)와 점화로(빛)는 각자 대기열에서 동시에 양성한다.
         Assert.Equal(water, view.TrainingLanes[0].Element);
@@ -33,7 +34,7 @@ public sealed class TrainingBotTests
         Assert.Equal(fire, view.TrainingLanes[0].Element);
         Assert.Equal(8 * rules.TickRate, view.TrainingLanes[0].EndTick - view.TrainingLanes[0].StartTick);
         while (view.IsTraining) world.Step();
-        Assert.Equal(65, view.CoreBalance);
+        Assert.Equal(100 - 5 - 10 - 17, view.CoreBalance);
         Assert.Equal(0, view.ReservedPopulation);
         Assert.Equal(new[] { water, fire, light }.OrderBy(element => element), view.Units.Select(unit => unit.Element).OrderBy(element => element));
         Assert.All(view.Units, unit => Assert.True(unit.Garrison));
@@ -44,6 +45,7 @@ public sealed class TrainingBotTests
     {
         var rules = GameRulesTests.Rules();
         var world = new SimulationWorld(rules, WorldCoreTests.Setup(), 1);
+        RuleTestSupport.GrantRoster(world);
         var view = world.GetView(1);
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "fire"));
@@ -55,7 +57,7 @@ public sealed class TrainingBotTests
         world.TryEnqueue(1, SimCommand.CancelTraining(5, 3));
         world.TryEnqueue(1, SimCommand.CancelTraining(6, 1));
         world.Step();
-        Assert.Equal(82, view.CoreBalance);
+        Assert.Equal(100 - 5 - 10, view.CoreBalance);
         Assert.Equal(2, view.ReservedPopulation);
         Assert.Equal(2UL, Assert.Single(view.TrainingQueue).Id);
         Assert.Equal(due, view.TrainingLanes[0].EndTick);
@@ -69,6 +71,7 @@ public sealed class TrainingBotTests
     public void TrainingRejectionsPreserveFunds(int cores, int level, string element, CommandFailure reason)
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), WorldCoreTests.Setup(cores: cores, level: level), 1);
+        RuleTestSupport.GrantRoster(world);
         world.TryEnqueue(1, SimCommand.Train(1, element));
         world.Step();
         Assert.Equal(cores, world.GetView(1).CoreBalance);
@@ -85,6 +88,7 @@ public sealed class TrainingBotTests
         var rules = ReactionEconomyTests.CertainConversion();
         for (int i = 0; i < rules.PopulationCap(1) - 3; i++) setup.Units.Add(CombatTests.Unit(1, "earth", 500 + i, 500, garrison: false));
         var world = new SimulationWorld(rules, setup, 1);
+        RuleTestSupport.GrantRoster(world);
         world.TryEnqueue(1, SimCommand.Train(1, "water"));
         world.TryEnqueue(1, SimCommand.Train(2, "fire"));
         world.TryEnqueue(1, SimCommand.Train(3, "earth"));
@@ -92,7 +96,8 @@ public sealed class TrainingBotTests
         var view = world.GetView(1);
         Assert.Equal(rules.PopulationCap(1) - 2, view.Population);
         Assert.Equal(2, view.ReservedPopulation);
-        Assert.Equal(87, view.CoreBalance);
+        // 물 5 + 불 10을 내고, 전향된 흙이 떨어뜨린 핵을 줍는다.
+        Assert.Equal(100 - 5 - 10 + rules.DropAmount(rules.ElementIndex("earth")), view.CoreBalance);
         Assert.Contains(view.Events, e => e.Sequence == 3 && e.Detail == (int)CommandFailure.PopulationCap);
         Assert.Equal(0, world.Metrics.Conversions);
         Assert.Equal(1, world.Metrics.Drops);
@@ -109,18 +114,22 @@ public sealed class TrainingBotTests
     {
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200, 200), new Vector2(200, 218)));
+        // 수비대 대장(1번)은 분대를 떠나지 않으므로 집결할 예비 병력(2번)을 따로 둔다.
+        setup.Units.Add(CombatTests.Unit(1, "earth", 190, 200));
         setup.Units.Add(CombatTests.Unit(1, "earth", 200, 207.5f));
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.Step();
-        Assert.True(Assert.Single(world.GetView(1).Units).Garrison);
+        UnitView Reserve() => Assert.Single(world.GetView(1).Units, unit => unit.Id == 2);
+        Assert.True(Reserve().Garrison);
         Assert.False(world.GetView(1).IsRallying);
+        Vector2 waiting = Reserve().Position;
         world.TryEnqueue(1, SimCommand.Rally(1)); world.Step();
-        var unit = Assert.Single(world.GetView(1).Units);
-        Assert.Equal(7f * 1.3f * 0.05f, Vector2.Distance(new Vector2(200, 207.5f), unit.Position), 3);
+        var unit = Reserve();
+        Assert.Equal(7f * 1.3f * 0.05f, Vector2.Distance(waiting, unit.Position), 3);
         Assert.True(unit.Garrison);
         Assert.True(world.GetView(1).IsRallying);
         for (int tick = 0; tick < 40 && world.GetView(1).IsRallying; tick++) world.Step();
-        Assert.False(Assert.Single(world.GetView(1).Units).Garrison);
+        Assert.False(Reserve().Garrison);
         Assert.Equal(1, world.GetView(1).GarrisonArrivals);
     }
 
@@ -129,12 +138,13 @@ public sealed class TrainingBotTests
     {
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200, 200), new Vector2(500, 500)));
+        setup.Units.Add(CombatTests.Unit(1, "earth", 190, 200));
         setup.Units.Add(CombatTests.Unit(1, "earth", 200, 207.5f));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(500, 500)));
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.TryEnqueue(1, SimCommand.Rally(1));
         world.Step();
-        Assert.True(Assert.Single(world.GetView(1).Units, unit => unit.Id == 1).Garrison);
+        Assert.True(Assert.Single(world.GetView(1).Units, unit => unit.Id == 2).Garrison);
         Assert.True(world.GetView(1).IsRallying);
     }
 
@@ -167,6 +177,8 @@ public sealed class TrainingBotTests
         var basePosition = new Vector2(200, 200);
         var reservePosition = basePosition + new Vector2(0, rules.BaseRadius + rules.SlotSpacing);
         setup.Players.Add(new PlayerSpawn(1, "water", basePosition, new Vector2(200, 500), 1, 100, true));
+        // 수비대 대장은 반대편에 두고 집결 대상에서 뺀다.
+        setup.Units.Add(new UnitSpawn(1, "earth", basePosition - new Vector2(0, rules.BaseRadius + rules.SlotSpacing), garrison: true));
         if (hasReserve) setup.Units.Add(new UnitSpawn(1, "earth", reservePosition, garrison: true));
         setup.Units.Add(new UnitSpawn(1, "wind", new Vector2(200, 500)));
         var world = new SimulationWorld(rules, setup, 1);
@@ -179,15 +191,17 @@ public sealed class TrainingBotTests
         WorldView view = world.GetView(1);
         UnitView trained = Assert.Single(view.Units, unit => unit.Element == rules.ElementIndex("water"));
         Assert.True(trained.Garrison);
-        Assert.Equal(reservePosition, trained.Position);
+        // 새 예비 병력은 수비대 대장 주변 빈 자리에 놓인다.
+        Assert.InRange(Vector2.Distance(trained.Position, basePosition), 0, rules.GarrisonRadius);
+        Vector2 trainedPosition = trained.Position;
         Assert.Equal(hasReserve, view.IsRallying);
         Assert.Equal(hasReserve ? 1 : 0, view.RallyingCount);
-        Assert.Equal(1, view.GarrisonCount - view.RallyingCount);
+        Assert.Equal(2, view.GarrisonCount - view.RallyingCount);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(3)));
         world.Step();
-        Assert.NotEqual(reservePosition, Assert.Single(view.Units, unit => unit.Id == trained.Id).Position);
+        Assert.NotEqual(trainedPosition, Assert.Single(view.Units, unit => unit.Id == trained.Id).Position);
         Assert.Equal(hasReserve ? 2 : 1, view.RallyingCount);
-        Assert.Equal(view.GarrisonCount, view.RallyingCount);
+        Assert.Equal(view.GarrisonCount - 1, view.RallyingCount);
     }
 
     [Fact]

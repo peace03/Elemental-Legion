@@ -80,7 +80,7 @@ namespace ElementalLegion.Shared.Sim
             if (consumeReservation ? ReservedUnitSlots == 0 : AvailableUnitSlots == 0)
                 throw new ArgumentException("월드 유닛 상한을 넘었습니다.");
             var unit = new UnitState(NextId++, ownerId, element, position, Rules.Elements[element].Hp, converted, garrison, ownerId < 0, Rules.Elements.Count)
-            { Health = health ?? Rules.Elements[element].Hp, Role = Rules.Elements[element].Role, FreeOrigin = freeOrigin };
+            { Health = health ?? Rules.Elements[element].Hp, MaxHealth = Rules.Elements[element].Hp, Role = Rules.Elements[element].Role, FreeOrigin = freeOrigin };
             InsertUnit(unit, consumeReservation);
             return unit;
         }
@@ -90,7 +90,12 @@ namespace ElementalLegion.Shared.Sim
             if (consumeReservation) ReleaseUnitSlots(1);
             else if (AvailableUnitSlots == 0) throw new ArgumentException("월드 유닛 상한을 넘었습니다.");
             Units.Add(unit); UnitById.Add(unit.Id, unit);
-            if (unit.OwnerId >= 0) { PlayerById[unit.OwnerId].Population++; PlayerById[unit.OwnerId].FormationDirty = true; }
+            if (unit.OwnerId >= 0)
+            {
+                PlayerState owner = PlayerById[unit.OwnerId];
+                owner.Population++; owner.FormationDirty = true;
+                owner.Roster |= 1UL << unit.Element;
+            }
         }
         internal void AddBuilding(PlayerState player, BuildingKind kind, Vector2 position, int towerElement = -1,
             long constructionEndTick = 0, bool freeOrigin = false, long paidCores = 0)
@@ -174,6 +179,11 @@ namespace ElementalLegion.Shared.Sim
         }
         // 응집로·점화로에서 산 공용 분대 이동속도 단계다. 체력이 남은 양성소가 하나도 없으면 0으로 돌아간다.
         internal byte MoveSpeedRank;
+        // 양성할 수 있는 원소 비트마스크다. 주력 원소와 전향으로 얻은 원소 종류가 쌓인다.
+        internal ulong Roster;
+        // 분열 스킬: 큰 분대를 대장까지 잃으면 해금, 해금 뒤 양성 원소가 분대에 배치되면 무장, 사용 후 재사용 틱까지 대기.
+        internal bool SplitUnlocked, SplitArmed;
+        internal long SplitReadyTick;
         internal bool BaseDestroyed;
         internal int BuildingCount, BattleWins;
         // 완공된 응집로·점화로마다 대기열과 타이머가 하나씩 있어 병렬로 양성한다. 건물 ID 오름차순(먼저 지은 순)이다.
@@ -235,6 +245,19 @@ namespace ElementalLegion.Shared.Sim
         internal BuildingState Detour;
         internal int DetourSide;
         internal float Health, Shield, SpeedMultiplier = 1, RangeMultiplier = 1;
+        // 대장은 원소 기본 체력의 배율만큼 최대 체력이 늘어난다. 그 외에는 원소 기본 체력이다.
+        internal float MaxHealth;
+        // 분대 중심점인 대장이다. 분대마다 하나다.
+        internal bool Captain;
+        // 대장을 잃은 분대의 원소가 소유자 없이 접촉을 기다리는 전향 가능 상태다. 공격·이동·피해 대상에서 빠진다.
+        internal bool Dormant;
+        internal long DormantEndTick;
+        internal int DormantFrom = -1;
+        // 양성소에서 나와 아직 분대에 배치되지 않은 원소다. 분열 무장 조건에 쓴다.
+        internal bool FromForge;
+        // 분열 돌진(직진)과 도착 뒤 자유 교전의 종료 틱, 방향과 교전 기준점이다.
+        internal long DashEndTick, EngageEndTick;
+        internal Vector2 DashDirection, EngageAnchor;
         internal float TrainingAttackBonus;
         internal float Haste, SmokeDebuff, SteamDebuff, SandDebuff;
         internal float AreaDamage;
@@ -255,14 +278,14 @@ namespace ElementalLegion.Shared.Sim
         internal readonly int[] LastHitOwners;
         internal readonly byte[] LastHitSquads;
         internal byte KillerSquad, AreaSquad;
-        internal ulong SmokeOwners2, SmokeOwners3;
+        internal ulong SmokeOwners2, SmokeOwners3, SmokeOwners4;
         internal int KillerOwner = -1, KillerSource, KillerElement;
         internal bool KillerTower;
         internal long ImpactTick=-1;
         internal int ImpactIndex=-1;
         internal UnitState(int id, int owner, int element, Vector2 position, float hp, bool converted, bool garrison, bool neutral, int elementCount)
         {
-            Id = id; OwnerId = owner; Element = element; Position = position; Health = hp; Converted = converted; Garrison = garrison; WasNeutral = neutral;
+            Id = id; OwnerId = owner; Element = element; Position = position; Health = MaxHealth = hp; Converted = converted; Garrison = garrison; WasNeutral = neutral;
             SquadId = owner < 0 ? (byte)0 : garrison ? (byte)4 : (byte)1;
             LastHitSquads = new byte[elementCount];
             LastHitTimes = new double[elementCount]; LastHitOwners = new int[elementCount];

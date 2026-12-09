@@ -315,12 +315,12 @@ public sealed class FacilityProgressionTests
         StepUntil(world, collector.NextProductionTick - 1);
         Assert.Equal(2000, world.GetView(1).CoreBalance);
         world.Step();
-        Assert.Equal(2001, world.GetView(1).CoreBalance);
+        Assert.Equal(2000 + rules.CollectorCoresPerCycle, world.GetView(1).CoreBalance);
     }
 
     [Theory]
-    [InlineData(BuildingKind.NatureForge, "water", FacilityUpgradeBranch.A, 8, 7, 0f)]
-    [InlineData(BuildingKind.NatureForge, "water", FacilityUpgradeBranch.B, 8, 8, 0.15f)]
+    [InlineData(BuildingKind.NatureForge, "water", FacilityUpgradeBranch.A, 5, 4, 0f)]
+    [InlineData(BuildingKind.NatureForge, "water", FacilityUpgradeBranch.B, 5, 5, 0.15f)]
     [InlineData(BuildingKind.EnergyForge, "light", FacilityUpgradeBranch.A, 17, 14, 0f)]
     [InlineData(BuildingKind.EnergyForge, "light", FacilityUpgradeBranch.B, 17, 17, 0.15f)]
     public void ForgeLocksDiscountAndDamageAtOrderAcceptance(BuildingKind kind, string element, FacilityUpgradeBranch branch,
@@ -478,7 +478,7 @@ public sealed class FacilityProgressionTests
 
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(3, "water", 2, 4)));
         world.Step();
-        Assert.Equal(new[] { 7, 7 }, owner.TrainingLanes[0].Queue.Select(order => order.Cost));
+        Assert.Equal(new[] { 4, 4 }, owner.TrainingLanes[0].Queue.Select(order => order.Cost));
         Assert.All(owner.TrainingLanes[0].Queue, order => Assert.Equal((float)(damage.Effect / 100), order.AttackBonus));
 
         // 할인과 보너스가 함께 붙은 주문도 저장 검증을 통과한다.
@@ -552,7 +552,11 @@ public sealed class FacilityProgressionTests
         var rules = GameRulesTests.Rules();
         float Travel(bool upgraded)
         {
-            var world = Create(rules, level: 3);
+            // 대장이 없는 분대는 이동 명령을 따르지 않으므로 1번 분대에 대장 한 기를 둔다.
+            var setup = new WorldSetup();
+            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 230), 3, 2000, natureForge: true, energyForge: true));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 230)));
+            var world = new SimulationWorld(rules, setup, 1);
             PlayerState player = State(world).PlayerById[1];
             if (upgraded) player.MoveSpeedRank = 2;
             Vector2 start = player.LegionPosition;
@@ -602,7 +606,10 @@ public sealed class FacilityProgressionTests
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(200, 230), level, 2000,
             natureForge: true, energyForge: level >= 3));
         if (secondPlayer) setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(700, 730), level, 2000));
-        return new SimulationWorld(rules, setup, 1);
+        var world = new SimulationWorld(rules, setup, 1);
+        // 양성소 시험은 원소 종류 제한과 무관하므로 모든 원소를 양성 가능 목록에 넣는다.
+        RuleTestSupport.GrantRoster(world);
+        return world;
     }
 
     private static void StepUntil(SimulationWorld world, long tick)

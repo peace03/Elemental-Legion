@@ -170,13 +170,26 @@ namespace ElementalLegion.Client.Tests
             Click(dashboard, "여정 기록");
             Assert.That(screen.ShowingJourney, Is.True);
             Assert.That(dashboard.Find("Own player").gameObject.activeSelf, Is.False);
-            Click(dashboard, "원소 상성표");
+            Click(dashboard, "원소 도감");
 
             Transform matchups = dashboardCanvas.Find("Element matchups");
             Transform graph = matchups.Find("Matchup graph");
             Transform matrix = matchups.Find("Damage matrix");
+            Transform codexElements = matchups.Find("Codex elements");
+            Transform codexSynergies = matchups.Find("Codex synergies");
             Assert.That(dashboard.gameObject.activeSelf, Is.False);
             Assert.That(screen.ShowingJourney, Is.False);
+            // 도감은 원소 탭으로 열리고, 원소마다 방어·관통까지 한 줄씩 보여 준다.
+            Assert.That(codexElements.gameObject.activeSelf, Is.True);
+            Assert.That(graph.gameObject.activeSelf, Is.False);
+            Assert.That(codexElements.GetComponentsInChildren<TMP_Text>(true).Count(label => label.name == "Codex name"),
+                Is.EqualTo(names.Length));
+            Click(matchups, "시너지");
+            Assert.That(codexSynergies.gameObject.activeSelf, Is.True);
+            Assert.That(codexElements.gameObject.activeSelf, Is.False);
+            Assert.That(codexSynergies.GetComponentsInChildren<TMP_Text>(true)
+                .Count(label => label.name == "Synergy value"), Is.EqualTo(rules.Reactions.Count * 4));
+            Click(matchups, "상성 그래프");
             Assert.That(graph.gameObject.activeSelf, Is.True);
             Assert.That(matrix.gameObject.activeSelf, Is.False);
             Click(matchups, "피해 배율표");

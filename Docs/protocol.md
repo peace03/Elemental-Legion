@@ -1,17 +1,20 @@
-# 네트워크 프로토콜 버전 39
+# 네트워크 프로토콜 버전 40
 
 로컬은 LiteNetLib **1.3.5**, 인터넷은 HTTPS와 WSS를 사용한다. 게임 메시지는 두 전송 방식 모두 little endian 바이너리이며 **1024B 이하**다. `u8/u16/u32/u64`, `i16/i32/i64`, `f32`를 사용한다. 좌표는 XZ 평면의 미터다. 게임 수치 원본은 JSON이다.
 
 ## 연결과 명령
 
-- UDP Hello에서 version **39**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
+- UDP Hello에서 version **40**, LF 정규화 UTF-8 gamedata SHA-256, 허용된 시작 자연 원소, 닉네임을 검사한다. 이전 버전은 VersionMismatch로 거절하고 닉네임이 유효하지 않으면 InvalidNickname으로 거절한다.
 - 닉네임은 UTF-8로 1~48B, 최대 16자다. 한글을 포함한 기본 다국어 평면의 글자와 십진 숫자, ASCII 공백·`-`·`_`를 허용한다. 글자나 숫자가 하나 이상 있어야 하며 맨 앞과 뒤의 공백, 보이지 않는 한글 채움 문자는 허용하지 않는다. UTF-8 오류나 잘린 이름은 거절한다. 닉네임은 표시용이며 중복될 수 있다. 서로 다른 세션은 서버가 발급한 플레이어 ID로 구분한다.
 - 클라이언트는 접속 중 Welcome 또는 LobbyState를 기다린다. LobbyState를 받으면 대기실을 열고, Welcome을 받으면 전장을 표시한다. v30부터 서버가 새 참가자의 안전한 시작 위치를 자동으로 정한다.
 - 서버가 연결에 양수 playerId를 배정한다. 유령 복귀에는 기존 ID를 쓰고 새 입장에는 새 ID를 쓴다. 복귀 시 명령 순번과 복제 상태를 초기화한 뒤 현재 시야와 탐색을 다시 보낸다. Build는 격자 칸을 의도로 보내고 서버가 실제 위치를 계산한다. 전투 명령은 하나의 증가하는 sequence와 공용 큐를 쓴다. v27부터 방향·지점 이동과 그 외 명령에 `server.commandRateLimitPerSecond`를 각각 적용하며, 호스트 승계는 두 카운터를 모두 복원한다.
 - Move는 유한한 방향을 안전하게 정규화한다. 분대는 야전 1~3과 수비대 4이며 마스크의 bit0~3이 각각 대응한다. 전체 야전 선택은 7이다. MoveTo는 유한한 맵 내부 지점만 받는다. `route`는 Replace0(경로를 비우고 교체)/Append1(경유점 추가)/ReplaceLast2(마지막 경유점, 없으면 현재 목적지 갱신)다. 지점 이동 중이 아닌 분대에는 셋 모두 일반 지점 이동과 같다. 현재 목적지와 경유점은 합쳐 `SquadView.MaxRoutePoints`(8)개까지이며, 선택한 분대 하나라도 넘치면 명령 전체를 `WaypointLimit`로 거절한다. Move(방향)는 경로를 비운다. Transfer는 본진 범위 안의 합류 병력을 즉시 재편한다. 목적이 수비대 4이면 먼 야전 병력도 요청할 수 있으며 본진으로 걸어와 합류한다. 복귀 중에는 SquadId=0, DestinationSquadId=4, IsReinforcing=true이며 수비대 상한을 선점한다. Rally는 목적 야전 분대와 수량을 받는다(0은 기존 호출의 대기 병력 전원). Focus는 자기 분대 1~3 또는 본진 4 중 하나만 받는다. Train은 유효한14원소이며, 모든 명령의 sequence는0보다 커야 한다. 중복·역행 입력은 거절한다.
+- v40(전향 중심 개편)은 분대 대장·전향 가능·분열을 추가한다. 분대는 대장 원소 하나와 일반 원소로 이뤄지며, 대장이 곧 분대 중심이다. 대장이 없는 분대는 존재하지 않는 분대라 이동 명령을 거절 없이 무시하고, 전송·양성·집결로 원소가 처음 들어오는 순간 그 원소가 그 자리에서 대장이 된다. 대장은 전송 대상에서 빠지며 남은 일반 원소가 없으면 `Busy`로 거절한다. 4분대(본진)는 상한 없는 일반 분대이며 본진 반경 이동 제한만 남는다(수비대 상한 검사 없음).
+- `Split`(패킷 55)은 `sequence:u64, squad:u8(1~4), target:f32×2`(본문 17B)다. 목표점은 맵 안의 유한한 좌표여야 하며 아니면 `InvalidInput`이다. 서버는 해금·무장·쿨다운·귀환 중 여부·대장 존재·일반 원소 2기 이상을 실행 시점에 확인하고, 실패하면 `CommandRejected`의 `SplitUnavailable`(12)로 알린다. 성공하면 일반 원소의 절반(내림)을 목표점에 가까운 순(동률 ID)으로 골라 돌진시키고 소유자에게 `SplitDash` 사건을 보낸다.
+- Train은 플레이어의 양성 가능 목록(`roster`) 밖 원소를 `NotInRoster`(11)로 거절한다. 시작 목록은 주력 원소뿐이며, 어떤 전향으로든 얻은 원소 종류가 추가된다.
 - v23은 빠른 전송 명령 `QuickTransfer`를 추가한다. 서버와 클라이언트의 버전이나 데이터 해시가 다르면 입장을 거절한다. 빈 분대의 중심 이동은 추가 카메라 시야를 만들지 않는다.
 - `QuickTransfer`는 0보다 큰 순번과 서로 다른 분대 ID 1~4를 받는다. 길이·순번·ID 형식이 잘못되면 `InvalidInput`과 순번 0으로 거절한다. 형식이 맞아도 중복·역행 순번은 `StaleSequence`로 거절한다.
-- 서버는 인증된 소유자의 출발 분대로 향하는 생존 원소부터 ID 오름차순으로 고르고, 부족하면 이미 합류한 원소로 채운다. 수량은 해당 인원과 `legion.squads.quickTransferCount`(현재 3기) 중 작은 값이다. 보낼 병력이 없으면 `Busy`로 거절한다. 수비대가 목적이면 이미 합류한 인원, 복귀 중인 증원, 양성·전향 후보 예약을 모두 세어 빈자리를 계산한다. 빈자리가 부족하면 `PopulationCap`으로 요청 전체를 거절한다.
+- 서버는 인증된 소유자의 출발 분대로 향하는 생존 원소부터 ID 오름차순으로 고르고, 부족하면 이미 합류한 원소(대장 제외)로 채운다. 수량은 해당 인원과 `legion.squads.quickTransferCount`(현재 3기) 중 작은 값이다. 보낼 병력이 없으면 `Busy`로 거절한다. v40부터 4분대 목적에도 수비대 상한 검사가 없다.
 - 빠른 전송 병력은 현재 위치에서 새 목적 분대로 걸어간다. 도착 전에는 `SquadId=0`, `DestinationSquadId=목적 분대`, `IsReinforcing=true`다. 도착 전에도 목적 분대의 총원에 포함한다. 합류 병력이 빠질 때만 출발 분대의 양자 이동 시전을 취소한다. 목적 분대의 시전은 이어지고, 합류 전 증원은 귀환 대상에서 제외된다. 접수 후 아직 실행하지 않은 빠른 전송은 호스트 승계에서 보존한다.
 - `Accepted`는 접수를 뜻한다. 실행 실패는 Gameplay의 `CommandRejected`로 본인에게 전달한다. 건설 착공, 시설 철거, 원시핵·시설 업그레이드, 양성 취소, 양자 이동·철수 시전 시작, 수동 철수 취소, 여정 확인과 빠른 전송 출발은 `CommandApplied`로 본인에게 전달한다. 수동 취소 결과에는 취소 명령의 순번을 쓰며, 서버가 시전을 중단하거나 완료에 실패하면 시작 명령의 순번을 쓴다. 철수 완료는 자기 상태의 `used`와 새 본진 좌표로 반영한다.
 - 건설이 시전 중이 아닌 자기 귀환 예약과 겹치면 서버는 겹친 자리만 바깥쪽으로 재배정할 수 있다. 전부 확보했을 때만 착공하고, 바뀐 좌표는 기존 Gameplay 귀환 슬롯 필드로 소유자에게 전송한다. 재배정할 수 없으면 기존 `InvalidPlacement`를 반환한다.
@@ -121,6 +124,7 @@ v35부터 고정 인원 방의 방장이 `LobbyOpening`으로 게임 시작 연�
 
 ## 온라인 방 접속
 
+- 계정 진행(주력 원소 해금)은 온라인 중계 서버가 계정별 파일(`<저장소>/progression/<계정ID>.progress`)로 저장한다. `GET /progression`(인증 필요)은 `{ xp, unlocked[], choices[], unlockCost }`를, `POST /progression/unlock { element }`는 해금 후 같은 형식을 돌려준다. 실패 코드는 `invalidElement`·`alreadyUnlocked`·`insufficientXp`다. 경험치는 중계가 직접 관찰한 시작된 방 참여 시간(분 × `progression.xpPerMinute`, 최소 `minimumMinutes`분 이상이면 `matchBonus`, 방당 `xpPerMatchCap` 상한)으로만 지급한다. 입장권 발급은 계정이 해금하지 않은 시작 원소를 `lockedElement`로 거절한다. LAN·캠페인·튜토리얼은 사용자 소유 서버라 이 검사를 하지 않는다.
 - Cloudflare 친구 중계 빌드는 동봉한 `cloud-relay-url.txt`의 고정 HTTPS 주소에 접속한다. 프로토콜 버전과 게임 데이터 해시는 Worker 배포 시 공유 코드와 데이터에서 읽는다. SQLite 기반 Durable Object가 계정과 방 목록을 관리하고, 방별 객체가 아래 플레이어 방의 입장권과 WSS 세션을 처리한다. 실제 경기 판정은 방장 PC에서 수행한다.
 - Unity 편집기는 저장소의 `.artifacts/cloud-relay/cloud-relay-url.txt`를 읽는다. 통신 버전을 올려 중계를 임시 사본에서 배포했다면 이 파일도 새 `-vN` 주소로 갱신한다. `dotnet test`의 `ProtocolTests.EditorCloudRelayMatchesProtocolVersion`이 파일의 `-vN`과 `Protocol.Version`이 다르면 실패한다.
 - 인터넷 친구 테스트에서 Worker가 설정되어 있으면 클라이언트는 방 목록을 열거나 새로고침하거나 새 방을 만들 때 고정 주소의 `GET /relay`로 현재 중계 주소를 조회한다. 응답은 `Cache-Control: no-store`가 적용된 `text/plain` 형식의 HTTPS 주소이며, 등록 전에는 `404`를 반환한다. 5번 실행기는 중계의 공개 방 목록이 응답하면 비공개 등록 키로 인증해 `PUT /relay`로 임시 주소를 갱신한다. 클라이언트는 목록에서 고른 방에 입장하거나 서버를 승계할 때 해당 방 목록을 받은 중계 주소를 사용한다.
@@ -156,7 +160,7 @@ CancelTraining의 orderId는 소유자별로 발급하는 양성 주문 번호�
 
 Welcome의 `roomPlayers`는 상시 월드에서 0이며, 방에서는 서버가 게임 시작 시 확정한 플레이어와 AI의 합이다. `mapSize`에는 서버가 사용하는 실제 맵 한 변을 보낸다. `layout`은 없으면 0, 있으면 1이다. 구형 저장을 이관한 방은 배치 0과 원래 맵 크기를 쓴다. 클라이언트는 길이가 유한한 양수이며 JSON의 월드 크기 이내인지 검사하고, 같은 방을 승계하는 중에는 기존 인원·맵 크기·배치가 달라지면 연결을 종료한다. Welcome보다 먼저 도착한 복제 패킷은 제한된 버퍼에 보관했다가 크기와 배치를 적용한 뒤 처리한다.
 
-Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, flags:u8, health:f32, shield:f32, statusMask:u16, squadId:u8, movementRevision:u32`이다. 중립은 `owner=-1`, `squadId=0`이다. 증원도 합류 전까지 `squadId=0`이다. flags bit0=수비대/bit1=전향됨/bit2=유령/bit3=합류 중/bit4=분대 간 전송/bit5=양자 이동 시전 중이며 나머지는 0이다. bit5는 소유자가 있고 합류를 마친 분대 1~3의 원소에만 설정하며, 관측자의 시야 안 원소에만 실린다. bit4는 자기 원소가 이동 중이고 `squadId=0`일 때만 설정한다. 미니맵은 이 비트로 전송 병력을 점으로 그린다. 합류 중 병력의 목적 분대별 인원은 자기 분대 레코드에 포함한다. 상태 bit0..6=Wet/Chill/Burn/Radiation/Freeze/EarthMark/Smoke, bit7=Haste, bit8=Steam, bit9=Sand이다.
+Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, flags:u8, health:f32, shield:f32, statusMask:u16, squadId:u8, movementRevision:u32`이다. 중립은 `owner=-1`, `squadId=0`이다. 증원도 합류 전까지 `squadId=0`이다. flags bit0=4분대(본진)/bit1=전향됨/bit2=유령/bit3=합류 중/bit4=분대 간 전송/bit5=양자 이동 시전 중/bit6=분대 대장/bit7=전향 가능이다. bit6은 소유자가 있고 합류를 마친 분대 1~4 원소에만, bit7은 `owner=-1`인 원소에만 설정하며 둘이 함께 켜질 수 없다. 대장의 체력 상한은 원소 체력 × `captain.healthMultiplier`다. bit5는 소유자가 있고 합류를 마친 분대 1~3의 원소에만 설정하며, 관측자의 시야 안 원소에만 실린다. bit4는 자기 원소가 이동 중이고 `squadId=0`일 때만 설정한다. 미니맵은 이 비트로 전송 병력을 점으로 그린다. 합류 중 병력의 목적 분대별 인원은 자기 분대 레코드에 포함한다. 상태 bit0..6=Wet/Chill/Burn/Radiation/Freeze/EarthMark/Smoke, bit7=Haste, bit8=Steam, bit9=Sand, bit10=분열 돌진·교전 중이다. bit10은 시야 안 관측자 모두에게 연출용으로만 보낸다.
 
 - 상대 좌표는 `round((position-anchor)/mapSize*32767)`다. 축별 최대 오차는 `mapSize/65534`m이며 디코딩 반올림 경계만 보정한다.
 - 기술 상한 7,168기, 청크당 34기, 최대 211청크다. 빈 관측도 헤더 한 청크를 보낸다.
@@ -181,7 +185,7 @@ Units record는 `id:i32, owner:i32, element:u8, relativeX:i16, relativeZ:i16, fl
 
 | 부분 | 필드/기술 상한 |
 | --- | --- |
-|자기 상태372B + 경유점 + 귀환 슬롯 + 양성소 줄|기존80B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, 분대 레코드67B×4, waypoint:f32×2×(분대별 waypointCount 합), recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, laneCount:u8, (buildingId:i32, group:u8, element:i32, targetSquad:u8, startTick:i64, endTick:i64, waiting:u16)×laneCount 28B. 줄은 완공된 자기 응집로·점화로마다 하나이며 건물 ID 오름차순이고 계열별 수는 `maxCount` 이하다. 비어 있으면 element -1, 나머지 0이다|
+|자기 상태389B + 경유점 + 귀환 슬롯 + 양성소 줄|기존80B(baseX/Z:f32×2, mainElement:i32, baseLevel:i32, cores:i64, population:i32, reserved:i32, cap:i32, garrison:i32, rallyingCount:i32, trained:i64, converted:i64, garrisonArrivals:i64, ownBuildingCount:i32, battleWins:i64), focusAnchor:u8, moveSpeedRank:u8, roster:u64(양성 가능 원소 비트, 주력 원소 포함), split:u8(bit0 해금, bit1 무장, 무장은 해금일 때만), splitReadyTick:i64(0 이상, 현재 틱+쿨다운 이하), 분대 레코드67B×4, waypoint:f32×2×(분대별 waypointCount 합), recallSquad:u8, recallEndTick:i64, recallReadyTick:i64, slotCount:u16, slot:f32×2×slotCount, laneCount:u8, (buildingId:i32, group:u8, element:i32, targetSquad:u8, startTick:i64, endTick:i64, waiting:u16)×laneCount 28B. 줄은 완공된 자기 응집로·점화로마다 하나이며 건물 ID 오름차순이고 계열별 수는 `maxCount` 이하다. 비어 있으면 element -1, 나머지 0이다|
 |양성 대기열|(orderId:u64,element:u8,targetSquad:u8)×(줄별 waiting 합), 양성소 줄 순서대로 그 줄의 대기 주문, 줄 안에서는 접수 순서. 주문 ID는 소유자 안에서 중복될 수 없다. 각 줄의 원소 계열은 그 시설과 같아야 하고 양성 중인 시설에만 대기 주문이 있다. reserved는 진행·대기 양성과 전향 후보의 합계다. 후보 예약만 있어도 양성 중으로 해석하지 않는다|
 |자기 여정120B|journeyId:i64, total:i64×7, sinceLast:i64×7. 순서: Converted/Rescued/Lost/CoresIn/CoresSpent/BuildingsDestroyed/SiegeWins|
 |자기 철수25B|warningEndTick:i64, siegeEndTick:i64, endTick:i64, used:u8|
@@ -212,11 +216,11 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 
 여정 ID는 현재 월드에서 재사용하지 않는 자기 playerId와 같아야 한다. 모든 카운터는0 이상, sinceLast는 항목별 total 이하다. 공개 순위에는 종합점수와 기존 공개 식별자만 유지하며 세부 여정은 없다. 확인 명령은 서버 실행 시점의 total을 기준으로 삼고 기존 인증·순번·제한·승계 큐를 통과한다. 결과 화면은 서버의 최종값만 사용한다. 사망 손실은 제거 시점에 기록하고 구출은 별도 획득으로 기록한다. 기존 trained/converted 통계는 합계가 i64 상한에 닿으면 증가를 멈추며 실제 생성·전향·여정 결과는 계속 처리한다.
 
-- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14, QuantumDeparted15, QuantumArrived16다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13, Demolish14, CancelEvacuation15다. Demolish와 CancelEvacuation의 `amount`는 0이다.
+- eventKind는 CommandRejected0, Attack1, Reaction2, Death3, Converted4, CoreDropped5, CorePickedUp6, Trained7, Healed8, ShieldPulse9, Impact10, CommandApplied11, BaseUnderAttack12, Rescued13, CoresProduced14, QuantumDeparted15, QuantumArrived16, CaptainFallen17, Neutralized18, SplitUnlocked19, SplitDash20다. Converted의 detail은 처치 전향0/접촉 전향1이다. CaptainFallen(대장 사망으로 분대 붕괴, detail=분대 번호, amount=전향 가능이 된 원소 수)과 SplitDash(amount=돌진 원소 수, detail=분대 번호, sourcePosition=목표점)는 분대 소유자에게만, SplitUnlocked는 해금된 본인에게만 보낸다. Neutralized(전향 가능 원소의 중립화)는 위치가 시야 안인 관측자에게 보낸다. Converted/Rescued는 확정 결과이며 후보 생성만으로 전송하지 않는다. CommandApplied의 detail은 Build3, UpgradeBase4, CancelTraining5, Recall9, AcknowledgeJourney10, QuickTransfer11, UpgradeFacility12, Evacuate13, Demolish14, CancelEvacuation15다. Demolish와 CancelEvacuation의 `amount`는 0이다.
 - QuickTransfer 성공은 `CommandApplied`에 원래 `commandSequence`와 실제 출발 수량 `amount`를 담는다. `amount`는 f32 필드에 담은 1 이상 `QuickTransferCount` 이하의 정수다. 실패는 원래 순번의 `CommandRejected`에 `detail`로 사유를 담는다. 이 결과는 요청 소유자에게만 전송하며, 클라이언트는 자기 ID·양의 순번·허용 수량을 검증한다. 결과에는 출발·목적 분대 ID나 원소 ID를 담지 않는다.
 - QuantumDeparted·QuantumArrived는 상대 화면의 양자 이동·철수 연출용이다. 서버는 출발 틱에 두 사건을 만들고 위치마다 따로 시야로 거른다. QuantumDeparted의 position은 출발 분대 중심 또는 옛 원시핵 좌표, QuantumArrived의 position은 귀환 분대 중심 또는 새 원시핵 좌표다. 시전자 본인에게는 보내지 않는다(자기 상태로 연출). owner는 -1, detail은 Recall0/Evacuation1, sourceId·targetId·entityId·amount·sequence는 0, element는 -1, hasSourcePosition은 0이다. 도착지가 시야 밖이면 QuantumArrived를 보내지 않으므로 목적지가 새지 않는다. 표시 사건이라 본문 한도를 넘으면 전투 표시와 함께 먼저 줄인다.
 - BaseUnderAttack은 피격 시설의 소유자에게만 전달한다. position은 자기 피격 시설, amount는 실제 피해다. 첫 원시핵 타격이 공성 예고로 피해를 보류하면 amount는 0이다. sourceId·targetId·entityId·detail·sequence는0, element는-1, hasSourcePosition은0, sourcePosition은(0,0)이다. 같은 본진 구역의 경보는 JSON의 100틱 동안 모으며 소유자별 경보 시점을 저장·승계한다. 소리와 화면 안내는 이 사건만 사용하며 공격자의 좌표·방향을 추정해 표시하지 않는다.
-- 건물 kind는 Base0/NatureForge1/EnergyForge2/Collector3/NatureTower4/EnergyTower5/Dome6이다. 타워 이외의 원소 필드는 255다. ghostEndTick은 유령이 아닌 경우 0이다. reaction은 JSON의 6반응 순서다.
+- 건물 kind는 Base0/NatureForge1/EnergyForge2/Collector3/NatureTower4/EnergyTower5/Dome6이다. 타워 이외의 원소 필드는 255다. ghostEndTick은 유령이 아닌 경우 0이다. reaction은 JSON의 반응 순서(v40부터 9종: 기존 6종 뒤에 Fission·Crystallize·StellarFlash)다.
 - 시설의 `upgradeRankA`와 `upgradeRankB`는 소유자에게만 보내며 미강화 갈래는 0이다. 수신자는 각 갈래 단계가 그 시설에 있는 단계이고 자기 원시핵 레벨 잠금을 지키는지, 건설 중이 아닌지 확인한다. `nextProductionTick`은 생산 중인 자기 포집기의 다음 지급 틱이다. 건설 중·유령 상태·다른 종류의 시설에서는 0이다. 적 시설의 세 필드는 시야 안에서도 모두 0이다.
 - 건설 중인 시설은 시야 필터를 통과한 경우에만 전송한다. constructionEndTick은 완공 시 0이며 Build의 CommandApplied는 착공을 뜻한다.
 - 소유 색 목록은 접속 순위에 이미 공개된 소유자와 해당 수신자의 실제 유닛·건물 관측에 필요한 소유자만 포함한다. 유령도 관측된 경우에만 추가하며, 숨겨진 유령의 존재나 위치를 공개하지 않는다. ID는 오름차순이며 소유자 ID와 색은 각각 중복되지 않는다. ID가 15를 넘어도 색 배열 인덱스로 사용하지 않는다. 색은 플레이어 체크포인트에 저장하므로 재접속·디스크 복구·전장 승계에서 유지한다. 색이 없는 기존 저장은 기존 색을 먼저 예약한 뒤 플레이어 ID 순서로 남은 색을 배정한다. 상시 월드 새 입장도 유령이 쓰는 색을 포함해 빈 색을 배정한다.
@@ -235,6 +239,6 @@ event71B는 `kind:u8, owner:i32, sourceId:i32, targetId:i32, position:f32×2, am
 
 ## 실패와 실행
 
-JoinFailure는 None0/Malformed1/VersionMismatch2/DataMismatch3/InvalidElement4/WorldFull5/InvalidNickname6/InvalidResumeKey7/AlreadyConnected8/RoomStarted9/StorageUnavailable10이다. LobbyError는 NotHost1/NotReady2/SpawnFailed3/InvalidState4/InvalidPacket5/RoomFull6/ColorTaken7이다. CommandAdmission은 Accepted0/UnknownPlayer1/InvalidInput2/StaleSequence3/RateLimited4/QueueFull5다. 형식 오류의 거절 sequence는 0일 수 있다. CommandFailure는 None0/InsufficientCores1/PopulationCap2/Busy3/NotUnlocked4/InvalidPlacement5/BuildingLimit6/MaxLevel7/TrainingNotWaiting8/RecallInterrupted9/WaypointLimit10이다.
+JoinFailure는 None0/Malformed1/VersionMismatch2/DataMismatch3/InvalidElement4/WorldFull5/InvalidNickname6/InvalidResumeKey7/AlreadyConnected8/RoomStarted9/StorageUnavailable10이다. LobbyError는 NotHost1/NotReady2/SpawnFailed3/InvalidState4/InvalidPacket5/RoomFull6/ColorTaken7이다. CommandAdmission은 Accepted0/UnknownPlayer1/InvalidInput2/StaleSequence3/RateLimited4/QueueFull5다. 형식 오류의 거절 sequence는 0일 수 있다. CommandFailure는 None0/InsufficientCores1/PopulationCap2/Busy3/NotUnlocked4/InvalidPlacement5/BuildingLimit6/MaxLevel7/TrainingNotWaiting8/RecallInterrupted9/WaypointLimit10/NotInRoster11/SplitUnavailable12이다.
 
 서버와 클라이언트를 함께 갱신하는 절차는 [README](../README.md)를 따른다. 이전 M3 측정값은 [M3 검증](Reports/2026-11-03-m3-validation.md)에 있다.

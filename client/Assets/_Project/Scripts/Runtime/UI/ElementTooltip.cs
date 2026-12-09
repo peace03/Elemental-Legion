@@ -45,7 +45,7 @@ namespace ElementalLegion.Client.UI
                 flare.StyleTitle(title);
             }
             group = ui.Label(root, "Element group and role", "", 15, 84, 47, 204, 24, ObservatoryUi.Muted);
-            stats = ui.Label(root, "Element stats", "", 15, 12, 79, 324, 54);
+            stats = ui.Label(root, "Element stats", "", 15, 12, 79, 324, 78);
             effect = ui.Label(root, "Element effect", "", 15, 12, 141, 324, 54);
             reactions = ui.Label(root, "Element synergies", "", 15, 12, 201, 324, 88);
             training = ui.Label(root, "Element training", "", 16, 12, 294, 324, 24, ObservatoryUi.Accent);
@@ -88,7 +88,8 @@ namespace ElementalLegion.Client.UI
                 title.text = names[element];
                 group.text = $"{(definition.Group == ElementGroup.Nature ? "자연" : "에너지")} · {role}";
                 stats.text = $"최대 체력 {definition.Hp:0.##}   ·   공격력 {definition.Attack:0.##}\n" +
-                    $"공격 속도 {definition.AttacksPerSecond:0.##}회/초   ·   사거리 {definition.Range:0.##}m";
+                    $"공격 속도 {definition.AttacksPerSecond:0.##}회/초   ·   사거리 {definition.Range:0.##}m\n" +
+                    $"방어 {definition.Armor:0.##}   ·   관통 {definition.Penetration:0.##}";
                 effect.text = DescribeEffect(definition);
                 reactions.text = DescribeReactions(element);
                 bool isMain = definition.Group == ElementGroup.Nature && element == mainElement;
@@ -133,7 +134,7 @@ namespace ElementalLegion.Client.UI
             return top + height;
         }
 
-        private static string DescribeEffect(ElementDefinition element) => element.Effect switch
+        internal static string DescribeEffect(ElementDefinition element) => element.Effect switch
         {
             EffectKind.Chill => $"냉기 · 공격한 적의 공격 속도를 {element.Duration:0.##}초 동안 {Mathf.Abs(element.Amount):0.#%} 낮춥니다.",
             EffectKind.Burn => $"화상 · 공격한 적에게 {element.Duration:0.##}초 동안 초당 {element.DamagePerSecond:0.##} 피해를 줍니다.",
@@ -166,15 +167,7 @@ namespace ElementalLegion.Client.UI
                     text.Append(names[index]);
                     add = true;
                 }
-                text.Append(" · ").Append(reaction.Kind switch
-                {
-                    ReactionKind.Electrocute => "감전",
-                    ReactionKind.Freeze => "빙결",
-                    ReactionKind.Steam => "증기",
-                    ReactionKind.BurnSpread => "화염 확산",
-                    ReactionKind.Sandstorm => "모래폭풍",
-                    _ => "플라즈마 폭발"
-                });
+                text.Append(" · ").Append(reaction.DisplayName);
             }
             return text.ToString();
         }

@@ -224,7 +224,8 @@ namespace ElementalLegion.Shared.Sim
             for (int element = 0; element < rules.Elements.Count; element++)
             {
                 ElementDefinition definition = rules.Elements[element];
-                if (definition.Effect == EffectKind.Heal ||
+                // 봇도 사람과 같이 양성 가능 목록(주력 + 전향으로 얻은 원소)만 양성한다.
+                if (definition.Effect == EffectKind.Heal || !view.InRoster(element) ||
                     (definition.Group == ElementGroup.Nature ? !view.NatureForge : !view.EnergyForge) ||
                     view.CoreBalance < TrainingPrice(view, element)) continue;
                 double score = CounterScore(view, element);

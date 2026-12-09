@@ -32,11 +32,13 @@ namespace ElementalLegion.Tests
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
             setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(300), new Vector2(300, 310)));
             setup.Units.Add(new UnitSpawn(2, "water", new Vector2(300, 310)));
+            // 첫 원소는 분대 대장이 되어 전송 대상에서 빠진다. 검증할 원소는 그 뒤에 둔다.
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 180)));
             for (int i = 0; i < available + 2; i++)
-                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + i * 2, 180)));
+                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + i * 2, 182)));
             var world = new SimulationWorld(rules, setup, 1);
             var state = State(world);
-            var own = state.Units.Where(unit => unit.OwnerId == 1).ToArray();
+            var own = state.Units.Where(unit => unit.OwnerId == 1 && !unit.Captain).ToArray();
             int water = rules.ElementIndex("water");
             CombatSystem.Damage(state, own[0], 10000, -1, 0, water, impact: false);
             own[1].SquadId = 0; own[1].DestinationSquadId = 1; own[1].IsReinforcing = true;
@@ -52,16 +54,19 @@ namespace ElementalLegion.Tests
             world.Step();
 
             var view = world.GetView(1);
-            Assert.Equal(available + 1, view.Population);
-            Assert.Equal(expected, view.Squads[1].ReinforcingCount);
+            Assert.Equal(available + 2, view.Population);
+            // 대장 없는 2분대로 보낸 첫 원소(ID 최소)는 그 자리에서 대장이 되고 나머지는 그 대장에게 걸어간다.
+            Assert.Equal(expected - 1, view.Squads[1].ReinforcingCount);
             Assert.Equal(expected, view.Squads[1].MemberCount);
-            Assert.Equal(0, view.Squads[1].JoinedCount);
+            Assert.Equal(1, view.Squads[1].JoinedCount);
             Assert.Equal((byte)1, view.FocusAnchor);
             Assert.Equal(SquadOrderKind.MoveDir, view.Squads[0].Order);
             Assert.True(view.Squads[0].Position.Y > center.Y);
             Assert.Equal(1, world.GetView(2).Squads[0].JoinedCount);
             var moved = view.Units.Where(unit => unit.DestinationSquadId == 2).ToArray();
-            Assert.Equal(own.Skip(1).Take(expected).Select(unit => unit.Id), moved.Select(unit => unit.Id));
+            int[] sent = own.Skip(1).Take(expected).Select(unit => unit.Id).ToArray();
+            Assert.Equal(sent.Min(), view.Units.Single(unit => unit.Captain && unit.SquadId == 2).Id);
+            Assert.Equal(sent.Where(id => id != sent.Min()).OrderBy(id => id), moved.Select(unit => unit.Id));
             Assert.All(moved, unit =>
             {
                 Assert.True(unit.IsReinforcing);
@@ -135,6 +140,8 @@ namespace ElementalLegion.Tests
             var field = new Vector2(100, 180);
             var position = source == 4 ? home + new Vector2(0, 10) : field;
             setup.Players.Add(new PlayerSpawn(1, "water", home, field));
+            // 대장은 분대 중심에 고정되고 전송되지 않으므로 검증할 원소 앞에 대장을 따로 둔다.
+            setup.Units.Add(new UnitSpawn(1, "water", position + new Vector2(4, 0), garrison: source == 4));
             setup.Units.Add(new UnitSpawn(1, "water", position, garrison: source == 4));
             setup.Cores.Add(new CoreSpawn(position, 5));
             var world = new SimulationWorld(Rules(), setup, 1);
@@ -145,7 +152,7 @@ namespace ElementalLegion.Tests
 
             WorldView view = world.GetView(1);
             if (target != 0)
-                Assert.Equal(1, view.Squads[target - 1].ReinforcingCount);
+                Assert.Equal(1, view.Squads[target - 1].MemberCount);
             Assert.Equal(5, view.CoreBalance);
             Assert.Empty(view.Cores);
             Assert.Single(view.Events, item => item.Kind == SimEventKind.CorePickedUp);
@@ -163,6 +170,7 @@ namespace ElementalLegion.Tests
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 180)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(99, 109), garrison: true));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(101, 109), garrison: true));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(103, 109), garrison: true));
             var world = new SimulationWorld(Rules(), setup, 1);
             int[] ids = world.GetView(1).Units.Select(unit => unit.Id).ToArray();
             var destination = State(world).PlayerById[1].Squads[1];
@@ -177,9 +185,12 @@ namespace ElementalLegion.Tests
             world.Step();
             Assert.Equal(0, view.Squads[0].ReinforcingCount);
             Assert.Equal(1, view.Squads[0].JoinedCount);
-            Assert.Equal(3, view.Squads[1].ReinforcingCount);
-            Assert.Equal(4, view.Population);
-            Assert.Equal(new[] { ids[0], ids[2], ids[3] }, view.Units
+            // 이동 중인 두 원소와 합류 원소 하나(대장 제외)를 보낸다. 대장 없는 2분대에서는 ID 최소 원소가 대장이 된다.
+            Assert.Equal(2, view.Squads[1].ReinforcingCount);
+            Assert.Equal(1, view.Squads[1].JoinedCount);
+            Assert.Equal(ids[1], view.Units.Single(unit => unit.Captain && unit.SquadId == 2).Id);
+            Assert.Equal(5, view.Population);
+            Assert.Equal(new[] { ids[3], ids[4] }, view.Units
                 .Where(unit => unit.DestinationSquadId == 2).Select(unit => unit.Id));
         }
 
@@ -189,7 +200,7 @@ namespace ElementalLegion.Tests
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 180)));
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 4; i++)
                 setup.Units.Add(new UnitSpawn(1, "water", new Vector2(98 + i * 2, 109), garrison: true));
             var world = new SimulationWorld(Rules(), setup, 1);
             Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(1, 4, 1)));
@@ -202,12 +213,13 @@ namespace ElementalLegion.Tests
             world.Step();
             var state = State(world);
             var player = state.PlayerById[1];
-            Assert.Equal(3, TrainingSystem.GarrisonSlotsUsed(state, player));
+            // 4분대 대장 1 + 되돌아가는 3기
+            Assert.Equal(4, TrainingSystem.GarrisonSlotsUsed(state, player));
             Assert.Equal((byte)1, world.GetView(1).RecallSquad);
 
             Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(4, 4, 2)));
             world.Step();
-            Assert.Equal(0, TrainingSystem.GarrisonSlotsUsed(state, player));
+            Assert.Equal(1, TrainingSystem.GarrisonSlotsUsed(state, player));
             Assert.Equal(3, world.GetView(1).Squads[1].MemberCount);
         }
 
@@ -217,27 +229,30 @@ namespace ElementalLegion.Tests
             GameRules rules = Rules();
             var world = World();
             Vector2 target = new Vector2(100, 160);
-            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.MoveTo(1, 2, target)));
+            // 2분대를 먼저 만들고(첫 전송 원소가 대장) 멀리 옮긴 뒤 남은 원소를 보낸다.
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)));
+            world.Step();
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.MoveTo(2, 2, target)));
             for (int i = 0; i < 160; i++) world.Step();
-            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(2, 1, 2)));
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(3, 1, 2)));
             world.Step();
 
             var saved = Newtonsoft.Json.Linq.JObject.FromObject(world.CaptureCheckpoint());
             var restored = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
-            Assert.All(restored.GetView(1).Units, unit => Assert.True(unit.IsSquadTransfer));
+            Assert.True(Assert.Single(restored.GetView(1).Units, unit => unit.IsReinforcing).IsSquadTransfer);
 
             var migration = Newtonsoft.Json.Linq.JObject.FromObject(world.CaptureMigrationState());
             var live = SimulationWorld.RestoreMigrationState(rules, migration.ToObject<MigrationWorldState>()!);
-            Assert.All(live.GetView(1).Units, unit => Assert.True(unit.IsSquadTransfer));
+            Assert.True(Assert.Single(live.GetView(1).Units, unit => unit.IsReinforcing).IsSquadTransfer);
 
             foreach (Newtonsoft.Json.Linq.JObject unit in saved["Units"]!)
                 unit.Remove("IsSquadTransfer");
             var legacy = SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!);
-            Assert.All(legacy.GetView(1).Units, unit => Assert.True(unit.IsReinforcing && !unit.IsSquadTransfer));
+            Assert.False(Assert.Single(legacy.GetView(1).Units, unit => unit.IsReinforcing).IsSquadTransfer);
 
             Assert.True(restored.TryResumeGhost(1));
             for (int i = 0; i < 220; i++) restored.Step();
-            Assert.Equal(3, restored.GetView(1).Squads[1].JoinedCount);
+            Assert.Equal(2, restored.GetView(1).Squads[1].JoinedCount);
             Assert.All(restored.GetView(1).Units, unit => Assert.False(unit.IsSquadTransfer));
         }
 
@@ -248,7 +263,8 @@ namespace ElementalLegion.Tests
         {
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
-            for (int index = 0; index < count; index++)
+            // 첫 원소는 대장이라 남고, 그 뒤 count기가 전송 대상이다.
+            for (int index = 0; index <= count; index++)
                 setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + index * 2, 180)));
             var world = new SimulationWorld(Rules(), setup, 1);
             world.TryEnqueue(1, SimCommand.Recall(1, 1)); world.Step();
@@ -258,36 +274,13 @@ namespace ElementalLegion.Tests
             world.TryEnqueue(1, SimCommand.QuickTransfer(2, 1, 2)); world.Step();
             Assert.Equal((byte)0, view.RecallSquad);
             Assert.Equal(0, view.RecallReadyTick);
-            Assert.Equal(count - Math.Min(count, 3), view.Squads[0].JoinedCount);
+            Assert.Equal(count + 1 - Math.Min(count, 3), view.Squads[0].JoinedCount);
             Assert.Contains(view.Events, result => result.Sequence == 1 && result.Kind == SimEventKind.CommandRejected &&
                 result.Detail == (int)CommandFailure.RecallInterrupted);
             Assert.Contains(view.Events, result => result.Sequence == 2 && result.Kind == SimEventKind.CommandApplied &&
                 result.Amount == Math.Min(count, 3));
         }
 
-        [Fact]
-        public void QuickTransferRespectsGuardReservationBeforeCancellingRecall()
-        {
-            GameRules rules = Rules();
-            var setup = new WorldSetup();
-            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180), cores: 100, natureForge: true));
-            for (int index = 0; index < rules.GarrisonCap(1) - 2; index++)
-                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(94 + index * 2, 115), garrison: true));
-            for (int index = 0; index < 3; index++)
-                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + index * 2, 180)));
-            var world = new SimulationWorld(rules, setup, 1);
-            world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 4));
-            world.TryEnqueue(1, SimCommand.Recall(2, 1)); world.Step();
-            var view = world.GetView(1);
-            world.TryEnqueue(1, SimCommand.QuickTransfer(3, 1, 4)); world.Step();
-            Assert.Equal((byte)1, view.RecallSquad);
-            Assert.Equal(1, view.ReservedPopulation);
-            Assert.Equal(0, view.Squads[3].ReinforcingCount);
-            Assert.Equal(3, view.Squads[0].JoinedCount);
-            var result = Assert.Single(view.Events, item => item.Sequence == 3);
-            Assert.Equal(SimEventKind.CommandRejected, result.Kind);
-            Assert.Equal((int)CommandFailure.PopulationCap, result.Detail);
-        }
 
         [Fact]
         public void QuickTransferFollowsDestinationAfterRecallWithoutTeleporting()
@@ -297,9 +290,11 @@ namespace ElementalLegion.Tests
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 240)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 240)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 240)));
             var world = new SimulationWorld(rules, setup, 1);
             var view = world.GetView(1);
-            int dispatchedId = view.Units[0].Id;
+            // 첫 원소는 1분대 대장, 둘째는 2분대를 만들며 대장이 되고, 셋째가 뒤따라 보내는 원소다.
+            int dispatchedId = view.Units[2].Id;
             world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)); world.Step();
             world.TryEnqueue(1, SimCommand.MoveTo(2, 2, new Vector2(100, 125))); world.Step();
             Assert.Equal(SquadOrderKind.MoveTo, view.Squads[1].Order);
@@ -313,12 +308,13 @@ namespace ElementalLegion.Tests
             Assert.True(dispatched.IsReinforcing);
             Assert.Equal((byte)2, dispatched.DestinationSquadId);
             Assert.Equal(0U, dispatched.MovementRevision);
-            Assert.Equal(1U, view.Squads[1].MovementRevision);
+            // 2분대 생성(대장 승격)과 이동 명령이 각각 이동 판을 올린다.
+            Assert.Equal(2U, view.Squads[1].MovementRevision);
             Assert.True(dispatched.Position.Y < previous.Y);
             Assert.True(Vector2.Distance(dispatched.Position, view.BasePosition) > 70);
             for (int tick = 0; tick < 600 && view.Squads[1].ReinforcingCount > 0; tick++) world.Step();
             Assert.Equal(2, view.Squads[1].JoinedCount);
-            Assert.Equal(2, view.Population);
+            Assert.Equal(3, view.Population);
             Assert.Equal((byte)2, view.Units.Single(unit => unit.Id == dispatchedId).SquadId);
         }
 
@@ -326,48 +322,48 @@ namespace ElementalLegion.Tests
         public void QuickTransferMembersCanBeHitAndLoseMembershipWhenKilled()
         {
             var setup = new WorldSetup();
-            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
+            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(60, 180)));
             setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(250), new Vector2(100, 181)));
+            // 대장은 적 사거리 밖 분대 중심에 두고, 전송할 1체력 원소만 적 옆에 둔다.
+            setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(60, 180)));
             setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(100, 180), health: 1));
             setup.Units.Add(new UnitSpawn(2, "water", new Vector2(100, 181)));
             var world = new SimulationWorld(Rules(), setup, 1);
             world.TryEnqueue(1, SimCommand.QuickTransfer(1, 1, 4)); world.Step();
             var view = world.GetView(1);
             Assert.Contains(view.Events, item => item.Kind == SimEventKind.CommandApplied && item.Sequence == 1 && item.Amount == 1);
-            Assert.Equal(0, view.Population);
+            Assert.Equal(1, view.Population);
             Assert.Equal(0, view.Squads[3].ReinforcingCount);
             Assert.Equal(0, view.Squads[3].JoinedCount);
             Assert.Equal(0, view.GarrisonArrivals);
         }
 
         [Fact]
-        public void QuickTransferGuardReturnReservesTheLastSlotAndEndsWithItsBase()
+        public void QuickTransferGuardReturnEndsWithItsBase()
         {
             GameRules rules = Rules();
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 110), cores: 100, natureForge: true));
             setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(250), new Vector2(250, 260)));
-            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
+            for (int index = 0; index < 3; index++)
+                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + index * 2, 110)));
             setup.Units.Add(new UnitSpawn(2, "water", new Vector2(250, 260)));
-            for (int index = 0; index < rules.GarrisonCap(1) - 1; index++)
+            for (int index = 0; index < 3; index++)
                 setup.Units.Add(new UnitSpawn(1, "water", new Vector2(94 + index * 2, 115), garrison: true));
             var world = new SimulationWorld(rules, setup, 1);
             var view = world.GetView(1);
-            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)); world.Step();
+            // 1분대 대장을 남기고 두 원소로 2분대를 만든다(첫 원소가 2분대 대장).
+            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 2)); world.Step();
             world.TryEnqueue(1, SimCommand.MoveTo(2, 2, new Vector2(40, 110)));
             for (int tick = 0; tick < 200; tick++) world.Step();
-            var field = Assert.Single(view.Units, unit => unit.SquadId == 2);
+            var field = Assert.Single(view.Units, unit => unit.SquadId == 2 && !unit.Captain);
             Assert.True(Vector2.Distance(field.Position, view.BasePosition) > rules.GarrisonRadius,
                 $"병력 {field.Position}, 분대 중심 {view.Squads[1].Position}");
-            world.TryEnqueue(1, SimCommand.QuickTransfer(3, 2, 4));
-            world.TryEnqueue(1, SimCommand.Train(4, "water", 1, 4)); world.Step();
+            world.TryEnqueue(1, SimCommand.QuickTransfer(3, 2, 4)); world.Step();
 
             var returning = Assert.Single(view.Units, unit => unit.IsReinforcing);
             Assert.Equal((byte)4, returning.DestinationSquadId);
             Assert.True(Vector2.Distance(returning.Position, view.BasePosition) > rules.GarrisonRadius);
-            Assert.Contains(view.Events, item => item.Sequence == 4 && item.Kind == SimEventKind.CommandRejected &&
-                item.Detail == (int)CommandFailure.PopulationCap);
-            Assert.Equal(0, view.ReservedPopulation);
 
             var state = State(world);
             var core = Assert.Single(state.Buildings, building => building.OwnerId == 1 && building.Kind == BuildingKind.Base);
@@ -414,13 +410,14 @@ namespace ElementalLegion.Tests
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 110)));
             for (int i = 0; i < 4; i++) setup.Units.Add(new UnitSpawn(1, "water", new Vector2(115, 100 + i), garrison: true));
             var world = new SimulationWorld(Rules(), setup, 1);
+            // 4분대 대장은 남는다. 대장 없는 2분대로 간 첫 원소는 그 자리에서 대장이 되고 나머지가 뒤따른다.
             world.TryEnqueue(1, SimCommand.Rally(1, 2, 2)); world.Step();
             Assert.Equal(2, world.GetView(1).Squads[3].JoinedCount);
-            Assert.Equal(2, world.GetView(1).Squads[1].ReinforcingCount);
-            Assert.Equal(0, world.GetView(1).Squads[1].JoinedCount);
+            Assert.Equal(2, world.GetView(1).Squads[1].MemberCount);
+            Assert.Equal(1, world.GetView(1).Units.Count(x => x.Captain && x.SquadId == 2));
             world.TryEnqueue(1, SimCommand.Rally(2, 3, 1)); world.Step();
             Assert.Equal(1, world.GetView(1).Squads[3].JoinedCount);
-            Assert.Equal(1, world.GetView(1).Squads[2].ReinforcingCount);
+            Assert.Equal(1, world.GetView(1).Squads[2].MemberCount);
             world.TryEnqueue(1, SimCommand.Rally(3, 2, 2)); world.Step();
             Assert.Contains(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected && x.Detail == (int)CommandFailure.Busy);
             for (int i = 0; i < 100; i++) world.Step();
@@ -429,22 +426,24 @@ namespace ElementalLegion.Tests
             Assert.Equal(4, world.GetView(1).Population);
         }
         [Fact]
-        public void EmptyGuardCanMoveAndHoldPreservesAuthoredPositions()
+        public void SquadWithoutCaptainIgnoresMoveUntilATransferCreatesIt()
         {
-            var setup = new WorldSetup();
-            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 110)));
-            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
-            var world = new SimulationWorld(Rules(), setup, 1);
+            // 대장 없는 분대는 존재하지 않는 분대다. 이동 명령은 거절 없이 무시되고, 전송하면 보낸 원소 자리에서 생긴다.
+            var world = World();
             Vector2 center = world.GetView(1).Squads[3].Position;
             world.TryEnqueue(1, SimCommand.MoveTo(1, 8, new Vector2(500))); world.Step();
-            Assert.True(world.GetView(1).Squads[3].Position.Y > center.Y);
-            world.TryEnqueue(1, SimCommand.Transfer(2, 1, 4, 1)); world.Step();
-            world.TryEnqueue(1, SimCommand.Move(3, 8, Vector2.Zero)); world.Step();
-            var guard = world.GetView(1).Units.Single(x => x.SquadId == 4);
-            Vector2 position = guard.Position;
-            for (int i = 0; i < 10; i++) world.Step();
-            Assert.Equal(position, world.GetView(1).Units.Single(x => x.Id == guard.Id).Position);
-            Assert.Equal(SquadOrderKind.Hold, world.GetView(1).Squads[3].Order);
+            for (int i = 0; i < 5; i++) world.Step();
+            Assert.Equal(center, world.GetView(1).Squads[3].Position);
+            Assert.DoesNotContain(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected && x.Sequence == 1);
+            world.TryEnqueue(1, SimCommand.Transfer(2, 1, 2, 1)); world.Step();
+            var view = world.GetView(1);
+            var captain = view.Units.Single(x => x.Captain && x.SquadId == 2);
+            Assert.Equal(captain.Position, view.Squads[1].Position);
+            Assert.True(Vector2.Distance(captain.Position, view.Squads[0].Position) < 10);
+            Vector2 created = view.Squads[1].Position;
+            world.TryEnqueue(1, SimCommand.Move(3, 2, Vector2.UnitY)); world.Step();
+            Assert.True(world.GetView(1).Squads[1].Position.Y > created.Y);
+            Assert.Equal(world.GetView(1).Squads[1].Position, world.GetView(1).Units.Single(x => x.Id == captain.Id).Position);
         }
         [Fact]
         public void GuardMovementCannotCrossBaseAndNeverLeavesMap()
@@ -469,24 +468,25 @@ namespace ElementalLegion.Tests
             Assert.InRange(Assert.Single(world.GetView(1).Units).Position.X, 0, Rules().MapSize);
         }
         [Fact]
-        public void GuardMoveToCurrentCenterContinuesCatchupAfterCenterHolds()
+        public void CaptainStaysOnTheSquadCenterThroughMoveAndHold()
         {
+            // 대장은 분대 중심 그 자체다. 이동·정지 명령 어디서도 중심에서 떨어지지 않는다.
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 110)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(115, 110), garrison: true));
             var world = new SimulationWorld(Rules(), setup, 1);
             Vector2 center = world.GetView(1).Squads[3].Position;
-            Vector2 before = Assert.Single(world.GetView(1).Units).Position;
-            world.TryEnqueue(1, SimCommand.MoveTo(1, 8, center)); world.Step();
-            Assert.True(Vector2.Distance(Assert.Single(world.GetView(1).Units).Position, center) < Vector2.Distance(before, center));
-            Assert.Equal(SquadOrderKind.Hold, world.GetView(1).Squads[3].Order);
+            Assert.Equal(center, Assert.Single(world.GetView(1).Units).Position);
+            world.TryEnqueue(1, SimCommand.MoveTo(1, 8, new Vector2(100, 125)));
+            for (int i = 0; i < 50; i++)
+            {
+                world.Step();
+                Assert.Equal(world.GetView(1).Squads[3].Position, Assert.Single(world.GetView(1).Units).Position);
+            }
             world.TryEnqueue(1, SimCommand.Move(2, 8, Vector2.Zero)); world.Step();
             Vector2 stopped = Assert.Single(world.GetView(1).Units).Position;
             world.Step();
             Assert.Equal(stopped, Assert.Single(world.GetView(1).Units).Position);
-            world.TryEnqueue(1, SimCommand.MoveTo(3, 8, center));
-            for (int i = 0; i < 100; i++) world.Step();
-            Assert.Equal(center, Assert.Single(world.GetView(1).Units).Position);
             Assert.Equal(SquadOrderKind.Hold, world.GetView(1).Squads[3].Order);
         }
         [Fact]
@@ -511,31 +511,18 @@ namespace ElementalLegion.Tests
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 110)));
             setup.Players.Add(new PlayerSpawn(2, "earth", new Vector2(300), new Vector2(115, 101)));
+            // 4분대 대장은 적 사거리 밖에 서고, 집결시킬 1체력 원소만 적 옆에 둔다.
+            setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(85, 100), garrison: true));
             setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(115, 100), health: 1, garrison: true));
             setup.Units.Add(new UnitSpawn(2, "water", new Vector2(115, 101)));
             var world = new SimulationWorld(Rules(), setup, 1);
             world.TryEnqueue(1, SimCommand.Rally(1, 2, 1)); world.Step();
-            Assert.Equal(0, world.GetView(1).Population);
+            Assert.Equal(1, world.GetView(1).Population);
             Assert.Equal(0, world.GetView(1).Squads[1].JoinedCount);
             Assert.Equal(0, world.GetView(1).Squads[1].ReinforcingCount);
             Assert.Equal(0, world.GetView(1).GarrisonArrivals);
             world.TryEnqueue(1, SimCommand.Rally(2, 2, 1)); world.Step();
             Assert.Contains(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected && x.Detail == (int)CommandFailure.Busy);
-        }
-        [Fact]
-        public void TransferToGuardRespectsQueuedTrainingReservation()
-        {
-            var setup = WorldCoreTests.Setup(cores: 1000, level: 1);
-            for (int i = 0; i < Rules().GarrisonCap(1) - 1; i++)
-                setup.Units.Add(new UnitSpawn(1, "water", new Vector2(190 + i, 215), garrison: true));
-            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 210)));
-            var world = new SimulationWorld(Rules(), setup, 1);
-            world.TryEnqueue(1, SimCommand.Train(1, "water"));
-            world.TryEnqueue(1, SimCommand.Transfer(2, 1, 4, 1)); world.Step();
-            Assert.Equal(1, world.GetView(1).ReservedPopulation);
-            Assert.Equal(1, world.GetView(1).Squads[0].JoinedCount);
-            Assert.Equal(Rules().GarrisonCap(1) - 1, world.GetView(1).Squads[3].JoinedCount);
-            Assert.Contains(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected && x.Detail == (int)CommandFailure.PopulationCap);
         }
         [Fact]
         public void SquadsKeepIndependentOrders()
@@ -587,61 +574,59 @@ namespace ElementalLegion.Tests
         {
             var world = World();
             var before = world.GetView(1).Units.ToDictionary(x => x.Id, x => x.Health);
+            var captains = world.GetView(1).Units.Where(x => x.Captain).Select(x => x.Id).ToHashSet();
             world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, 2)); world.Step();
+            for (int i = 0; i < 100; i++) world.Step();
             var view = world.GetView(1);
             Assert.Equal(3, view.Population);
             Assert.Equal(2, view.Units.Count(x => x.SquadId == 4));
-            Assert.All(view.Units, x => Assert.Equal(before[x.Id], x.Health));
+            // 새로 대장이 된 원소만 체력 비율을 유지한 채 최대 체력이 늘어난다.
+            Assert.All(view.Units, x => Assert.Equal(before[x.Id] * (x.Captain && !captains.Contains(x.Id) ? Rules().CaptainHealthMultiplier : 1), x.Health));
             Assert.All(view.Units.Where(x => x.SquadId == 4), x => Assert.InRange(Vector2.Distance(x.Position, view.BasePosition), 0, Rules().GarrisonRadius + 0.001f));
         }
         [Fact]
-        public void EmptySquadMovesAndKeepsItsCenterWhenMembersTransfer()
+        public void GuardSquadHasNoCapacityLimit()
         {
-            var world = World();
-            world.TryEnqueue(1, SimCommand.MoveTo(1, 2, new Vector2(500, 500))); world.Step();
-            Vector2 empty = world.GetView(1).Squads[1].Position;
-            for (int i = 0; i < 5; i++) world.Step();
-            Assert.True(world.GetView(1).Squads[1].Position.X > empty.X);
-            Assert.True(Vector2.Distance(empty, world.GetView(1).BasePosition) > Rules().BaseRadius);
-            world.TryEnqueue(1, SimCommand.Transfer(2, 1, 2, 1)); world.Step();
-            empty = world.GetView(1).Squads[1].Position;
-            world.TryEnqueue(1, SimCommand.Move(3, 2, Vector2.UnitY)); world.Step();
-            Assert.True(world.GetView(1).Squads[1].Position.Y > empty.Y);
-        }
-        [Fact]
-        public void GuardCapacityFailureDoesNotPartiallyTransfer()
-        {
+            // 4분대(본진)는 일반 분대다. 레벨별 수비대 상한 없이 인구 상한 안에서 얼마든지 받는다.
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 100), new Vector2(100, 110)));
             int cap = Rules().GarrisonCap(1);
             for (int i = 0; i < cap; i++) setup.Units.Add(new UnitSpawn(1, "water", new Vector2(90 + i, 110), garrison: true));
-            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 150)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 150)));
             var world = new SimulationWorld(Rules(), setup, 1);
             world.TryEnqueue(1, SimCommand.Transfer(1, 1, 4, 1)); world.Step();
+            Assert.Equal(1, world.GetView(1).Squads[3].ReinforcingCount);
             Assert.Equal(cap, world.GetView(1).Squads[3].JoinedCount);
-            Assert.Equal(1, world.GetView(1).Squads[0].JoinedCount);
-            Assert.Contains(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected && x.Detail == (int)CommandFailure.PopulationCap);
+            Assert.DoesNotContain(world.GetView(1).Events, x => x.Kind == SimEventKind.CommandRejected);
         }
         [Fact]
         public void RallyHasDestinationBeforeJoiningAndNeverDoubleCountsPopulation()
         {
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 100), new Vector2(100, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(85, 100), garrison: true));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(115, 100), garrison: true));
             var world = new SimulationWorld(Rules(), setup, 1);
-            world.TryEnqueue(1, SimCommand.Rally(1, 2, 1)); world.Step();
-            var moving = Assert.Single(world.GetView(1).Units);
+            // 2분대는 1분대에서 보낸 대장으로 먼저 만든다. 대장 있는 분대로 집결하면 원소는 걸어서 합류한다.
+            world.TryEnqueue(1, SimCommand.Transfer(9, 1, 2, 1)); world.Step();
+            Assert.Equal(1, world.GetView(1).Squads[1].JoinedCount);
+            world.TryEnqueue(1, SimCommand.Rally(10, 2, 1)); world.Step();
+            var moving = Assert.Single(world.GetView(1).Units, x => x.IsReinforcing);
             Assert.True(moving.IsReinforcing);
             Assert.Equal((byte)0, moving.SquadId);
             Assert.Equal((byte)2, moving.DestinationSquadId);
-            Assert.Equal(0, world.GetView(1).Squads[1].JoinedCount);
+            Assert.Equal(1, world.GetView(1).Squads[1].JoinedCount);
             Assert.Equal(1, world.GetView(1).Squads[1].ReinforcingCount);
-            for (int i = 0; i < 100; i++) world.Step();
-            var joined = Assert.Single(world.GetView(1).Units);
+            Assert.Equal(4, world.GetView(1).Population);
+            for (int i = 0; i < 200; i++) world.Step();
+            var joined = world.GetView(1).Units.Single(x => x.Id == moving.Id);
             Assert.False(joined.IsReinforcing);
             Assert.Equal((byte)2, joined.SquadId);
-            Assert.Equal(1, world.GetView(1).Population);
-            Assert.Equal(1, world.GetView(1).Squads[1].JoinedCount);
+            Assert.Equal(4, world.GetView(1).Population);
+            Assert.Equal(2, world.GetView(1).Squads[1].JoinedCount);
         }
         [Fact]
         public void EmptyFocusUsesBaseCameraAndGuardRemainsInsideRadiusAfterSeparation()
@@ -676,14 +661,20 @@ namespace ElementalLegion.Tests
         public void ReinforcementDestinationIsPrivateToItsOwner()
         {
             var setup = new WorldSetup();
-            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 100), new Vector2(100, 110)));
-            setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200, 200), new Vector2(112, 100)));
+            setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 100), new Vector2(100, 112)));
+            setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200, 200), new Vector2(125, 100)));
+            // 분대 전송은 본진 반경 안에서만 되므로 1분대를 본진 가까이에 둔다.
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 112)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 112)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(85, 100), garrison: true));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(115, 100), garrison: true));
-            setup.Units.Add(new UnitSpawn(2, "water", new Vector2(112, 100)));
+            setup.Units.Add(new UnitSpawn(2, "water", new Vector2(125, 100)));
             var world = new SimulationWorld(Rules(), setup, 1);
-            world.TryEnqueue(1, SimCommand.Rally(1, 2, 1)); world.Step();
-            Assert.Equal((byte)2, world.GetView(1).Units.Single(x => x.OwnerId == 1).DestinationSquadId);
-            Assert.Equal((byte)0, world.GetView(2).Units.Single(x => x.OwnerId == 1).DestinationSquadId);
+            world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)); world.Step();
+            world.TryEnqueue(1, SimCommand.Rally(2, 2, 1)); world.Step();
+            var moving = world.GetView(1).Units.Single(x => x.OwnerId == 1 && x.IsReinforcing);
+            Assert.Equal((byte)2, moving.DestinationSquadId);
+            Assert.Equal((byte)0, world.GetView(2).Units.Single(x => x.Id == moving.Id).DestinationSquadId);
         }
         [Theory]
         [InlineData((byte)2)]
@@ -693,13 +684,18 @@ namespace ElementalLegion.Tests
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 100), new Vector2(100, 110), 4, 100));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(102, 110)));
             var world = new SimulationWorld(Rules(), setup, 1);
-            world.TryEnqueue(1, SimCommand.Transfer(1, 1, squadId, 1)); world.Step();
+            world.TryEnqueue(1, SimCommand.Transfer(1, 1, squadId, 1));
+            for (int i = 0; i < 200 && world.GetView(1).Squads[squadId - 1].JoinedCount == 0; i++) world.Step();
+            Assert.Equal(1, world.GetView(1).Squads[squadId - 1].JoinedCount);
             var json = Newtonsoft.Json.Linq.JObject.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(world.CaptureMigrationState()));
             json["World"]!["Players"]![0]!["Squads"]![squadId - 1]!["Position"]!["X"] = 116;
             json["World"]!["Players"]![0]!["Squads"]![squadId - 1]!["Position"]!["Y"] = 100;
-            json["World"]!["Units"]![0]!["Position"]!["X"] = 130;
-            json["World"]!["Units"]![0]!["Position"]!["Y"] = 100;
+            // 대장은 다음 틱에 분대 중심으로 고정되므로 중심과 떨어진 자리에 둔다.
+            var captain = json["World"]!["Units"]!.Single(unit => (int)unit["SquadId"]! == squadId);
+            captain["Position"]!["X"] = 130;
+            captain["Position"]!["Y"] = 100;
             world = SimulationWorld.RestoreMigrationState(Rules(), json.ToObject<MigrationWorldState>()!);
             world.TryEnqueue(1, SimCommand.Build(2, BuildingKind.Collector, (int)(116 / Rules().BuildGridSize), (int)(100 / Rules().BuildGridSize)));
             world.Step();

@@ -135,23 +135,47 @@ namespace ElementalLegion.Shared.Sim
                     if (squad.FormationDirty)
                     {
                         squad.Units.Sort(CompareSlots);
-                        int count = squad.Units.Count;
-                        int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(count)));
-                        int rows = (count + columns - 1) / columns;
-                        for (int i = 0; i < count; i++)
-                        {
-                            int row = i / columns;
-                            int rowWidth = Math.Min(columns, count - row * columns);
-                            squad.Units[i].Slot = new Vector2(i % columns - (rowWidth - 1) * 0.5f, (rows - 1) * 0.5f - row) * world.Rules.SlotSpacing;
-                        }
+                        AssignSlots(world, squad);
                         squad.FormationDirty = false;
                     }
                     Vector2 right = new Vector2(squad.Heading.Y, -squad.Heading.X);
-                    bool canPursue = squad.Id != 4 && squad.Order == SquadOrderKind.Hold && player.RecallSquad != squad.Id;
+                    bool canPursue = squad.Order == SquadOrderKind.Hold && player.RecallSquad != squad.Id;
+                    float splitStep = playerStep * world.Rules.SplitSpeedMultiplier;
                     foreach (UnitState unit in squad.Units)
                     {
-                        // 처음 배치되거나 명시적으로 정지한 수비대는 현재 자리를 유지한다.
-                        if (squad.Id == 4 && !squad.FollowFormation) { unit.Home = unit.Position; continue; }
+                        // 대장은 분대 중심에 고정된다(PinCaptains). 진형·추격·간격 보정에서 빠진다.
+                        if (unit.Captain) { unit.Home = squad.Position; continue; }
+                        if (unit.DashEndTick > world.Tick)
+                        {
+                            // 분열 돌진: 진형을 무시하고 지정 방향으로 빠르게 달린다. 마지막 돌진 틱의 위치가 교전 기준점이다.
+                            unit.CatchingUp = false;
+                            unit.MoveStep = splitStep;
+                            MoveTowards(world, unit, ClampToMap(world, unit.Position + unit.DashDirection * splitStep));
+                            unit.Home = unit.Position;
+                            if (world.Tick + 1 >= unit.DashEndTick) unit.EngageAnchor = unit.Position;
+                            continue;
+                        }
+                        if (unit.EngageEndTick > world.Tick)
+                        {
+                            // 분열 교전: 돌진 끝 지점을 기준으로 정해진 반경 안에서 적을 쫓는다.
+                            unit.CatchingUp = false;
+                            unit.Home = unit.EngageAnchor;
+                            Vector2 engageDestination = unit.EngageAnchor;
+                            UnitState engageTarget = unit.Target;
+                            float engageReach = world.Rules.SplitEngageLeash + world.Rules.Elements[unit.Element].Range;
+                            if (engageTarget != null && engageTarget.Health > 0 && engageTarget.OwnerId != unit.OwnerId &&
+                                Vector2.DistanceSquared(unit.EngageAnchor, engageTarget.Position) <= Square(engageReach))
+                            {
+                                Vector2 offset = engageTarget.Position - unit.Position;
+                                float length = offset.Length(), range = world.Rules.Elements[unit.Element].Range * unit.RangeMultiplier;
+                                engageDestination = length > range ? unit.Position + offset / length * (length - range) : unit.Position;
+                                Vector2 engageLeash = engageDestination - unit.EngageAnchor;
+                                if (engageLeash.LengthSquared() > Square(world.Rules.SplitEngageLeash))
+                                    engageDestination = unit.EngageAnchor + Vector2.Normalize(engageLeash) * world.Rules.SplitEngageLeash;
+                            }
+                            MoveTowards(world, unit, engageDestination);
+                            continue;
+                        }
                         Vector2 slot = squad.Position + right * unit.Slot.X + squad.Heading * unit.Slot.Y;
                         if (squad.Id == 4) slot = SquadSystem.ClampGuardPosition(world, player, slot);
                         unit.Home = ResolveSlot(world, squad.Position, slot);
@@ -215,6 +239,7 @@ namespace ElementalLegion.Shared.Sim
                 if (player.GhostEndTick == 0)
                 {
                     SeparateAllies(world, player);
+                    CaptainSystem.PinCaptains(world, player);
                     foreach (UnitState unit in player.OwnedUnits)
                     {
                         if (unit.SquadId != 4 || unit.IsReinforcing) continue;
@@ -260,6 +285,7 @@ namespace ElementalLegion.Shared.Sim
             if (units.Count > 1) AccumulateSeparation(units, world.Rules.MinimumSeparation);
             foreach (UnitState unit in units)
             {
+                if (unit.Captain) { unit.Separation = Vector2.Zero; continue; }
                 if (unit.Separation == Vector2.Zero) continue;
                 Vector2 destination = StepTowards(unit.MoveStart, unit.Position + unit.Separation, unit.MoveStep);
                 if (unit.SquadId == 4 && !unit.IsReinforcing) destination = SquadSystem.ClampGuardPosition(world, player, destination);
@@ -328,6 +354,40 @@ namespace ElementalLegion.Shared.Sim
                 ArrayPool<int>.Shared.Return(indices);
                 ArrayPool<(float X, int Index)>.Shared.Return(byX);
             }
+        }
+
+        /// <summary>
+        /// 대장을 뺀 원소를 격자 진형에 놓는다. 대장이 서는 중심 칸(원점에 가장 가까운 칸)은 비운다.
+        /// </summary>
+        private static void AssignSlots(WorldState world, SquadState squad)
+        {
+            int count = 0;
+            foreach (UnitState unit in squad.Units) if (!unit.Captain) count++;
+            int cells = count + 1;
+            int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(cells)));
+            int rows = (cells + columns - 1) / columns;
+            int center = 0;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < cells; i++)
+            {
+                float length = CellSlot(i, cells, columns, rows).LengthSquared();
+                if (length < nearest) { nearest = length; center = i; }
+            }
+            int index = 0;
+            foreach (UnitState unit in squad.Units)
+            {
+                if (unit.Captain) { unit.Slot = Vector2.Zero; continue; }
+                int cell = index < center ? index : index + 1;
+                unit.Slot = CellSlot(cell, cells, columns, rows) * world.Rules.SlotSpacing;
+                index++;
+            }
+        }
+
+        private static Vector2 CellSlot(int index, int count, int columns, int rows)
+        {
+            int row = index / columns;
+            int rowWidth = Math.Min(columns, count - row * columns);
+            return new Vector2(index % columns - (rowWidth - 1) * 0.5f, (rows - 1) * 0.5f - row);
         }
 
         private static int CompareSlots(UnitState left, UnitState right)

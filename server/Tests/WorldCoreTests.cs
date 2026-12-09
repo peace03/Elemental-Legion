@@ -369,7 +369,11 @@ public sealed class WorldCoreTests
             }
             var world = new SimulationWorld(rules, setup, 1);
             world.Step();
-            int expected = world.GetView(1).Units.Where(unit => unit.OwnerId == 2)
+            // 사거리 안 적 대장이 있으면 대장을 먼저 노리고, 없으면 가장 가까운(같으면 ID가 작은) 적을 노린다.
+            float range = rules.Elements[rules.ElementIndex("water")].Range;
+            var enemies = world.GetView(1).Units.Where(unit => unit.OwnerId == 2).ToArray();
+            var captain = enemies.FirstOrDefault(unit => unit.Captain && Vector2.DistanceSquared(source, unit.Position) <= range * range);
+            int expected = captain.Id != 0 ? captain.Id : enemies
                 .OrderBy(unit => Vector2.DistanceSquared(source, unit.Position)).ThenBy(unit => unit.Id).First().Id;
             Assert.Equal(expected, Assert.Single(world.GetView(1).Events, item => item.Kind == SimEventKind.Attack && item.OwnerId == 1).TargetId);
         }

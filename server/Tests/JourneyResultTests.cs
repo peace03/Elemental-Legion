@@ -46,11 +46,12 @@ public sealed class JourneyResultTests
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(300), new Vector2(100), 4));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720), 4));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100)));
-        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(101, 100), health: 1));
+        // 생명(2번)이 2번 플레이어 분대 대장이다. 흙(3번)이 대장이면 사망이 분대 붕괴가 되어 구조 후보가 생기지 않는다.
         setup.Units.Add(new UnitSpawn(2, "life", new Vector2(720)));
+        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(101, 100), health: 1));
         var world = new SimulationWorld(rules, setup, 1); world.Step();
         ConversionRecoveryTests.Move(world, 1, new Vector2(200));
-        ConversionRecoveryTests.Move(world, 3, new Vector2(102, 100));
+        ConversionRecoveryTests.Move(world, 2, new Vector2(102, 100));
         world = SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState());
         for (int tick = 0; tick < 60; tick++) world.Step();
         Assert.False(world.HasConversionCandidates);
@@ -182,14 +183,15 @@ public sealed class JourneyResultTests
     public void ActualTrainingPaymentsRefundsAndRejectedCommandsAreCounted()
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), WorldCoreTests.Setup(), 1);
+        // 주력 원소(물)는 반값 5다.
         world.TryEnqueue(1, SimCommand.Train(1, "water", 2, 4)); world.Step();
-        Assert.Equal(16, world.GetView(1).Journey.Total.CoresSpent);
+        Assert.Equal(10, world.GetView(1).Journey.Total.CoresSpent);
         world.TryEnqueue(1, SimCommand.CancelTraining(2, 2));
         world.TryEnqueue(1, SimCommand.CancelTraining(3, 2)); world.Step();
-        Assert.Equal(108, world.GetView(1).Journey.Total.CoresIn);
-        Assert.Equal(16, world.GetView(1).Journey.Total.CoresSpent);
+        Assert.Equal(105, world.GetView(1).Journey.Total.CoresIn);
+        Assert.Equal(10, world.GetView(1).Journey.Total.CoresSpent);
         Assert.True(world.BeginGhost(1));
-        Assert.Equal(116, world.GetView(1).Journey.Total.CoresIn);
+        Assert.Equal(110, world.GetView(1).Journey.Total.CoresIn);
         Assert.Equal(100, world.GetView(1).CoreBalance);
     }
 
@@ -240,8 +242,8 @@ public sealed class JourneyResultTests
         Set(Player(world, 2), "BaseDestroyed", true); world.Step();
         Assert.False(world.TryGetView(2, out _));
         Assert.Equal(12, final.Journey.Total.Lost);
-        Assert.Equal(108, final.Journey.Total.CoresIn);
-        Assert.Equal(8, final.Journey.Total.CoresSpent);
+        Assert.Equal(105, final.Journey.Total.CoresIn);
+        Assert.Equal(5, final.Journey.Total.CoresSpent);
         Assert.Equal(2, final.Journey.Id);
         Assert.Equal(0, world.GetView(1).Journey.Total.Lost);
     }

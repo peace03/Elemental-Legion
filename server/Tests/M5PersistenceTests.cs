@@ -195,7 +195,8 @@ public sealed class M5PersistenceTests
         {
             var json = GameRulesTests.Data().Root;
             json["economy"]!["mapCoreSpawnPerPlayerPerMinute"] = 600;
-            json["economy"]!["opening"]!["nearbyBundlesPerMinute"] = 148;
+            // 600 = (근처 묶음 + 공유 묶음 2) × 묶음 크기 10
+            json["economy"]!["opening"]!["nearbyBundlesPerMinute"] = 58;
             var data = new GameDataDocument(json.ToString());
             var rules = new GameRules(data);
             var original = new SimulationWorld(rules, new WorldSetup(), 1);

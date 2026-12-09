@@ -16,7 +16,7 @@ namespace ElementalLegion.Client.UI
         private void BuildTacticalMatchups(GameRules rules, GameDataDocument document, string[] names)
         {
             matchups = TacticalWindow("Element matchups");
-            ui.Label(matchups, "Heading", "원소 상성표", 34, 32, 16, 640, 52, TacticalText);
+            ui.Label(matchups, "Heading", "원소 도감", 34, 32, 16, 640, 52, TacticalText);
             matchupBack = TacticalButton(matchups, "돌아가기", 1028, 22, 139, 39, () => CloseMatchups());
             ObservatoryUi.Panel(matchups, "Header left", 32, 75, 559, 1, TacticalRule);
             ObservatoryUi.Panel(matchups, "Header right", 609, 75, 559, 1, TacticalRule);
@@ -28,27 +28,43 @@ namespace ElementalLegion.Client.UI
             tacticalGraph.Build(ui, rules, document, names, tacticalMainElement,
                 TacticalText, TacticalMuted, TacticalTeal, TacticalSalmon, TacticalGold, TacticalRule);
             RectTransform table = ObservatoryUi.Rect(matchups, "Damage matrix", 0, 0, 1200, 672);
-            Button graphTab = TacticalButton(matchups, "상성 그래프", 32, 91, 148, 39, null);
-            Button matrixTab = TacticalButton(matchups, "피해 배율표", 190, 91, 148, 39, null);
-            TMP_Text hint = ui.Label(matchups, "Matchup directions", "", 16, 348, 91, 820, 39, TacticalMuted);
+            RectTransform elementsTab = ObservatoryUi.Rect(matchups, "Codex elements", 32, 147, 1136, 513);
+            RectTransform synergyTab = ObservatoryUi.Rect(matchups, "Codex synergies", 32, 147, 1136, 513);
+            var palette = new ElementCodex.Palette(TacticalText, TacticalMuted, TacticalTeal, TacticalGold, new Color32(37, 40, 41, 255));
+            ElementCodex.BuildElements(ui, elementsTab, rules, names, 1136, 513, palette);
+            ElementCodex.BuildSynergies(ui, synergyTab, rules, names, 1136, 513, palette);
+            RectTransform[] pages = { elementsTab, synergyTab, graph, table };
+            string[] titles = { "원소", "시너지", "상성 그래프", "피해 배율표" };
+            var tabs = new Button[pages.Length];
+            TMP_Text hint = ui.Label(matchups, "Matchup directions", "", 16, 664, 91, 504, 39, TacticalMuted);
             hint.alignment = TextAlignmentOptions.MidlineRight;
             bool matrixBuilt = false;
-            void Show(bool showGraph)
+            void Show(int shown)
             {
-                graph.gameObject.SetActive(showGraph);
-                table.gameObject.SetActive(!showGraph);
-                if (!showGraph && !matrixBuilt)
+                for (int index = 0; index < pages.Length; index++)
+                {
+                    pages[index].gameObject.SetActive(index == shown);
+                    StyleTacticalButton(tabs[index], index == shown);
+                }
+                if (shown == 3 && !matrixBuilt)
                 {
                     BuildTacticalMatrix(table, rules, names);
                     matrixBuilt = true;
                 }
-                hint.text = showGraph ? "같은 계열은 유리한 공격만 표시   ·   공격 원소 → 방어 원소" : "행은 공격 원소  ·  열은 방어 원소";
-                StyleTacticalButton(graphTab, showGraph);
-                StyleTacticalButton(matrixTab, !showGraph);
+                hint.text = shown switch
+                {
+                    0 => "원소별 전투 수치  ·  gamedata.json 기준",
+                    1 => "같은 분대에 조합 원소가 있으면 발동",
+                    2 => "같은 계열은 유리한 공격만 표시   ·   공격 → 방어",
+                    _ => "행은 공격 원소  ·  열은 방어 원소"
+                };
             }
-            graphTab.onClick.AddListener(() => Show(true));
-            matrixTab.onClick.AddListener(() => Show(false));
-            Show(true);
+            for (int index = 0; index < pages.Length; index++)
+            {
+                int page = index;
+                tabs[index] = TacticalButton(matchups, titles[index], 32 + index * 158, 91, 148, 39, () => Show(page));
+            }
+            Show(0);
         }
 
         internal static string DamageRatio(float value)

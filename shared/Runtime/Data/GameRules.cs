@@ -10,7 +10,10 @@ namespace ElementalLegion.Shared.Data
     public enum ElementGroup { Nature, Energy }
     public enum UnitRole { Melee, Mid, Ranged }
     public enum EffectKind { None, Chill, Burn, SmokeAura, Wet, Chain, Lifesteal, ShieldAura, HasteAura, Splash, Pierce, Radiation, Heal }
-    public enum ReactionKind { Electrocute, Freeze, Steam, BurnSpread, Sandstorm, PlasmaBurst }
+    public enum ReactionKind { Electrocute, Freeze, Steam, BurnSpread, Sandstorm, PlasmaBurst, Fission, Crystallize, StellarFlash }
+
+    /// <summary>반응 종류가 공유하는 처리 방식이다. 새 시너지는 기존 처리기 중 하나를 쓴다.</summary>
+    public enum ReactionBehavior { Amplify, Slow, Zone, Spread, Burst }
     public enum StatusKind { Wet, Chill, Burn, Radiation, Freeze, EarthMark, Smoke, Count }
     /// <summary>
     /// 업그레이드 갈래다. A·B는 시설마다 따로 오르는 단계이고, C는 응집로·점화로에서 사는 플레이어 공용 분대 이동속도 단계다.
@@ -77,6 +80,10 @@ namespace ElementalLegion.Shared.Data
         public float Attack { get; internal set; }
         public float AttacksPerSecond { get; internal set; }
         public float Range { get; internal set; }
+        /// <summary>받는 피해를 100 / (100 + max(0, 방어 − 관통))배로 줄이는 방어력이다.</summary>
+        public float Armor { get; internal set; }
+        /// <summary>공격 대상의 방어력에서 빼는 관통력이다.</summary>
+        public float Penetration { get; internal set; }
         public EffectKind Effect { get; internal set; }
         public float Amount { get; internal set; }
         public float Duration { get; internal set; }
@@ -96,6 +103,8 @@ namespace ElementalLegion.Shared.Data
     {
         public string Id { get; internal set; }
         public ReactionKind Kind { get; internal set; }
+        public ReactionBehavior Behavior { get; internal set; }
+        public string DisplayName { get; internal set; }
         public int Trigger { get; internal set; }
         public ulong RequiredMask { get; internal set; }
         public StatusKind Status { get; internal set; }
@@ -255,6 +264,26 @@ namespace ElementalLegion.Shared.Data
         public long GhostDecayTicks { get; }
         public decimal GhostUnitCoreRatio { get; }
         public int GhostBuildingCoreFlat { get; }
+        public float TowerPenetration { get; }
+        /// <summary>대장의 최대 체력 배율이다.</summary>
+        public float CaptainHealthMultiplier { get; }
+        /// <summary>전향 가능 원소를 가져가는 접촉 거리(m)다.</summary>
+        public float ConversionContactRadius { get; }
+        /// <summary>전향 가능 상태가 중립으로 바뀌기까지의 틱이다.</summary>
+        public long DormantTicks { get; }
+        public int SplitUnlockSquadSize { get; }
+        public float SplitSpeedMultiplier { get; }
+        public long SplitDashTicks { get; }
+        public long SplitEngageTicks { get; }
+        public float SplitEngageLeash { get; }
+        public long SplitCooldownTicks { get; }
+        /// <summary>온라인 계정의 기본 해금 주력 원소다.</summary>
+        public ReadOnlyCollection<int> ProgressionDefaultUnlocked { get; }
+        public int ProgressionUnlockCost { get; }
+        public int ProgressionXpPerMinute { get; }
+        public int ProgressionXpPerMatchCap { get; }
+        public int ProgressionMatchBonus { get; }
+        public int ProgressionMinimumMinutes { get; }
 
         public GameRules(GameDataDocument document)
         {
@@ -348,6 +377,23 @@ namespace ElementalLegion.Shared.Data
             CollectorCoresPerCycle = Integer(root, "buildings.collector.production.coresPerCycle", 1, MaxExactCoreAmount);
             TowerRange = Positive(root, "towers.range");
             TowerDamageMultiplier = Positive(root, "towers.dpsInUnitsOfSameElement");
+            TowerPenetration = NonNegative(root, "towers.penetration", 1000);
+            CaptainHealthMultiplier = Positive(root, "captain.healthMultiplier");
+            if (CaptainHealthMultiplier < 1 || CaptainHealthMultiplier > 100) throw Invalid("captain.healthMultiplier", "1~100이어야 합니다.");
+            ConversionContactRadius = Positive(root, "conversion.contactRadius");
+            DormantTicks = PositiveTicks(root, "conversion.dormantSeconds", TickRate);
+            SplitUnlockSquadSize = Integer(root, "split.unlockSquadSize", 2, Net.Protocol.MaxUnits);
+            SplitSpeedMultiplier = Positive(root, "split.speedMultiplier");
+            if (SplitSpeedMultiplier < 1 || SplitSpeedMultiplier > 20) throw Invalid("split.speedMultiplier", "1~20이어야 합니다.");
+            SplitDashTicks = PositiveTicks(root, "split.dashSeconds", TickRate);
+            SplitEngageTicks = PositiveTicks(root, "split.engageSeconds", TickRate);
+            SplitEngageLeash = Positive(root, "split.engageLeash");
+            SplitCooldownTicks = PositiveTicks(root, "split.cooldownSeconds", TickRate);
+            ProgressionUnlockCost = Integer(root, "progression.unlockCost", 1, 1_000_000);
+            ProgressionXpPerMinute = Integer(root, "progression.xpPerMinute", 0, 1_000_000);
+            ProgressionXpPerMatchCap = Integer(root, "progression.xpPerMatchCap", 0, 1_000_000);
+            ProgressionMatchBonus = Integer(root, "progression.matchBonus", 0, 1_000_000);
+            ProgressionMinimumMinutes = Integer(root, "progression.minimumMinutes", 0, 1440);
             SpawnProtectionSeconds = NonnegativeSeconds(root, "spawn.protectionSeconds", TickRate);
             SpawnMinEnemyUnitDistance = Positive(root, "spawn.minEnemyUnitDistance");
             GhostDecayTicks = (long)Math.Ceiling(NonnegativeSeconds(root, "ghost.decaySeconds", TickRate) * TickRate);
@@ -493,7 +539,8 @@ namespace ElementalLegion.Shared.Data
                     Group = ParseGroup(Text(token, "group")),
                     Role = ParseRole(Text(token, "role")),
                     Hp = Positive(token, "hp"), Attack = Positive(token, "attack"),
-                    AttacksPerSecond = Positive(token, "attacksPerSecond"), Range = Positive(token, "range")
+                    AttacksPerSecond = Positive(token, "attacksPerSecond"), Range = Positive(token, "range"),
+                    Armor = NonNegative(token, "armor", 1000), Penetration = NonNegative(token, "penetration", 1000)
                 };
                 JToken effectToken = token["effect"] ?? throw Invalid(id, "effect가 누락됐습니다.");
                 if (effectToken is JObject effect) ReadEffect(definition, effect);
@@ -517,6 +564,15 @@ namespace ElementalLegion.Shared.Data
             }
             if (starting.Count == 0) throw Invalid("start.allowedElements", "시작 원소가 없습니다.");
             StartingElements = starting.AsReadOnly();
+            var unlocked = new List<int>();
+            foreach (JToken id in Array(root, "progression.defaultUnlocked"))
+            {
+                int index = ElementIndex((string)id);
+                if (!starting.Contains(index) || unlocked.Contains(index)) throw Invalid("progression.defaultUnlocked", "허용된 시작 원소를 중복 없이 지정해야 합니다.");
+                unlocked.Add(index);
+            }
+            if (unlocked.Count == 0) throw Invalid("progression.defaultUnlocked", "기본 해금 원소가 없습니다.");
+            ProgressionDefaultUnlocked = unlocked.AsReadOnly();
 
             var inherited = new HashSet<string>(StringComparer.Ordinal);
             // 건물 프레임에는 본진, 양성소 두 종류의 최대 채수, 자기권과 포집기 최소 한 대의 자리를 남긴다.
@@ -591,6 +647,13 @@ namespace ElementalLegion.Shared.Data
         }
 
         public float Matchup(int attacker, int defender) => matchups[attacker, defender];
+
+        /// <summary>방어·관통을 반영한 피해 배율이다. 방어가 관통 이하이면 1이다.</summary>
+        public static float ArmorMultiplier(float armor, float penetration) => 100f / (100f + Math.Max(0f, armor - penetration));
+
+        /// <summary>원소 공격자(attacker &lt; 0이면 관통 0)가 원소 방어자에게 주는 방어 배율이다.</summary>
+        public float ArmorMultiplier(int attacker, int defender, bool tower = false)
+            => ArmorMultiplier(Elements[defender].Armor, tower ? TowerPenetration : attacker >= 0 ? Elements[attacker].Penetration : 0);
         public long AiDecisionTicks(AiDifficulty difficulty) => difficulty <= AiDifficulty.Hard
             ? aiDecisionTicks[(int)difficulty] : throw new ArgumentOutOfRangeException(nameof(difficulty));
         public float AiRetreatHealthRatio(AiDifficulty difficulty) => difficulty <= AiDifficulty.Hard
@@ -832,15 +895,24 @@ namespace ElementalLegion.Shared.Data
             if (definition.RequiredMask == 0 || (definition.RequiredMask & (1UL << definition.Trigger)) == 0) throw Invalid(id, "발동 원소가 조합에 없습니다.");
             JToken effect = token["effect"] ?? throw Invalid(id, "효과가 없습니다.");
             string status = token.Value<string>("status");
-            if (status != null) definition.Status = status == "wet" ? StatusKind.Wet : status == "burn" ? StatusKind.Burn : status == "smoke" ? StatusKind.Smoke : throw Invalid(id, "알 수 없는 상태입니다.");
+            if (status != null) definition.Status = status switch
+            {
+                "wet" => StatusKind.Wet, "burn" => StatusKind.Burn, "smoke" => StatusKind.Smoke,
+                "chill" => StatusKind.Chill, "radiation" => StatusKind.Radiation,
+                _ => throw Invalid(id, "알 수 없는 상태입니다.")
+            };
+            definition.DisplayName = token.Value<string>("displayName") ?? id;
             switch (id)
             {
-                case "electrocute": definition.Kind = ReactionKind.Electrocute; definition.DamageMultiplier = Positive(effect, "triggerDamageMultiplier"); definition.ChainBonus = Positive(effect, "chainRadiusBonus"); break;
-                case "freeze": definition.Kind = ReactionKind.Freeze; definition.SpeedDebuff = Debuff(effect, "attackSpeedDebuff"); definition.Duration = Positive(effect, "durationSeconds"); break;
-                case "steam": definition.Kind = ReactionKind.Steam; definition.RangeDebuff = Debuff(effect, "areaRangeDebuff"); definition.Duration = Positive(effect, "durationSeconds"); definition.Radius = Positive(effect, "radius"); break;
-                case "burn_spread": definition.Kind = ReactionKind.BurnSpread; Require(effect, "spreadStatus", "burn"); definition.Radius = Positive(effect, "radius"); break;
-                case "sandstorm": definition.Kind = ReactionKind.Sandstorm; definition.PreviousHitElement = ElementIndex(Text(token, "triggerAfterHitBy")); definition.Window = Positive(token, "triggerWindowSeconds"); definition.Duration = Positive(effect, "durationSeconds"); definition.Radius = Positive(effect, "radius"); definition.DamagePerSecond = Positive(effect, "damagePerSecond"); definition.RangeDebuff = Debuff(effect, "areaRangeDebuff"); break;
-                case "plasma_burst": definition.Kind = ReactionKind.PlasmaBurst; definition.Damage = Positive(effect, "damage"); definition.Radius = Positive(effect, "radius"); break;
+                case "electrocute": definition.Kind = ReactionKind.Electrocute; definition.Behavior = ReactionBehavior.Amplify; definition.DamageMultiplier = Positive(effect, "triggerDamageMultiplier"); definition.ChainBonus = Positive(effect, "chainRadiusBonus"); break;
+                case "stellar_flash": definition.Kind = ReactionKind.StellarFlash; definition.Behavior = ReactionBehavior.Amplify; definition.DamageMultiplier = Positive(effect, "triggerDamageMultiplier"); break;
+                case "freeze": definition.Kind = ReactionKind.Freeze; definition.Behavior = ReactionBehavior.Slow; definition.SpeedDebuff = Debuff(effect, "attackSpeedDebuff"); definition.Duration = Positive(effect, "durationSeconds"); break;
+                case "crystallize": definition.Kind = ReactionKind.Crystallize; definition.Behavior = ReactionBehavior.Slow; definition.SpeedDebuff = Debuff(effect, "attackSpeedDebuff"); definition.Duration = Positive(effect, "durationSeconds"); break;
+                case "steam": definition.Kind = ReactionKind.Steam; definition.Behavior = ReactionBehavior.Zone; definition.RangeDebuff = Debuff(effect, "areaRangeDebuff"); definition.Duration = Positive(effect, "durationSeconds"); definition.Radius = Positive(effect, "radius"); break;
+                case "burn_spread": definition.Kind = ReactionKind.BurnSpread; definition.Behavior = ReactionBehavior.Spread; Require(effect, "spreadStatus", "burn"); definition.Radius = Positive(effect, "radius"); break;
+                case "sandstorm": definition.Kind = ReactionKind.Sandstorm; definition.Behavior = ReactionBehavior.Zone; definition.PreviousHitElement = ElementIndex(Text(token, "triggerAfterHitBy")); definition.Window = Positive(token, "triggerWindowSeconds"); definition.Duration = Positive(effect, "durationSeconds"); definition.Radius = Positive(effect, "radius"); definition.DamagePerSecond = Positive(effect, "damagePerSecond"); definition.RangeDebuff = Debuff(effect, "areaRangeDebuff"); break;
+                case "plasma_burst": definition.Kind = ReactionKind.PlasmaBurst; definition.Behavior = ReactionBehavior.Burst; definition.Damage = Positive(effect, "damage"); definition.Radius = Positive(effect, "radius"); break;
+                case "fission": definition.Kind = ReactionKind.Fission; definition.Behavior = ReactionBehavior.Burst; definition.Damage = Positive(effect, "damage"); definition.Radius = Positive(effect, "radius"); break;
                 default: throw Invalid("reactions", "알 수 없는 반응: " + id);
             }
             if (definition.PreviousHitElement < 0 && definition.Status == StatusKind.Count) throw Invalid(id, "발동 상태가 없습니다.");
@@ -875,6 +947,12 @@ namespace ElementalLegion.Shared.Data
         {
             double value = Number(root, path);
             if (value <= 0) throw Invalid(path, "0보다 커야 합니다.");
+            return (float)value;
+        }
+        private static float NonNegative(JToken root, string path, float max)
+        {
+            double value = Number(root, path);
+            if (value < 0 || value > max) throw Invalid(path, $"0~{max}이어야 합니다.");
             return (float)value;
         }
         private static double Ratio(JToken root, string path)

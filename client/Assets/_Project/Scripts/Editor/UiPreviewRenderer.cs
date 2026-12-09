@@ -631,7 +631,7 @@ namespace ElementalLegion.Client.Editor
                             held ? new ControlBindings().Label(ControlBindings.Dashboard) : null, effect, hud.DashboardHudInsets);
                         screen.Observe(frame, rules, names);
                         if (page == "DashboardJourney") Press(screen, "여정 기록");
-                        if (page == "DashboardMatchups") Press(screen, "원소 상성표");
+                        if (page == "DashboardMatchups") Press(screen, "원소 도감");
                         effect.CompleteOpening();
                     }
                     screen.Scale(percent);
