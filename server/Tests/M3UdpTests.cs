@@ -10,10 +10,10 @@ namespace ElementalLegion.Tests;
 public sealed class M3UdpTests
 {
     [Theory]
-    [InlineData("life", 17)]
-    [InlineData("fire", 8)]
-    [InlineData("water", 10)]
-    public void TwoDemoClientsReceivePrivateStateAndTrainThroughTheSameServerAdmission(string trainedElement, int cost)
+    [InlineData("life")]
+    [InlineData("fire")]
+    [InlineData("water")]
+    public void TwoDemoClientsReceivePrivateStateAndTrainThroughTheSameServerAdmission(string trainedElement)
     {
         var data=GameRulesTests.Data();var rules=GameRulesTests.Rules();var settings=new NetworkSettings(data);
         using var host=new UdpGameServer(rules,settings,"m3-demo");host.Start(0);
@@ -27,15 +27,17 @@ public sealed class M3UdpTests
         long initialCores = first.Gameplay.State.CoreBalance;
         first.SendTrain(1,target);first.SendRally(2);
         Pump(()=>first.Gameplay.State.TrainingLanes[(int)rules.Elements[target].Group].Element==target,host,first,second);
-        Assert.Equal(initialCores - cost, first.Gameplay.State.CoreBalance);
+        // 주력 원소(불)는 반값이다.
+        Assert.Equal(initialCores - rules.TrainingCost(target, fire), first.Gameplay.State.CoreBalance);
         Assert.False(second.Gameplay.State.IsTraining);
         Pump(()=>first.Gameplay.State.TrainedCount==1,host,first,second);
         Assert.Equal(0,second.Gameplay.State.TrainedCount);Assert.Equal(1,host.GetGameplayReport(first.PlayerId).Trained);
-        Assert.Equal(1, first.Gameplay.State.WaitingGarrisonCount);
+        // 4번 분대 대장(시작 수비 원소)은 분대를 떠나지 않으므로 대기 수에 늘 남는다.
+        Assert.Equal(2, first.Gameplay.State.WaitingGarrisonCount);
         Assert.Equal(0, first.Gameplay.State.RallyingCount);
         first.SendRally(3);
         Pump(() => first.Gameplay.State.RallyingCount == 1, host, first, second);
-        Assert.Equal(0, first.Gameplay.State.WaitingGarrisonCount);
+        Assert.Equal(1, first.Gameplay.State.WaitingGarrisonCount);
         Assert.Equal(0, second.Gameplay.State.RallyingCount);
         first.Disconnect();Assert.Equal(-1,first.Gameplay.State.Tick);Assert.False(first.Fog.Ready);
     }

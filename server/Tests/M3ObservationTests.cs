@@ -151,7 +151,8 @@ public sealed class M3ObservationTests
     {
         var data=GameRulesTests.Data();data.Root["economy"]!["conversionChance"]=0;
         var rules=new GameRules(new GameDataDocument(data.Root.ToString()));var setup=CombatTests.Battle(
-            CombatTests.Unit(1,"gravity",50),CombatTests.Unit(2,"fire",52,hp:1));
+            // 4번 분대도 일반 분대라 중심이 핵을 줍는다. 줍기 반경 밖(사거리 5 안)에 피해자를 둔다.
+            CombatTests.Unit(1,"gravity",50),CombatTests.Unit(2,"fire",54,hp:1));
         var world=new SimulationWorld(rules,setup,1);world.Step();var view=world.GetView(1);
         var drop=Assert.Single(view.Events,e=>e.Kind==SimEventKind.CoreDropped);
         Assert.Equal(ObservedEntityKind.Core,drop.EntityKind);

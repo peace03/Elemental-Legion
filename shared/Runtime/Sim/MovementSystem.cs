@@ -344,8 +344,9 @@ namespace ElementalLegion.Shared.Sim
                         if (Vector2.Dot(unit.Position - unit.MoveStart, direction) > 0 &&
                             Vector2.Dot(other.Position - other.MoveStart, direction) < 0)
                             correction += Perpendicular(correction);
-                        unit.Separation -= correction;
-                        other.Separation += correction;
+                        // 대장은 분대 중심에 고정되어 밀리지 않으므로 상대 원소가 간격 전체를 비킨다.
+                        unit.Separation -= other.Captain ? correction * 2 : unit.Captain ? Vector2.Zero : correction;
+                        other.Separation += unit.Captain ? correction * 2 : other.Captain ? Vector2.Zero : correction;
                     }
                 }
             }
@@ -373,12 +374,14 @@ namespace ElementalLegion.Shared.Sim
                 float length = CellSlot(i, cells, columns, rows).LengthSquared();
                 if (length < nearest) { nearest = length; center = i; }
             }
+            // 열 수가 짝수면 가장 가까운 칸도 원점에서 반 칸 벗어나므로, 대장 칸이 원점에 오도록 격자 전체를 옮긴다.
+            Vector2 origin = CellSlot(center, cells, columns, rows);
             int index = 0;
             foreach (UnitState unit in squad.Units)
             {
                 if (unit.Captain) { unit.Slot = Vector2.Zero; continue; }
                 int cell = index < center ? index : index + 1;
-                unit.Slot = CellSlot(cell, cells, columns, rows) * world.Rules.SlotSpacing;
+                unit.Slot = (CellSlot(cell, cells, columns, rows) - origin) * world.Rules.SlotSpacing;
                 index++;
             }
         }

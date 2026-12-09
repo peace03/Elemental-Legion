@@ -85,12 +85,21 @@ public static class ScenarioFactory
         float spacing = rules.MapSize / (columns + 1);
         Vector2 center = new(rules.MapSize * 0.5f);
         bool dense = kind == ScenarioKind.MainWorldDense;
+        // 대장은 분대 중심에 고정되고 사거리 안 적 대장을 먼저 노린다. 모든 진형을 한 점에 겹치면 첫 틱에 대장이 몰살해
+        // 분대가 통째로 무너지므로, 이웃 진형의 가장자리는 서로 사거리 안에서 맞붙되 대장은 이웃 사거리 밖에 둔다.
+        float denseRing = rules.LeashDistance;
+        if (dense && bots > 1)
+        {
+            float halfWidth = ((int)Math.Ceiling(Math.Sqrt(rules.MaxPopulation)) - 1) * 0.5f * rules.SlotSpacing;
+            float reach = rules.Elements.Max(element => element.Range) + rules.SlotSpacing;
+            denseRing = Math.Max(denseRing, (halfWidth + reach) / (2 * (float)Math.Sin(Math.PI / bots)));
+        }
         for (int player = 0; player < bots; player++)
         {
             Vector2 home = new((player % columns + 1) * spacing, (player / columns + 1) * spacing);
             double angle = 2 * Math.PI * player / bots;
             Vector2 field = dense && layout != ScenarioKind.Distributed
-                ? center + new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * rules.LeashDistance
+                ? center + new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * denseRing
                 : home + new Vector2(0, rules.BaseRadius + rules.SlotSpacing * (rules.StartFieldUnitCount + 1));
             if (kind == ScenarioKind.MainWorldDefense && player == 0) field = home + new Vector2(0, rules.VisionRadius * 4);
             if (kind == ScenarioKind.MainWorldDefense && player == 1) field = new Vector2(spacing + rules.BaseRadius + 1, spacing);
@@ -105,7 +114,9 @@ public static class ScenarioFactory
                 bool guard = !dense && unit >= rules.StartFieldUnitCount;
                 Vector2 offset = new((unit % formationColumns - (formationColumns - 1) * 0.5f) * rules.SlotSpacing,
                     (unit / formationColumns - (formationColumns - 1) * 0.5f) * rules.SlotSpacing);
-                Vector2 point = guard ? home + new Vector2((unit - rules.StartFieldUnitCount) * rules.SlotSpacing, rules.BaseRadius + rules.SlotSpacing * 2) : field + offset;
+                // 분대 첫 원소가 대장이 되어 분대 중심에 고정되므로 진형 모서리 대신 중심에 둔다.
+                Vector2 point = guard ? home + new Vector2((unit - rules.StartFieldUnitCount) * rules.SlotSpacing, rules.BaseRadius + rules.SlotSpacing * 2) :
+                    unit == 0 ? field : field + offset;
                 string element = dense ? rules.Elements[(unit + player) % rules.Elements.Count].Id : main;
                 setup.Units.Add(new UnitSpawn(player + 1, element, point, garrison: guard));
             }
@@ -128,12 +139,26 @@ public static class ScenarioFactory
         var setup = CreateMainWorld(rules, 2, ScenarioKind.MainWorldRecovery, ScenarioKind.Continuous);
         setup.Units.Clear();
         Vector2 center = new(rules.MapSize * 0.5f);
+        // 대장(첫 원소)은 분대 중심에 고정되고 사거리 안 적 대장을 먼저 노린다. 두 진형을 대장 중심 격자로 세우고,
+        // 대장 사이 거리를 (최대 사거리 + 칸 간격) × 2로 두어 앞줄끼리는 추격 거리 안에서 맞붙되 대장은 첫 교전에서 벗어나게 한다.
+        float reach = rules.Elements.Max(element => element.Range) + rules.SlotSpacing;
         for (int player = 0; player < 2; player++)
         {
             PlayerSpawn spawn = setup.Players[player];
-            setup.Players[player] = new PlayerSpawn(spawn.Id, spawn.MainElement, spawn.BasePosition, center + new Vector2(player * 6, 0), rules.MaxBaseLevel);
-            for (int unit = 0; unit < (player == 0 ? 40 : 80); unit++)
-                setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, center + new Vector2(player * 6 + unit % 8 * rules.SlotSpacing, unit / 8 * rules.SlotSpacing)));
+            int count = player == 0 ? 40 : 80;
+            Vector2 captain = center + new Vector2(player == 0 ? -reach : reach, 0);
+            setup.Players[player] = new PlayerSpawn(spawn.Id, spawn.MainElement, spawn.BasePosition, captain, rules.MaxBaseLevel);
+            setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, captain));
+            int columns = (int)Math.Ceiling(Math.Sqrt(count + 1));
+            if (columns % 2 == 0) columns++;
+            int half = columns / 2, placed = 1;
+            for (int cell = 0; placed < count; cell++)
+            {
+                int x = cell % columns - half, y = cell / columns - half;
+                if (x == 0 && y == 0) continue;
+                setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, captain + new Vector2(x, y) * rules.SlotSpacing));
+                placed++;
+            }
         }
         return setup;
     }

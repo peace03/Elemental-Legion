@@ -15,24 +15,26 @@ public sealed class WorldViewSourceBoundsTests
         Vector2 left = center - new Vector2(halfSize.X, 0), right = center + new Vector2(halfSize.X, 0);
         var setup = new WorldSetup { CameraVisibility = true };
         setup.Players.Add(new PlayerSpawn(1, "water", center, center));
+        // 첫 원소가 대장이 되어 군단 중심(카메라 중심)이 그 자리로 오므로 대장을 중앙에 먼저 둔다.
+        setup.Units.Add(new UnitSpawn(1, "water", center));
         setup.Units.Add(new UnitSpawn(1, "water", right));
         setup.Units.Add(new UnitSpawn(-1, "earth", left));
         var world = new SimulationWorld(rules, setup, 1);
         var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(world)!;
         var view = world.GetView(1);
-        Assert.Equal(2, view.Units.Count);
-        Assert.Equal(1UL, state.Units[1].VisibleTo);
+        Assert.Equal(3, view.Units.Count);
+        Assert.Equal(1UL, state.Units[2].VisibleTo);
         Vector2 onlyCircle = right + new Vector2(15, 0);
         Assert.True(view.CanSeePoint(onlyCircle));
         Assert.Equal(VisionCellState.Visible, view.Vision.GetState((int)(onlyCircle.X / rules.CellSize), (int)(onlyCircle.Y / rules.CellSize)));
 
-        state.Units[1].Position = new Vector2(MathF.BitDecrement(left.X), left.Y);
+        state.Units[2].Position = new Vector2(MathF.BitDecrement(left.X), left.Y);
         VisibilitySystem.Refresh(state);
 
         Assert.True(view.CanSeePoint(left));
-        Assert.False(view.CanSeePoint(state.Units[1].Position));
+        Assert.False(view.CanSeePoint(state.Units[2].Position));
         Assert.DoesNotContain(view.Units, unit => unit.OwnerId == -1);
-        Assert.Equal(0UL, state.Units[1].VisibleTo);
+        Assert.Equal(0UL, state.Units[2].VisibleTo);
     }
 
     [Fact]

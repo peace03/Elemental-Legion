@@ -27,7 +27,10 @@ namespace ElementalLegion.Tests
             var rules = GameRulesTests.Rules();
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
-            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 180), health: 18));
+            // 1번·4번 분대 대장은 남고, 그 뒤의 일반 원소(2번)만 4번 분대로 옮겨 간다.
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 180)));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(101.5f, 180), health: 18));
+            setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110), garrison: true));
             var world = new SimulationWorld(rules, setup, 1);
             Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(1, 1, 4)));
             string pending = JsonConvert.SerializeObject(world.CaptureMigrationState());
@@ -41,11 +44,11 @@ namespace ElementalLegion.Tests
             world.Step(); resumed.Step();
             Assert.Equal(JsonConvert.SerializeObject(world.CaptureMigrationState()), JsonConvert.SerializeObject(resumed.CaptureMigrationState()));
             Assert.Equal(1, resumed.GetView(1).Squads[3].ReinforcingCount);
-            var original = Assert.Single(resumed.GetView(1).Units);
+            var original = Assert.Single(resumed.GetView(1).Units, unit => unit.Id == 2);
             string checkpoint = JsonConvert.SerializeObject(resumed.CaptureCheckpoint());
             var disk = SimulationWorld.RestoreCheckpoint(rules, JsonConvert.DeserializeObject<WorldCheckpoint>(checkpoint)!);
             disk.Step();
-            var restored = Assert.Single(disk.GetView(1).Units);
+            var restored = Assert.Single(disk.GetView(1).Units, unit => unit.Id == 2);
             Assert.True(restored.IsReinforcing);
             Assert.Equal((byte)4, restored.DestinationSquadId);
             Assert.Equal(original.Id, restored.Id);
@@ -54,8 +57,8 @@ namespace ElementalLegion.Tests
             Assert.True(disk.TryResumeGhost(1));
             var view = disk.GetView(1);
             for (int tick = 0; tick < 600 && view.Squads[3].ReinforcingCount > 0; tick++) disk.Step();
-            Assert.Equal(1, view.Squads[3].JoinedCount);
-            Assert.Equal(1, view.Population);
+            Assert.Equal(2, view.Squads[3].JoinedCount);
+            Assert.Equal(3, view.Population);
         }
 
         [Fact]

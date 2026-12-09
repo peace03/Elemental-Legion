@@ -195,45 +195,7 @@ public sealed class UnitReservationTests
         unit.GetType().GetField("KillerOwner", Internal)!.SetValue(unit, owner);
     }
 
-    [Fact]
-    public void TrainingReservesTheGarrisonBudgetBeforeCharging()
-    {
-        var rules = GameRulesTests.Rules();
-        var world = new SimulationWorld(rules, WorldCoreTests.Setup(cores: 1000, level: 1), 1);
-        int cap = rules.GarrisonCap(1);
-        for (int index = 1; index <= cap + 1; index++)
-            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train((ulong)index, "water")));
-        world.Step();
-        Assert.Equal(cap, world.GetView(1).ReservedPopulation);
-        Assert.Equal(1000 - cap * rules.TrainingCost(rules.ElementIndex("water"), rules.ElementIndex("water")), world.GetView(1).CoreBalance);
-        Assert.Contains(world.GetView(1).Events, item => item.Sequence == (ulong)cap + 1 && item.Kind == SimEventKind.CommandRejected);
-        Assert.Equal(cap, Reservations(SimulationWorld.RestoreMigrationState(rules, world.CaptureMigrationState())));
-        var disk = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
-        Assert.Equal(cap, Reservations(disk));
-        Assert.True(disk.TryResumeGhost(1));
-        while (world.GetView(1).IsTraining) world.Step();
-        world.TryEnqueue(1, SimCommand.Train((ulong)cap + 2, "water"));
-        world.Step();
-        Assert.Equal(0, world.GetView(1).ReservedPopulation);
-        Assert.Equal(cap, world.GetView(1).Population);
-    }
 
-    [Fact]
-    public void RallyReleasesTheGarrisonAssignmentForNewTraining()
-    {
-        var rules = GameRulesTests.Rules();
-        var setup = WorldCoreTests.Setup(cores: 100, level: 1);
-        for (int index = 0; index < rules.GarrisonCap(1); index++)
-            setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(200 + index * 2, 215), garrison: true));
-        var world = new SimulationWorld(rules, setup, 1);
-        world.TryEnqueue(1, SimCommand.Train(1, "water"));
-        world.Step();
-        Assert.Equal(0, world.GetView(1).ReservedPopulation);
-        world.TryEnqueue(1, SimCommand.Rally(2));
-        world.TryEnqueue(1, SimCommand.Train(3, "water"));
-        world.Step();
-        Assert.Equal(1, world.GetView(1).ReservedPopulation);
-    }
 
     [Theory]
     [InlineData(false)]

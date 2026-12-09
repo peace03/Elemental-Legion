@@ -355,6 +355,13 @@ namespace ElementalLegion.Shared.Sim
             VisibilitySystem.Refresh(state);
         }
 
+        /// <summary>시연 시나리오처럼 모든 원소의 양성을 보여 줘야 하는 서버 경로에서 양성 목록을 전부 연다.</summary>
+        internal void GrantFullRoster(int playerId)
+        {
+            if (!state.PlayerById.TryGetValue(playerId, out PlayerState player)) return;
+            player.Roster = state.Rules.Elements.Count >= 64 ? ulong.MaxValue : (1UL << state.Rules.Elements.Count) - 1;
+        }
+
         /// <summary>유령은 기존 자리에서 방어하고 설정된 월드 틱까지 자리를 점유한다.</summary>
         public bool BeginGhost(int playerId)
         {

@@ -90,6 +90,8 @@ public sealed class ReactionEconomyTests
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "earth", new Vector2(193, 182), new Vector2(193, 200)));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200), new Vector2(200, 224)));
+        // 1번 분대 대장은 본진 사거리 밖에 남고, 2번 분대로 옮긴 원소(새 2번 분대 대장)가 본진을 부순다.
+        setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(180, 195)));
         setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(193, 200)));
         setup.Units.Add(new UnitSpawn(2, "water", new Vector2(200, 224), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
@@ -99,7 +101,7 @@ public sealed class ReactionEconomyTests
         Assert.False(world.TryGetView(2, out _));
         Assert.False(world.HasConversionCandidates);
         Assert.Equal(1, world.Metrics.Conversions);
-        Assert.All(world.GetView(1).Units, unit => Assert.Equal((byte)2, unit.SquadId));
+        Assert.Equal((byte)2, Assert.Single(world.GetView(1).Units, unit => unit.Converted).SquadId);
     }
 
     internal static GameRules CertainConversion(bool instant = false)
@@ -209,12 +211,19 @@ public sealed class ReactionEconomyTests
     }
 
     [Fact]
-    public void GarrisonEarthHitDoesNotOverwriteAValidLegionHitMark()
+    public void GarrisonSquadHitsReactLikeAnyOtherSquadButNotAcrossSquads()
     {
-        var setup = CombatTests.Battle(CombatTests.Unit(1, "earth", 50, garrison: false), CombatTests.Unit(1, "earth", 50), CombatTests.Unit(1, "wind", 50, garrison: false), CombatTests.Unit(2, "earth", 51));
-        var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
+        // 4번 분대(수비대)도 일반 분대라 같은 분대의 흙·바람은 모래폭풍을 일으킨다.
+        var same = CombatTests.Battle(CombatTests.Unit(1, "earth", 50), CombatTests.Unit(1, "wind", 50), CombatTests.Unit(2, "earth", 51));
+        var world = new SimulationWorld(GameRulesTests.Rules(), same, 1);
         world.Step();
         Assert.Equal(1, world.Metrics.Reactions[(int)ReactionKind.Sandstorm]);
+
+        // 군단 흙 표식 뒤에 수비대 흙이 표식을 덮으면, 군단 바람은 다른 분대 표식이라 반응하지 않는다.
+        var crossed = CombatTests.Battle(CombatTests.Unit(1, "earth", 50, garrison: false), CombatTests.Unit(1, "earth", 50), CombatTests.Unit(1, "wind", 50, garrison: false), CombatTests.Unit(2, "earth", 51));
+        world = new SimulationWorld(GameRulesTests.Rules(), crossed, 1);
+        world.Step();
+        Assert.Equal(0, world.Metrics.Reactions[(int)ReactionKind.Sandstorm]);
     }
 
     [Theory]
@@ -233,7 +242,9 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void ConversionRestoresHealthKeepsElementAndActsOnNextTick()
     {
-        var world = new SimulationWorld(CertainConversion(), CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(-1, "earth", 51, hp: 1), CombatTests.Unit(2, "life", 52)), 1);
+        // 2번 진영 대장은 물의 사거리(6) 밖에 둔다. 사거리 안 적 대장이 있으면 그쪽을 먼저 노리기 때문이다.
+        var world = new SimulationWorld(CertainConversion(), CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(-1, "earth", 51, hp: 1),
+            CombatTests.Unit(2, "life", 57.5f), CombatTests.Unit(2, "life", 52)), 1);
         world.Step();
         var converted = CombatTests.Find(world, 2);
         Assert.Equal(1, converted.OwnerId);
@@ -289,7 +300,8 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void LethalHitOwnsConversionAndLaterQueuedHitsCannotOverwriteIt()
     {
-        var setup = CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(2, "lightning", 60), CombatTests.Unit(3, "earth", 55, hp: 12), CombatTests.Unit(1, "wind", 50, 49));
+        var setup = CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(2, "lightning", 60), CombatTests.Unit(3, "earth", 55, hp: 6), CombatTests.Unit(1, "wind", 50, 49));
+        // 3번 진영 흙은 대장이라 체력이 배율만큼 커진다(6→12).
         setup.Players.Add(new PlayerSpawn(3, "water", new Vector2(55, 70), new Vector2(1200, 1200), 4));
         var world = new SimulationWorld(CertainConversion(instant: true), setup, 1);
         world.Step();
@@ -303,7 +315,8 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void OwnedDotDoesNotRevealADeathOutsideCurrentVision()
     {
-        var world = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "fire", 50, hp: 1, garrison: false), CombatTests.Unit(2, "earth", 51, hp: 10, converted: true)), 1);
+        var world = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "fire", 50, hp: 1, garrison: false), CombatTests.Unit(2, "earth", 51, hp: 4, converted: true)), 1);
+        // 대장 체력은 배율만큼 커지므로(4→8) 첫 타격과 불꽃 지속 피해로 40틱 안에 쓰러진다.
         for (int tick = 0; tick < 40; tick++)
         {
             world.Step();
@@ -315,14 +328,31 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void SameTickDeathsFreeCapacityBeforeConversion()
     {
-        var setup = CombatTests.Battle(CombatTests.Unit(1, "fire", 50), CombatTests.Unit(1, "life", 50, 51.5f, hp: 1), CombatTests.Unit(2, "earth", 51, hp: 1), CombatTests.Unit(3, "gravity", 51, 51.5f));
-        setup.Players[0] = new PlayerSpawn(1, "water", new Vector2(50, 70), new Vector2(50, 50), 1);
-        setup.Players.Add(new PlayerSpawn(3, "water", new Vector2(55, 70), new Vector2(1200, 1200), 4));
-        for (int i = 0; i < 18; i++) setup.Units.Add(CombatTests.Unit(1, "earth", 500 + i, 500, garrison: false));
-        var world = new SimulationWorld(CertainConversion(instant: true), setup, 1);
+        // 각 진영 대장(첫 원소)은 교전 사거리 밖에 둔다. 사거리 안 적 대장이 있으면 그쪽을 먼저 노리기 때문이다.
+        GameRules rules = CertainConversion(instant: true);
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(50, 70), new Vector2(50, 50), 1));
+        // 일반 원소가 따라잡기 거리(8) 안에 있어야 바로 교전하고 표적은 진형 칸 기준으로 고르므로,
+        // 대장은 그 안이되 적 사거리 밖, 그리고 노릴 적이 진형 칸에서 가장 가깝도록 둔다.
+        setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(800, 800), new Vector2(51, 44), 4));
+        setup.Players.Add(new PlayerSpawn(3, "water", new Vector2(55, 70), new Vector2(51, 58), 4));
+        setup.Units.Add(CombatTests.Unit(1, "fire", 44, 49));
+        setup.Units.Add(CombatTests.Unit(1, "fire", 50));
+        setup.Units.Add(CombatTests.Unit(1, "life", 50, 51.5f, hp: 1));
+        setup.Units.Add(CombatTests.Unit(2, "earth", 51, 44, garrison: false));
+        setup.Units.Add(CombatTests.Unit(2, "earth", 51, hp: 1, garrison: false));
+        setup.Units.Add(CombatTests.Unit(3, "gravity", 51, 58, garrison: false));
+        setup.Units.Add(CombatTests.Unit(3, "gravity", 51, 51.5f, garrison: false));
+        // 인구를 상한까지 채워 같은 틱 사망이 비운 자리로만 전향이 들어가게 한다.
+        int extra = rules.PopulationCap(1) - 3;
+        for (int i = 0; i < extra; i++) setup.Units.Add(CombatTests.Unit(1, "earth", 500 + i % 30, 500 + i / 30, garrison: false));
+        var world = new SimulationWorld(rules, setup, 1);
+        Assert.Equal(rules.PopulationCap(1), world.GetView(1).Population);
         world.Step();
-        Assert.Equal(20, world.GetView(1).Population);
+        Assert.Equal(rules.PopulationCap(1), world.GetView(1).Population);
         Assert.Equal(0, world.GetView(1).ReservedPopulation);
-        Assert.Equal(1, CombatTests.Find(world, 3).OwnerId);
+        // 생명(3번)은 같은 틱에 중력에게 쓰러져 3번 진영으로 전향되고, 그 빈자리로 흙(5번)이 1번 진영에 전향된다.
+        Assert.Equal(3, CombatTests.Find(world, 3).OwnerId);
+        Assert.Equal(1, CombatTests.Find(world, 5).OwnerId);
     }
 }

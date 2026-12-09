@@ -150,7 +150,8 @@ public sealed class NetworkWorld
             m3Demo, m3Demo, nickname, colorId);
         if (!World.TryAddPlayer(spawn)) return JoinFailure.WorldFull;
         playerId = (int)nextOwner++;
-        if (m3Owners != null) m3Owners[demoSlot] = playerId;
+        // M3 시연은 모든 원소의 양성을 보여 주므로 양성 목록을 전부 연다(일반 전장은 주력 원소에서 시작).
+        if (m3Owners != null) { m3Owners[demoSlot] = playerId; World.GrantFullRoster(playerId); }
         connected.Add(playerId);
         return JoinFailure.None;
     }

@@ -16,6 +16,8 @@ public sealed class M3GameplayTests
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(40), new Vector2(100)));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(200), new Vector2(250)));
+        // 1번 분대 대장(군단)과 4번 분대 대장(첫 수비 원소)을 둔다. 대장은 집결하지 않으므로 수비 원소 하나만 집결한다.
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100)));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(40), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(47, 40), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
@@ -35,8 +37,8 @@ public sealed class M3GameplayTests
         {sender.WriteChunk(writer,part);packets[part]=writer.CopyData();Assert.Equal(part==sender.ChunkCount-1,receiver.TryAccept(new NetDataReader(packets[part]),0));}
         Assert.True(receiver.TryPublish(Fog(world.GetView(1)), out var frame));
         Assert.True(frame.IsRallying);
-        Assert.Equal(2, frame.RallyingCount);
-        Assert.Equal(0, frame.WaitingGarrisonCount);
+        Assert.Equal(1, frame.RallyingCount);
+        Assert.Equal(1, frame.WaitingGarrisonCount);
 
         receiver.Reset();
         packets[0][GameplayCodec.HeaderBytes + 40] = 3;
@@ -50,6 +52,9 @@ public sealed class M3GameplayTests
         var rules = GameRulesTests.Rules();
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(200, 200), new Vector2(200, 245)));
+        // 군단 대장과 수비대 대장(남는다) 뒤에 마지막 예비 원소 하나를 둔다.
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 245)));
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(195, 210), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 210), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
         var view = world.GetView(1);
@@ -57,9 +62,9 @@ public sealed class M3GameplayTests
         world.TryEnqueue(1, SimCommand.Rally(1));
         world.Step();
         Assert.True(view.IsRallying);
-        for (int tick = 0; tick < 300 && view.GarrisonCount > 0; tick++) world.Step();
+        for (int tick = 0; tick < 300 && view.GarrisonCount > 1; tick++) world.Step();
         Assert.False(view.IsRallying);
-        Assert.Equal(0, view.GarrisonCount);
+        Assert.Equal(1, view.GarrisonCount);
         Assert.Equal(1, view.GarrisonArrivals);
 
         var sender = new GameplayReplicationState(rules);

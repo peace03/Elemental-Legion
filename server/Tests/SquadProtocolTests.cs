@@ -45,6 +45,8 @@ public sealed class SquadProtocolTests
         var rules = GameRulesTests.Rules();
         var setup = WorldCoreTests.Setup();
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(50), new Vector2(60)));
+        // 4번 분대 대장(첫 원소)은 분대를 떠나지 않으므로 옮겨 갈 원소를 하나 더 둔다.
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(205, 200), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(215, 200), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(7, 4, 2)));
@@ -217,6 +219,8 @@ public sealed class SquadProtocolTests
     {
         var rules=GameRulesTests.Rules();var setup=WorldCoreTests.Setup();
         setup.Units.Add(new UnitSpawn(1,"water",new Vector2(50)));
+        // 4번 분대 대장은 집결하지 않으므로 대장 뒤에 집결할 수비 원소를 둔다.
+        setup.Units.Add(new UnitSpawn(1,"water",new Vector2(200,215),garrison:true));
         setup.Units.Add(new UnitSpawn(1,"water",new Vector2(50),garrison:true));
         var world=new SimulationWorld(rules,setup,1);
         world.TryEnqueue(1,SimCommand.MoveTo(1,1,new Vector2(90,50)));
@@ -234,6 +238,9 @@ public sealed class SquadProtocolTests
         var rules = GameRulesTests.Rules();
         var setup = WorldCoreTests.Setup();
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(220, 195), new Vector2(212, 210)));
+        // 1번 분대(군단 대장)가 있어야 옮겨 가는 원소가 이동 중 전송 상태가 된다.
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(50, 50)));
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(200, 212), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(207, 209), garrison: true));
         setup.Units.Add(new UnitSpawn(2, "water", new Vector2(212, 210)));
         var world = new SimulationWorld(rules, setup, 1);

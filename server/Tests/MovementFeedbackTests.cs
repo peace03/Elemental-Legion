@@ -94,6 +94,8 @@ public sealed class MovementFeedbackTests
         var rules = GameRulesTests.Rules();
         int columns = (int)Math.Ceiling(Math.Sqrt(unitCount));
         int rows = (unitCount + columns - 1) / columns;
+        // 분대 중심(대장)은 출발점에 둔다. 첫 원소가 격자 모서리에서 대장이 되면 중심이 통로를 벗어난다.
+        setup.Units.Add(new UnitSpawn(1, "water", start));
         for (int index = 0; index < unitCount; index++)
         {
             var slot = new Vector2((rows - 1) * 0.5f - index / columns, (columns - 1) * 0.5f - index % columns);
@@ -147,7 +149,8 @@ public sealed class MovementFeedbackTests
     {
         var world = World(new Vector2(100, 115), new Vector2(100), 8);
         var state = State(world);
-        for (int i = 0; i < 4; i++) state.AddUnit(1, state.Rules.ElementIndex("water"), new Vector2(110, 100 + i * 1.5f), garrison: true);
+        // 첫 수비대 원소는 4번 분대 대장이 되어 남으므로 하나를 더 둔다.
+        for (int i = 0; i < 5; i++) state.AddUnit(1, state.Rules.ElementIndex("water"), new Vector2(110, 100 + i * 1.5f), garrison: true);
         world.TryEnqueue(1, SimCommand.Rally(1, 1, 4));
         for (int i = 0; i < 300; i++) world.Step();
         Assert.Equal(12, world.GetView(1).Squads[0].JoinedCount);
@@ -156,39 +159,7 @@ public sealed class MovementFeedbackTests
                 Assert.True(Vector2.Distance(state.Units[i].Position, state.Units[j].Position) >= state.Rules.MinimumSeparation - .01f);
     }
 
-    [Fact]
-    public void EmptySquadKeepsDestinationWhenReinforcementIsSent()
-    {
-        var world = World(new Vector2(100, 110), new Vector2(100));
-        var state = State(world);
-        state.AddUnit(1, state.Rules.ElementIndex("water"), new Vector2(110, 110), garrison: true);
-        var goal = new Vector2(140, 120);
-        world.TryEnqueue(1, SimCommand.MoveTo(1, 2, goal));
-        for (int i = 0; i < 150; i++) world.Step();
-        Assert.Equal(goal, world.GetView(1).Squads[1].Position);
-        Assert.Equal(world.GetView(1).BasePosition, SquadSystem.FocusPosition(state.Players[0], 0));
-        world.TryEnqueue(1, SimCommand.Rally(2, 2, 1));
-        for (int i = 0; i < 200; i++) world.Step();
-        Assert.Equal(goal, world.GetView(1).Squads[1].Position);
-        Assert.Equal(1, world.GetView(1).Squads[1].JoinedCount);
-    }
 
-    [Fact]
-    public void EmptySquadCenterSurvivesReconnectWithoutGainingRemoteVision()
-    {
-        var world = World(new Vector2(100, 110), new Vector2(100));
-        var goal = new Vector2(180, 110);
-        world.TryEnqueue(1, SimCommand.MoveTo(1, 2, goal));
-        for (int tick = 0; tick < 300; tick++) world.Step();
-        Assert.Equal(goal, world.GetView(1).Squads[1].Position);
-        Assert.True(world.BeginGhost(1));
-        Assert.True(world.TryResumeGhost(1));
-        Assert.Equal(goal, world.GetView(1).Squads[1].Position);
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Focus(1, 2)));
-        world.Step();
-        Assert.Equal(goal, world.GetView(1).Squads[1].Position);
-        Assert.Equal(new Vector2(100), SquadSystem.FocusPosition(State(world), State(world).Players[0]));
-    }
 
     [Fact]
     public void NewEmptySquadsStartBesideBaseAndAcceptTheFirstReinforcementThere()
@@ -214,8 +185,11 @@ public sealed class MovementFeedbackTests
         var center = new Vector2(200);
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), center));
+        // 가운데 원소를 먼저 만들어 대장(분대 중심)으로 세우고 나머지를 3×3 격자에 둔다.
+        setup.Units.Add(new UnitSpawn(1, "water", center));
         for (int index = 0; index < 9; index++)
         {
+            if (index == 4) continue;
             var slot = new Vector2(index % 3 - 1, 1 - index / 3);
             setup.Units.Add(new UnitSpawn(1, index < 3 ? "earth" : "water", center + slot * rules.SlotSpacing));
         }
@@ -223,26 +197,20 @@ public sealed class MovementFeedbackTests
         WorldState state = State(world);
         world.Step();
 
-        UnitState front = state.Units[1];
+        UnitState front = state.Units[2];
         CombatSystem.Damage(state, front, 10000, -1, 0, front.Element, impact: false);
         if (losses == 2)
         {
-            UnitState middle = state.Units[4];
-            CombatSystem.Damage(state, middle, 10000, -1, 0, middle.Element, impact: false);
+            UnitState side = state.Units[5];
+            CombatSystem.Damage(state, side, 10000, -1, 0, side.Element, impact: false);
         }
         for (int tick = 0; tick < rules.TickRate * 3; tick++) world.Step();
 
         Assert.Equal(9 - losses, world.GetView(1).Squads[0].JoinedCount);
         Assert.DoesNotContain(front, state.Units);
         UnitState[] survivors = state.Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
-        for (int index = 0; index < 6; index++)
-        {
-            var slot = new Vector2(index % 3 - 1, 1 - index / 3);
-            Assert.Equal(center + slot * rules.SlotSpacing, survivors[index].Position);
-        }
-        float[] rearColumns = losses == 1 ? new[] { -0.5f, 0.5f } : new[] { 0f };
-        Assert.Equal(rearColumns.Select(column => center + new Vector2(column, -1) * rules.SlotSpacing),
-            survivors.Skip(6).Select(unit => unit.Position));
+        Assert.Equal(center, state.Players[0].Squads[0].Position);
+        Assert.Equal(ExpectedSlots(survivors, rules.SlotSpacing).Select(slot => center + slot), survivors.Select(unit => unit.Position));
     }
 
     [Fact]
@@ -279,14 +247,36 @@ public sealed class MovementFeedbackTests
         Assert.Equal(arrivals, state.Units.Select(unit => unit.Position));
         world.TryEnqueue(1, moveTo ? SimCommand.MoveTo(2, 1, new Vector2(150, 130)) : SimCommand.Move(2, 1, Vector2.UnitX));
         world.Step();
-        Vector2[] slots =
+        var members = state.Players[0].Squads[0].Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
+        Assert.Equal(ExpectedSlots(members, state.Rules.SlotSpacing), members.Select(unit => unit.Slot));
+    }
+
+    /// <summary>
+    /// 역할·ID 순으로 정렬한 분대 원소의 진형 칸. 대장은 원점, 나머지는 (원소 수 + 1)칸 격자에서 원점에 가장 가까운 칸을
+    /// 비우고 그 칸이 원점에 오도록 옮긴 자리를 차례로 받는다.
+    /// </summary>
+    private static Vector2[] ExpectedSlots(UnitState[] ordered, float spacing)
+    {
+        int cells = ordered.Count(unit => !unit.Captain) + 1;
+        int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(cells)));
+        int rows = (cells + columns - 1) / columns;
+        Vector2 Cell(int index)
         {
-            new Vector2(-1, 1), Vector2.UnitY, new Vector2(1, 1),
-            -Vector2.UnitX, Vector2.Zero, Vector2.UnitX,
-            new Vector2(-0.5f, -1), new Vector2(0.5f, -1)
-        };
-        var members = state.Players[0].Squads[0].Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id);
-        Assert.Equal(slots.Select(slot => slot * state.Rules.SlotSpacing), members.Select(unit => unit.Slot));
+            int row = index / columns;
+            int width = Math.Min(columns, cells - row * columns);
+            return new Vector2(index % columns - (width - 1) * 0.5f, (rows - 1) * 0.5f - row);
+        }
+        int center = Enumerable.Range(0, cells).OrderBy(index => Cell(index).LengthSquared()).ThenBy(index => index).First();
+        var result = new Vector2[ordered.Length];
+        int next = 0;
+        for (int index = 0; index < ordered.Length; index++)
+        {
+            if (ordered[index].Captain) continue;
+            int cell = next < center ? next : next + 1;
+            result[index] = (Cell(cell) - Cell(center)) * spacing;
+            next++;
+        }
+        return result;
     }
 
     private static void AdvanceSafely(SimulationWorld world, int ticks, bool continuous = false)

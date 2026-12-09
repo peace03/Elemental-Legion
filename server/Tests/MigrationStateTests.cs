@@ -64,6 +64,8 @@ public sealed class MigrationStateTests
         var setup = WorldCoreTests.Setup(cores: 1000);
         setup.Units.Add(new UnitSpawn(1, "water", setup.Players[0].LegionPosition));
         var original = new SimulationWorld(rules, setup, 17);
+        // 흙은 주력(물)이 아니므로 양성 목록에 넣어 준다.
+        RuleTestSupport.GrantRoster(original);
         original.TryEnqueue(1, SimCommand.Train(1, "earth"));
         original.TryEnqueue(1, SimCommand.Move(2, Vector2.UnitX));
         original.Step();
