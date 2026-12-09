@@ -165,11 +165,12 @@ namespace ElementalLegion.Client.Tests
                 var markers = (ParticleSystem)new SerializedObject(presentation).FindProperty("markers").objectReferenceValue;
                 MethodInfo update = typeof(ClientBootstrap).GetMethod("Update", PrivateInstance);
 
-                update.Invoke(bootstrap, null);
-                Assert.That(markers.particleCount, Is.EqualTo(3));
-                timeline.Forget(enemy.Id, view.Tick);
+                // 흰 분대 중심 원은 대장이 대신하므로 바닥 마커는 관측한 원소 수와 같다.
                 update.Invoke(bootstrap, null);
                 Assert.That(markers.particleCount, Is.EqualTo(2));
+                timeline.Forget(enemy.Id, view.Tick);
+                update.Invoke(bootstrap, null);
+                Assert.That(markers.particleCount, Is.EqualTo(1));
                 Assert.That(connection.SentPayloadBytes, Is.Zero);
             }
             finally

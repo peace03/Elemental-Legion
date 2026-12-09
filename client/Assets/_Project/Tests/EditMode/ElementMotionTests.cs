@@ -97,13 +97,14 @@ namespace ElementalLegion.Client.Tests
                 var visuals = root.GetComponent<ElementalVisuals>();
                 var matrices = (Matrix4x4[][])typeof(ElementalVisuals).GetField("matrices", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(visuals);
                 var markerSystem = (ParticleSystem)serialized.FindProperty("markers").objectReferenceValue;
-                var particles = new ParticleSystem.Particle[6];
-                Assert.That(markerSystem.GetParticles(particles), Is.EqualTo(6));
+                // 흰 분대 중심 원은 대장이 대신하므로 기본으로 그리지 않는다. 바닥 마커는 원소 5기뿐이다.
+                var particles = new ParticleSystem.Particle[5];
+                Assert.That(markerSystem.GetParticles(particles), Is.EqualTo(5));
                 for (int index = 0; index < 5; index++)
                 {
                     float expected = 400 + index * 20 + (index == 0 ? 10 : 0);
                     Assert.That(matrices[element][index].m03, Is.EqualTo(expected).Within(.001f), "본체 " + index);
-                    Assert.That(particles[index + 1].position.x, Is.EqualTo(expected).Within(.001f), "바닥 마커 " + index);
+                    Assert.That(particles[index].position.x, Is.EqualTo(expected).Within(.001f), "바닥 마커 " + index);
                 }
             }
             finally { Object.DestroyImmediate(root); }
@@ -187,6 +188,9 @@ namespace ElementalLegion.Client.Tests
             float halfSlot = rules.SlotSpacing * .5f;
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "earth", center - new WorldPoint(30, 0), center, 3));
+            // 분대의 첫 원소는 크게 그리는 대장이므로 다른 원소로 따로 두고, 크기를 재는 흙 원소는 일반 원소로 만든다.
+            var captain = center + new WorldPoint(0, 10);
+            setup.Units.Add(new UnitSpawn(1, "water", captain));
             setup.Units.Add(new UnitSpawn(1, "earth", center - new WorldPoint(halfSlot, 0)));
             setup.Units.Add(new UnitSpawn(1, "earth", center + new WorldPoint(halfSlot, 0)));
             setup.Units.Add(new UnitSpawn(1, "earth", center + new WorldPoint(5, 0)));
@@ -204,7 +208,7 @@ namespace ElementalLegion.Client.Tests
             {
                 var visuals = root.GetComponent<ElementalVisuals>();
                 visuals.Initialize();
-                visuals.Render(timeline, 1, center, view.Tick);
+                visuals.Render(timeline, 1, captain, view.Tick);
                 int earth = rules.ElementIndex("earth");
                 var profile = AssetDatabase.LoadAssetAtPath<ElementArtProfile>(M3SceneSetup.ArtFolder + "/earth.asset");
                 var matrices = (Matrix4x4[][])typeof(ElementalVisuals)
@@ -213,9 +217,9 @@ namespace ElementalLegion.Client.Tests
                 float left = Radius(matrices[earth][0]);
                 float right = Radius(matrices[earth][1]);
                 float alone = Radius(matrices[earth][2]);
-                for (int index = 0; index < view.Units.Count; index++)
+                for (int index = 0; index < 3; index++)
                 {
-                    Assert.That(timeline.TrySample(view.Units[index].Id, view.Tick, out WorldPoint location), Is.True);
+                    Assert.That(timeline.TrySample(view.Units[index + 1].Id, view.Tick, out WorldPoint location), Is.True);
                     Matrix4x4 pose = matrices[earth][index];
                     Assert.That(pose.m03, Is.EqualTo(location.X).Within(.001f));
                     Assert.That(pose.m23, Is.EqualTo(location.Y).Within(.001f));

@@ -47,6 +47,8 @@ namespace ElementalLegion.Client.Tests
             frame = (GameplayFrame)Activator.CreateInstance(typeof(GameplayFrame), Hidden, null, new object[] { rules }, null);
             Set("PlayerId", 1); Set("MainElement", 0); Set("BaseLevel", 4);
             Set("CoreBalance", 999); Set("Population", 12); Set("PopulationCap", 100);
+            // 양성 목록(로스터) 제한은 별도 테스트에서 다루고, 여기서는 모든 원소를 목록에 둔다.
+            Set("Roster", (1UL << rules.Elements.Count) - 1);
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1);
             buildings[1] = new BuildingView(2, 1, BuildingKind.EnergyForge, default, 1);
@@ -288,9 +290,10 @@ namespace ElementalLegion.Client.Tests
             Set("Population", 96); hud.Apply(frame);
             Assert.That(Field<Button>("trainingConfirm").interactable, Is.True);
             var squads = (SquadView[])typeof(GameplayFrame).GetField("SquadBuffer", Hidden).GetValue(frame);
+            // 4분대(옛 수비대)는 일반 분대가 되어 인원 상한이 없으므로 옛 상한을 넘겨도 막지 않는다.
             squads[3] = new SquadView(4, default, default, default, default, SquadOrderKind.Hold, 0, rules.GarrisonCap(4) - 3, 0, 0);
             hud.Apply(frame);
-            Assert.That(Field<Button>("trainingConfirm").interactable, Is.False);
+            Assert.That(Field<Button>("trainingConfirm").interactable, Is.True);
             Field<Button[]>("trainingDestinations")[0].onClick.Invoke();
             Assert.That(Field<Button>("trainingConfirm").interactable, Is.True);
             Assert.That(frame.Population, Is.EqualTo(96));
@@ -366,11 +369,11 @@ namespace ElementalLegion.Client.Tests
             squads[0] = new SquadView(1, default, default, default, default, SquadOrderKind.Hold, 0, 8, 2, 1);
             hud.Apply(frame);
             hud.SelectSquad(1);
-            Assert.That(Field<TMP_Text>("composition").text, Does.Contain("2번"));
+            Assert.That(Field<TMP_Text>("composition").text, Does.Contain("2분대"));
             var rows = Field<Dictionary<ulong, (Button Button, TMP_Text Label)>>("trainingOrders");
             Assert.That(rows.Count, Is.EqualTo(2));
-            Assert.That(rows[91].Label.text, Does.Contain("1번"));
-            Assert.That(rows[92].Label.text, Does.Contain("수비"));
+            Assert.That(rows[91].Label.text, Does.Contain("1분대"));
+            Assert.That(rows[92].Label.text, Does.Contain("4분대(본진)"));
             var canceled = new List<ulong>();
             hud.TrainingCancelRequested += canceled.Add;
             rows[92].Button.onClick.Invoke(); rows[91].Button.onClick.Invoke();
@@ -515,14 +518,14 @@ namespace ElementalLegion.Client.Tests
                 rules.GarrisonCap(frame.BaseLevel) - reserved, 0, reserved);
             hud.Apply(frame);
             buttons[water].onClick.Invoke();
-            Assert.That(requests, Has.Count.EqualTo(2), "수비대가 가득 차면 새 주문을 보내지 않습니다.");
+            Assert.That(requests, Has.Count.EqualTo(3), "4분대는 인원 상한이 없어 옛 수비대 상한을 넘어도 주문을 보냅니다.");
 
             squads[3] = garrison;
             Set("CoreBalance", (long)rules.TrainingCost(water, frame.MainElement) - 1);
             hud.Apply(frame);
             buttons[water].OnPointerClick(new PointerEventData(null) { button = PointerEventData.InputButton.Left });
             Assert.That(Field<TMP_Text>("battlefieldAlert").text, Is.EqualTo("원소핵이 부족합니다."));
-            Assert.That(requests, Has.Count.EqualTo(2), "핵이 부족하면 새 주문을 보내지 않습니다.");
+            Assert.That(requests, Has.Count.EqualTo(3), "핵이 부족하면 새 주문을 보내지 않습니다.");
 
             Set("CoreBalance", 999);
             var buildings = (BuildingView[])typeof(GameplayFrame).GetField("BuildingBuffer", Hidden).GetValue(frame);
@@ -530,7 +533,7 @@ namespace ElementalLegion.Client.Tests
             Lanes.RemoveAt(0);
             hud.Apply(frame);
             buttons[water].onClick.Invoke();
-            Assert.That(requests, Has.Count.EqualTo(2), "해당 원소의 양성소가 없으면 새 주문을 보내지 않습니다.");
+            Assert.That(requests, Has.Count.EqualTo(3), "해당 원소의 양성소가 없으면 새 주문을 보내지 않습니다.");
 
             buildings[0] = new BuildingView(1, 1, BuildingKind.NatureForge, default, 1);
             Lanes.Insert(0, TrainingLaneView.Idle(1, ElementGroup.Nature));

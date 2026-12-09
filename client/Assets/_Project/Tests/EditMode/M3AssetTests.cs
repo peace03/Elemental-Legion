@@ -54,7 +54,8 @@ namespace ElementalLegion.Client.Tests
                     };
                     Assert.That(label.text, Does.Contain(role));
                 }
-                int commands=0;hud.TrainRequested+=(_, _, _, _) => commands++;((UnityEngine.UI.Button)buttons.GetArrayElementAtIndex(0).objectReferenceValue).onClick.Invoke();Assert.That(commands,Is.EqualTo(1));Assert.That(world.GetView(1).CoreBalance,Is.EqualTo(999));
+                // 양성 목록에는 주력 원소만 있으므로 주력 원소 버튼으로 주문 한 번을 확인한다.
+                int commands=0;hud.TrainRequested+=(_, _, _, _) => commands++;((UnityEngine.UI.Button)buttons.GetArrayElementAtIndex(frame.MainElement).objectReferenceValue).onClick.Invoke();Assert.That(commands,Is.EqualTo(1));Assert.That(world.GetView(1).CoreBalance,Is.EqualTo(999));
             }
             finally{replica.Dispose();Object.DestroyImmediate(root);}
         }

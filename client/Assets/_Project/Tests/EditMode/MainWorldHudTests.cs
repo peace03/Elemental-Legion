@@ -211,7 +211,7 @@ namespace ElementalLegion.Client.Tests
             screen.BuildDashboard(null, null, "Tab");
             screen.Observe(frame, rules, rules.Elements.Select(element => element.Id).ToArray(), 2);
             var dashboardText = screen.GetComponentsInChildren<TMP_Text>(true).Select(label => label.text).ToArray();
-            Assert.That(dashboardText, Has.Some.Matches<string>(text => text.Contains("2번 6기") &&
+            Assert.That(dashboardText, Has.Some.Matches<string>(text => text.Contains("2분대 6기") &&
                 text.Contains("합류 4") && text.Contains("증원 2") && text.Contains("예약 3") && text.Contains("140")));
             Assert.That(dashboardText, Has.Some.EqualTo("원소 구성 · 6기"));
             Assert.That(dashboardText, Has.Some.EqualTo("water 6"));
