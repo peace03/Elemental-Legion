@@ -29,6 +29,8 @@ public sealed class SpatialGridCombatTests
                 var unit = new UnitState(units.Count + 1, index % 4 - 1, element, position, health, false, false, false, rules.Elements.Count)
                 {
                     Protected = index % 7 == 0,
+                    // 생성자는 받은 체력을 최대 체력으로 쓰므로 부상 판정 기준인 원소 기본 체력을 따로 둔다.
+                    MaxHealth = rules.Elements[element].Hp,
                     Home = Vector2.Clamp(center + new Vector2(1, -1), Vector2.Zero, new Vector2(mapSize))
                 };
                 units.Add(unit);

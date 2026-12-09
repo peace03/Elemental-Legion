@@ -85,6 +85,28 @@ namespace ElementalLegion.Client.Bootstrap
             return (address, DecodeKey(response.ticket));
         }
 
+        /// <summary>서버에 저장된 계정 진행(누적 XP·해금한 주력 원소·해금 후보)을 읽는다.</summary>
+        internal async Task<Progression> GetProgression(string nickname, CancellationToken stop)
+        {
+            string token = await Account(nickname, stop);
+            return ValidateProgression(await Request<Progression>(HttpMethod.Get, "/progression", null, token, stop));
+        }
+
+        /// <summary>XP로 주력 원소 하나를 해금한다. 비용·후보 검증은 서버가 하고 결과 진행을 돌려준다.</summary>
+        internal async Task<Progression> Unlock(string nickname, string element, CancellationToken stop)
+        {
+            string token = await Account(nickname, stop);
+            return ValidateProgression(await Request<Progression>(HttpMethod.Post, "/progression/unlock",
+                new UnlockRequest { element = element }, token, stop));
+        }
+
+        private static Progression ValidateProgression(Progression progression)
+        {
+            if (progression.xp < 0 || progression.unlockCost < 0 || progression.unlocked == null || progression.choices == null ||
+                progression.unlocked.Length > 64 || progression.choices.Length > 64) throw new IOException();
+            return progression;
+        }
+
         private async Task<string> Account(string nickname, CancellationToken stop)
         {
             byte[] key = LocalAccountKeys.Load(keyScope);
@@ -160,6 +182,9 @@ namespace ElementalLegion.Client.Bootstrap
             "dataMismatch" => "서버와 게임 데이터가 다릅니다.",
             "reentryUnavailable" => "이 방에 복귀할 수 없습니다.",
             "hostPending" => "방장이 입장한 뒤 다시 시도하세요.",
+            "lockedElement" => "아직 해금하지 않은 주력 원소입니다.",
+            "alreadyUnlocked" => "이미 해금한 원소입니다.",
+            "insufficientXp" => "해금에 필요한 경험치가 부족합니다.",
             _ => "인터넷 서비스가 요청을 처리하지 못했습니다."
         };
 
@@ -179,5 +204,14 @@ namespace ElementalLegion.Client.Bootstrap
         [Serializable] private sealed class TicketRequest { public int version, startElement; public string dataHash, password; }
         [Serializable] private sealed class TicketResponse { public string ticket; }
         [Serializable] private sealed class FailureResponse { public string error; }
+        [Serializable] private sealed class UnlockRequest { public string element; }
+
+        /// <summary>서버 진행 응답. 원소는 gamedata 원소 ID 문자열로 온다.</summary>
+        [Serializable] internal sealed class Progression
+        {
+            public long xp;
+            public string[] unlocked, choices;
+            public int unlockCost;
+        }
     }
 }

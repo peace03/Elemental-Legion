@@ -52,6 +52,7 @@ namespace ElementalLegion.Shared.Sim
                 foreach (UnitState unit in world.Units)
                 {
                     if (unit.OwnerId != player.Id || unit.Health <= 0) continue;
+                    if (unit.Captain) continue; // 대장은 분대를 떠나지 않는다.
                     if (unit.IsReinforcing)
                     {
                         if (quick && unit.DestinationSquadId == from) reinforcing++;
@@ -63,7 +64,6 @@ namespace ElementalLegion.Shared.Sim
                 int count = quick ? Math.Min(world.Rules.QuickTransferCount, available) :
                     command.Kind == CommandKind.Rally && command.Count == 0 ? available : command.Count;
                 if (quick && count == 0 || count > available) return CommandFailure.Busy;
-                if (to == 4 && count + TrainingSystem.GarrisonSlotsUsed(world, player) > world.Rules.GarrisonCap(player.BaseLevel)) return CommandFailure.PopulationCap;
                 if (canLeaveFromAnywhere && count > reinforcing && player.RecallSquad == from) RecallSystem.Cancel(world, player);
                 // 생성·복원·전향은 Units를 ID 오름차순으로 유지한다.
                 if (reinforcing > 0)
@@ -78,7 +78,7 @@ namespace ElementalLegion.Shared.Sim
                 foreach (UnitState unit in world.Units)
                 {
                     if (dispatched == count) break;
-                    if (unit.OwnerId != player.Id || unit.Health <= 0 || unit.IsReinforcing || unit.SquadId != from ||
+                    if (unit.OwnerId != player.Id || unit.Health <= 0 || unit.IsReinforcing || unit.SquadId != from || unit.Captain ||
                         (!canLeaveFromAnywhere && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)) continue;
                     dispatched++;
                     if (quick || command.Kind == CommandKind.Rally || returning && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)
@@ -110,6 +110,8 @@ namespace ElementalLegion.Shared.Sim
             {
                 if ((command.SquadMask & (1 << (squad.Id - 1))) == 0) continue;
                 squad.AppliedSequence = command.Sequence;
+                // 대장이 없는 분대는 중심점이 없어 이동 명령을 받지 않는다.
+                if (squad.CaptainId == 0) continue;
                 if (command.Kind == CommandKind.MoveTo && command.Route != RouteMode.Replace && squad.Order == SquadOrderKind.MoveTo)
                 {
                     Vector2 point = squad.Id == 4 ? ClampGuardPosition(world, player, command.Direction) : command.Direction;
@@ -170,7 +172,8 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
-        internal static bool FieldMember(UnitState unit) => unit.OwnerId >= 0 && !unit.IsReinforcing && unit.SquadId >= 1 && unit.SquadId <= 3;
+        // 4번 분대(본진)도 일반 분대라 시너지·연기 출처에 포함된다.
+        internal static bool FieldMember(UnitState unit) => unit.OwnerId >= 0 && !unit.IsReinforcing && unit.SquadId >= 1 && unit.SquadId <= 4;
         internal static bool FormalMember(UnitState unit) => unit.OwnerId >= 0 && !unit.IsReinforcing && unit.SquadId >= 1 && unit.SquadId <= 4;
         internal static byte DamageSquad(UnitState unit) => FormalMember(unit) ? unit.SquadId :
             unit.OwnerId >= 0 && unit.IsReinforcing && unit.DestinationSquadId >= 1 && unit.DestinationSquadId <= 4 ? unit.DestinationSquadId : (byte)0;

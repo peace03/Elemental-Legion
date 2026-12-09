@@ -22,12 +22,16 @@ namespace ElementalLegion.Client.UI
         private const int SortingOrder = 35;
         /// <summary>강조 테두리가 대상 바깥으로 벗어나는 여백(Canvas 픽셀)과 선 두께다.</summary>
         private const float HighlightPadding = 6, HighlightThickness = 3;
+        /// <summary>전투·전향 단계에서 목표 카드 옆에 띄우는 시너지 문서의 크기(Canvas 픽셀)다.</summary>
+        private const float SynergyWidth = 420, SynergyHeight = 470;
         /// <summary>강조 테두리가 밝아졌다 어두워지는 주기(초)다. 동작 줄이기에서는 멈춘다.</summary>
         private const float PulsePeriod = 1.2f;
 
         private readonly ObservatoryUi ui;
         private readonly CombatHud hud;
         private readonly RectTransform canvas, card, highlight;
+        private RectTransform synergy;
+        private GameRules synergyRules;
         private readonly TMP_Text heading, intro;
         private readonly TMP_Text[] lines = new TMP_Text[4];
         private readonly Button skip;
@@ -68,6 +72,8 @@ namespace ElementalLegion.Client.UI
         }
 
         internal bool IsVisible => canvas.gameObject.activeSelf;
+        /// <summary>튜토리얼에서 보여 주는 도감 탭은 시너지 하나뿐이다.</summary>
+        internal bool SynergyVisible => synergy != null && synergy.gameObject.activeSelf;
         internal string Heading => heading.text;
         internal string IntroText => intro.text;
         internal RectTransform Highlight => highlight;
@@ -143,6 +149,28 @@ namespace ElementalLegion.Client.UI
                 y += SkipHeight;
             }
             card.sizeDelta = new Vector2(Width, y + Padding);
+            ShowSynergy(status.Stage == TutorialStages.Combat);
+        }
+
+        /// <summary>도감의 시너지 탭만 목표 카드 옆에 띄운다. 다른 도감 탭은 튜토리얼에서 열지 않는다.</summary>
+        private void ShowSynergy(bool show)
+        {
+            GameRules rules = hud?.CodexRules;
+            string[] names = hud?.CodexNames;
+            if (show && rules != null && names != null && (synergy == null || synergyRules != rules))
+            {
+                if (synergy != null) Object.Destroy(synergy.gameObject);
+                synergyRules = rules;
+                synergy = ObservatoryUi.Panel(canvas, "Tutorial synergy", Left + Width + 12, Top, SynergyWidth, SynergyHeight,
+                    ObservatoryUi.Surface, blocksInput: true);
+                ui.Label(synergy, "Synergy heading", "원소 도감 · 시너지", 17, Padding, 6, SynergyWidth - Padding * 2, HeaderHeight,
+                    ObservatoryUi.Gold);
+                RectTransform body = ObservatoryUi.Rect(synergy, "Synergy body", Padding, HeaderHeight + 10,
+                    SynergyWidth - Padding * 2, SynergyHeight - HeaderHeight - 20);
+                ElementCodex.BuildSynergies(ui, body, rules, names, SynergyWidth - Padding * 2,
+                    SynergyHeight - HeaderHeight - 20, ElementCodex.Default, compact: true);
+            }
+            if (synergy != null && synergy.gameObject.activeSelf != show) synergy.gameObject.SetActive(show);
         }
 
         /// <summary>현재 단계에서 아직 하지 않은 첫 목표의 HUD를 강조한다. 해당 HUD가 없으면 숨긴다.</summary>
@@ -217,16 +245,20 @@ namespace ElementalLegion.Client.UI
         {
             TutorialStages.Movement => "선택한 분대를 움직여 봅시다. 분대는 도착하면 다음 경유점으로 이어 갑니다.",
             TutorialStages.Camera => "전장을 둘러봅시다. 미니맵 클릭은 화면만 옮기고 분대는 그대로 둡니다.",
-            TutorialStages.Squads => $"야전 분대는 {Key(ControlBindings.Squad1)}~{Key(ControlBindings.Squad3)}, 본진 수비대는 {Key(ControlBindings.Squad4)}입니다. 키를 짧게 눌렀다 떼면 선택합니다.",
-            TutorialStages.Reinforce => "분대끼리 병력을 나누고 본진 수비대를 불러옵시다.",
+            TutorialStages.Squads => $"야전 분대는 {Key(ControlBindings.Squad1)}~{Key(ControlBindings.Squad3)}, 본진 앞 4분대는 {Key(ControlBindings.Squad4)}입니다. 분대 중심의 큰 원소가 대장입니다. 키를 짧게 눌렀다 떼면 선택합니다.",
+            TutorialStages.Reinforce => "분대끼리 병력을 나누고 본진 4분대를 불러옵시다.",
             TutorialStages.Cores => "원소핵은 건설·강화·양성에 쓰는 자원입니다. 분대 앞에 원소핵이 놓였습니다.",
-            TutorialStages.Combat => "내 원소가 이기는 중립이 나타났습니다. 처치하면 일정 확률로 내 편으로 전향합니다. 상성과 시너지는 메뉴의 원소 상성표와 원소 툴팁에서 볼 수 있습니다.",
+            TutorialStages.Combat => $"내 원소가 이기는 중립이 나타났습니다. 처치하면 일정 확률로 내 편으로 전향합니다. 분대 중심의 대장을 쓰러뜨리면 남은 원소가 전향 가능(깜빡이는 회색 고리) 상태가 되어 먼저 닿는 쪽으로 넘어가고, {DormantSeconds}초 안에 아무도 닿지 않으면 중립이 됩니다. 오른쪽은 원소 도감의 시너지 문서입니다.",
             TutorialStages.Construction => "본진 주변에 시설을 짓습니다. 이번 단계에 필요한 원소핵은 튜토리얼이 채워 줍니다.",
             TutorialStages.Growth => "원시핵을 업그레이드하면 시설 강화와 더 많은 인구가 열립니다.\nShift+원소 클릭은 같은 종류의 완공된 양성소(자연 원소=응집로, 에너지 원소=점화로)마다 1기씩 동시에 주문합니다. 비용도 양성소 수만큼 듭니다. 양성소가 1개면 그냥 클릭한 것과 같습니다.",
             TutorialStages.Retreat => "위기에는 분대를 본진으로 귀환시키거나 기지 전체를 먼 곳으로 철수할 수 있습니다.",
             TutorialStages.Siege => $"야전 분대를 모두 보내 상대 원시핵을 파괴하면 승리합니다.\n처음 때리면 {SiegeWarningSeconds}초 동안 원시핵이 보호되어 체력이 줄지 않습니다. 고장이 아닙니다. 분대를 그대로 두면 {SiegeWarningSeconds}초 뒤부터 저절로 피해가 들어갑니다.",
             _ => ""
         };
+
+        /// <summary>전향 가능 상태가 중립으로 바뀌기까지의 초. 규칙을 아직 받지 못했으면 기본 데이터 값을 쓴다.</summary>
+        private string DormantSeconds => hud?.CodexRules is GameRules rules
+            ? (rules.DormantTicks / (double)rules.TickRate).ToString("0.#") : "30";
 
         internal string Describe(TutorialObjective objective)
         {
@@ -240,10 +272,10 @@ namespace ElementalLegion.Client.UI
                 TutorialObjective.MinimapCamera => "미니맵 좌클릭으로 화면 옮기기",
                 TutorialObjective.BaseFocus => $"{Key(ControlBindings.BaseFocus)} 키로 본진 보기",
                 TutorialObjective.SelectFieldSquad => $"{Key(ControlBindings.Squad2)} 또는 {Key(ControlBindings.Squad3)} 키로 다른 야전 분대 선택",
-                TutorialObjective.SelectGarrison => $"{Key(ControlBindings.Squad4)} 키로 수비대 선택",
+                TutorialObjective.SelectGarrison => $"{Key(ControlBindings.Squad4)} 키로 4분대(본진) 선택",
                 TutorialObjective.SelectAllField => $"{Key(ControlBindings.AllField)} 키로 야전 분대 전체 선택",
                 TutorialObjective.QuickTransfer => $"{Key(ControlBindings.Squad1)}을 누른 채 {Key(ControlBindings.Squad2)}: 병력 {QuickTransferCount}기 보내기",
-                TutorialObjective.Rally => $"{Key(ControlBindings.Rally)} 키로 수비대를 1분대에 집결",
+                TutorialObjective.Rally => $"{Key(ControlBindings.Rally)} 키로 4분대를 1분대에 집결",
                 TutorialObjective.Dashboard => $"{Key(ControlBindings.Dashboard)} 키를 눌러 현황판 보기",
                 TutorialObjective.PickupCores => "분대를 원소핵 위로 옮겨 습득",
                 TutorialObjective.DefeatNeutral => "중립에게 다가가 자동 공격으로 처치",

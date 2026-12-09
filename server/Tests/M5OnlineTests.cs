@@ -169,7 +169,10 @@ public sealed class M5OnlineTests(ITestOutputHelper output)
             string permanentPath = $"/rooms/{permanentRoom}/tickets";
             var invalidElement = new { version = Protocol.Version, dataHash = rules.DataHash, startElement = 255 };
             Assert.Equal("invalidElement", (await Post(permanentPath, invalidElement, other, HttpStatusCode.BadRequest)).GetProperty("error").GetString());
-            var validElement = new { version = Protocol.Version, dataHash = rules.DataHash, startElement = rules.StartingElements[^1] };
+            // 해금하지 않은 주력 원소는 입장권을 받을 수 없다. 기본 해금 원소(물)만 허용된다.
+            var lockedElement = new { version = Protocol.Version, dataHash = rules.DataHash, startElement = rules.StartingElements.First(element => !rules.ProgressionDefaultUnlocked.Contains(element)) };
+            Assert.Equal("lockedElement", (await Post(permanentPath, lockedElement, other, HttpStatusCode.Conflict)).GetProperty("error").GetString());
+            var validElement = new { version = Protocol.Version, dataHash = rules.DataHash, startElement = rules.ProgressionDefaultUnlocked[0] };
             byte[] permanentTicket = Convert.FromHexString((await Post(permanentPath, validElement, other)).GetProperty("ticket").GetString()!);
             using ClientWebSocket permanentSocket = await Connect(permanentTicket, permanentRoom);
             int permanentPlayer = BitConverter.ToInt32(await ReadUntil(permanentSocket, PacketKind.Welcome), 1);

@@ -206,7 +206,7 @@ namespace ElementalLegion.Shared.Sim
         {
             int count = 0;
             foreach (UnitState unit in world.Units)
-                if (unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 && unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing) count++;
+                if (unit.OwnerId == TutorialScenario.HumanId && unit.Health > 0 && unit.Garrison && unit.SquadId == 4 && !unit.IsReinforcing && !unit.Captain) count++;
             return count;
         }
 

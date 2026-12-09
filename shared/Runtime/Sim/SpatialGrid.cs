@@ -27,7 +27,7 @@ namespace ElementalLegion.Shared.Sim
         {
             internal int Owner;
             internal int Split;
-            internal bool HasWounded;
+            internal bool HasWounded, HasCaptain;
             internal Vector2 Min, Max;
         }
 
@@ -35,7 +35,7 @@ namespace ElementalLegion.Shared.Sim
         {
             internal int FirstPlusOne;
             internal int Owner;
-            internal bool HasWounded;
+            internal bool HasWounded, HasCaptain;
             internal Vector2 Min, Max;
         }
 
@@ -43,7 +43,7 @@ namespace ElementalLegion.Shared.Sim
         {
             internal Vector2 Position;
             internal int Owner, Id, Next;
-            internal bool Alive, Wounded, Protected;
+            internal bool Alive, Wounded, Protected, Captain;
         }
 
         internal readonly struct OwnerDistance
@@ -87,7 +87,7 @@ namespace ElementalLegion.Shared.Sim
                     for (int index = heads[x + width * y] - 1; index >= 0; index = next[index])
                     {
                         UnitState unit = units[index];
-                        if (ownerId.HasValue && (unit.OwnerId == ownerId.GetValueOrDefault()) != sameOwner) continue;
+                        if (unit.Dormant || ownerId.HasValue && (unit.OwnerId == ownerId.GetValueOrDefault()) != sameOwner) continue;
                         if (unit.Health > 0 && Vector2.DistanceSquared(center, unit.Position) <= squared) result.Add(unit);
                     }
         }
@@ -178,22 +178,24 @@ namespace ElementalLegion.Shared.Sim
                 int head = heads[cell] - 1;
                 int count = 0;
                 int owner = units[head].OwnerId;
-                bool hasWounded = false;
+                bool hasWounded = false, hasCaptain = false;
                 Vector2 min = units[head].Position, max = min;
                 for (int index = head; index >= 0; index = next[index])
                 {
                     UnitState unit = units[index];
-                    bool wounded = unit.Health < rules.Elements[unit.Element].Hp;
+                    bool wounded = unit.Health < unit.MaxHealth;
+                    // 전향 가능 원소는 표적이 될 수 없으므로 살아 있지 않은 후보로 둔다.
                     targetCandidates[index] = new TargetCandidate { Position = unit.Position, Owner = unit.OwnerId,
-                        Id = unit.Id, Alive = unit.Health > 0, Wounded = wounded, Protected = unit.Protected };
+                        Id = unit.Id, Alive = unit.Health > 0 && !unit.Dormant, Wounded = wounded, Protected = unit.Protected, Captain = unit.Captain };
                     if (unit.OwnerId != owner) owner = MixedOwners;
                     hasWounded |= wounded;
+                    hasCaptain |= unit.Captain;
                     min = Vector2.Min(min, unit.Position);
                     max = Vector2.Max(max, unit.Position);
                     count++;
                 }
                 targetCells[head] = new TargetCell { Owner = owner, Split = count >= CrowdedCellSize ? splitCount++ : -1,
-                    HasWounded = hasWounded, Min = min, Max = max };
+                    HasWounded = hasWounded, HasCaptain = hasCaptain, Min = min, Max = max };
             }
 
             int cells = splitCount * TargetSubcells;
@@ -230,13 +232,15 @@ namespace ElementalLegion.Shared.Sim
                     subcell.Max = Vector2.Max(subcell.Max, candidate.Position);
                 }
                 subcell.HasWounded |= candidate.Wounded;
+                subcell.HasCaptain |= candidate.Captain;
                 candidate.Next = subcell.FirstPlusOne - 1;
                 subcell.FirstPlusOne = index + 1;
             }
         }
 
         /// <summary>PrepareTargetSearch가 만든 후보에서 정확한 거리와 ID로 표적을 고른다.</summary>
-        internal UnitState FindNearest(UnitState source, float range, float leash, bool heal, float homeRadius = 0)
+        /// <param name="captainOnly">참이면 적 대장만 후보로 본다. 사거리 안 대장 우선 공격에 쓴다.</param>
+        internal UnitState FindNearest(UnitState source, float range, float leash, bool heal, float homeRadius = 0, bool captainOnly = false)
         {
             float radius = range + leash;
             float bestDistance = radius * radius;
@@ -255,54 +259,54 @@ namespace ElementalLegion.Shared.Sim
             }
             int firstX = Math.Max(minX, Math.Min(maxX, Cell(focus.X)));
             int firstY = Math.Max(minY, Math.Min(maxY, Cell(focus.Y)));
-            FindInCell(firstX, firstY, focus, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+            FindInCell(firstX, firstY, focus, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
             for (int y = minY; y <= maxY; y++)
                 for (int x = minX; x <= maxX; x++)
                 {
                     if (x == firstX && y == firstY || heads[x + width * y] == 0) continue;
-                    FindInCell(x, y, focus, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+                    FindInCell(x, y, focus, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
                 }
             return best;
         }
 
-        private void FindInCell(int x, int y, Vector2 focus, UnitState source, float homeDistanceSquared, bool heal,
+        private void FindInCell(int x, int y, Vector2 focus, UnitState source, float homeDistanceSquared, bool heal, bool captainOnly,
             ref UnitState best, ref float bestDistance)
         {
             int head = heads[x + width * y] - 1;
             if (head < 0) return;
             ref TargetCell cell = ref targetCells[head];
-            if (!CanContainTarget(cell.Owner, cell.HasWounded, source.OwnerId, heal) ||
+            if (captainOnly && !cell.HasCaptain || !CanContainTarget(cell.Owner, cell.HasWounded, source.OwnerId, heal) ||
                 DistanceToBounds(source.Position, cell.Min, cell.Max) > bestDistance ||
                 homeDistanceSquared > 0 && DistanceToBounds(source.Home, cell.Min, cell.Max) > homeDistanceSquared) return;
             if (cell.Split < 0)
             {
-                FindCandidates(head, false, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+                FindCandidates(head, false, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
                 return;
             }
 
             int start = cell.Split * TargetSubcells;
             int first = start + TargetBandIndex(focus.X - x * cellSize) + TargetSubdivisions * TargetBandIndex(focus.Y - y * cellSize);
-            FindInSubcell(first, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+            FindInSubcell(first, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
             for (int index = start; index < start + TargetSubcells; index++)
-                if (index != first) FindInSubcell(index, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+                if (index != first) FindInSubcell(index, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
         }
 
-        private void FindInSubcell(int index, UnitState source, float homeDistanceSquared, bool heal, ref UnitState best, ref float bestDistance)
+        private void FindInSubcell(int index, UnitState source, float homeDistanceSquared, bool heal, bool captainOnly, ref UnitState best, ref float bestDistance)
         {
             ref TargetSubcell subcell = ref targetSubcells[index];
-            if (subcell.FirstPlusOne == 0 || !CanContainTarget(subcell.Owner, subcell.HasWounded, source.OwnerId, heal) ||
+            if (subcell.FirstPlusOne == 0 || captainOnly && !subcell.HasCaptain || !CanContainTarget(subcell.Owner, subcell.HasWounded, source.OwnerId, heal) ||
                 DistanceToBounds(source.Position, subcell.Min, subcell.Max) > bestDistance ||
                 homeDistanceSquared > 0 && DistanceToBounds(source.Home, subcell.Min, subcell.Max) > homeDistanceSquared) return;
-            FindCandidates(subcell.FirstPlusOne - 1, true, source, homeDistanceSquared, heal, ref best, ref bestDistance);
+            FindCandidates(subcell.FirstPlusOne - 1, true, source, homeDistanceSquared, heal, captainOnly, ref best, ref bestDistance);
         }
 
-        private void FindCandidates(int head, bool split, UnitState source, float homeDistanceSquared, bool heal,
+        private void FindCandidates(int head, bool split, UnitState source, float homeDistanceSquared, bool heal, bool captainOnly,
             ref UnitState best, ref float bestDistance)
         {
             for (int index = head; index >= 0; index = split ? targetCandidates[index].Next : next[index])
             {
                 ref TargetCandidate target = ref targetCandidates[index];
-                if (!target.Alive) continue;
+                if (!target.Alive || captainOnly && !target.Captain) continue;
                 if (heal)
                 {
                     if (target.Owner != source.OwnerId || !target.Wounded) continue;

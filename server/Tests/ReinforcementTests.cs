@@ -22,7 +22,7 @@ public sealed class ReinforcementTests
         var command = SimCommand.Train(1, "water", 4, 1);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, command));
         world.Step();
-        Assert.Equal(68, view.CoreBalance);
+        Assert.Equal(100 - 4 * rules.TrainingCost(rules.ElementIndex("water"), rules.ElementIndex("water")), view.CoreBalance);
         Assert.Equal(4, view.ReservedPopulation);
         Assert.Equal(3, view.TrainingQueue.Count);
         Assert.Equal(1, view.TrainingLanes[0].TargetSquad);
@@ -57,26 +57,24 @@ public sealed class ReinforcementTests
     [Theory]
     [InlineData("cores")]
     [InlineData("population")]
-    [InlineData("guard")]
     [InlineData("global")]
     [InlineData("ids")]
     public void FailedBatchDoesNotPartiallyChargeReserveOrAllocateIds(string boundary)
     {
         var rules = GameRulesTests.Rules();
-        var setup = WorldCoreTests.Setup(cores: boundary == "cores" ? 31 : 100, level: 1);
+        var setup = WorldCoreTests.Setup(cores: boundary == "cores" ? 19 : 100, level: 1);
         if (boundary == "population")
             for (int i = 0; i < rules.PopulationCap(1) - 3; i++) setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(400 + i * 2, 400)));
-        if (boundary == "guard")
-            for (int i = 0; i < 5; i++) setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(200 + i * 2, 215), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
         object state = State(world), player = ((IList)Field(state, "Players"))[0]!;
         if (boundary == "global") state.GetType().GetMethod("TryReserveUnitSlots", Internal)!.Invoke(state, new object[] { Protocol.MaxUnits - 3 - setup.Units.Count });
         if (boundary == "ids") player.GetType().GetField("NextTrainingOrderId", Internal)!.SetValue(player, ulong.MaxValue - 2);
         ulong next = (ulong)Field(player, "NextTrainingOrderId");
         int reserved = Reservations(world);
-        world.TryEnqueue(1, SimCommand.Train(1, "water", 4, boundary == "guard" ? (byte)4 : (byte)1));
+        world.TryEnqueue(1, SimCommand.Train(1, "water", 4, 1));
         world.Step();
-        Assert.Equal(boundary == "cores" ? 31 : 100, world.GetView(1).CoreBalance);
+        // 물 4기(주력 반값 5 × 4 = 20)에 1이 모자란 19로 핵 경계를 시험한다.
+        Assert.Equal(boundary == "cores" ? 19 : 100, world.GetView(1).CoreBalance);
         Assert.Equal(0, world.GetView(1).ReservedPopulation);
         Assert.Equal(next, (ulong)Field(player, "NextTrainingOrderId"));
         Assert.Equal(reserved, Reservations(world));
@@ -107,7 +105,7 @@ public sealed class ReinforcementTests
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.CancelTraining(3, 8)));
         world.Step();
         Assert.Equal(7, world.GetView(1).ReservedPopulation);
-        Assert.Equal(44, world.GetView(1).CoreBalance);
+        Assert.Equal(100 - 7 * 5, world.GetView(1).CoreBalance);
         AssertCounts(world.GetView(1));
         world.TryEnqueue(1, SimCommand.CancelTraining(4, 1));
         world.Step();
@@ -137,12 +135,13 @@ public sealed class ReinforcementTests
         Assert.InRange(Vector2.Distance(newborn.Position, view.BasePosition), rules.BaseRadius, rules.GarrisonRadius);
         Assert.Equal(2, view.Population);
         AssertCounts(view);
-        SetUnit(world, 2, "Position", newborn.Position + new Vector2(2, 0));
+        // 상대 흙은 2번 플레이어 분대 대장이라 분대 중심에 고정되므로 분대 중심도 함께 옮긴다.
+        ConversionRecoveryTests.Move(world, 2, newborn.Position + new Vector2(2, 0));
         world.Step();
         Assert.Contains(view.Events, e => e.Kind == SimEventKind.Attack && e.SourceId == newborn.Id);
         Assert.True(view.Units.Single(u => u.Id == newborn.Id).IsReinforcing);
         Assert.Equal(2, view.Population);
-        SetUnit(world, 2, "Position", new Vector2(650));
+        ConversionRecoveryTests.Move(world, 2, new Vector2(650));
         for (int i = 0; i < 1000 && view.Squads[0].ReinforcingCount > 0; i++) world.Step();
         Assert.Equal(0, view.Squads[0].ReinforcingCount);
         Assert.Equal(2, view.Squads[0].JoinedCount);
@@ -158,14 +157,14 @@ public sealed class ReinforcementTests
         world.TryEnqueue(1, SimCommand.CancelTraining(2, 4));
         world.Step();
         Assert.Equal(3, Reservations(world));
-        Assert.Equal(76, world.GetView(1).CoreBalance);
+        Assert.Equal(100 - 3 * 5, world.GetView(1).CoreBalance);
         object forge = ((IEnumerable)Field(State(world), "Buildings")).Cast<object>().Single(b => (BuildingKind)Field(b, "Kind") == BuildingKind.NatureForge);
         forge.GetType().GetField("Health", Internal)!.SetValue(forge, 0f);
         world.Step();
         Assert.Equal(0, Reservations(world));
-        Assert.Equal(92, world.GetView(1).CoreBalance);
+        Assert.Equal(100 - 5, world.GetView(1).CoreBalance);
         world.Step();
-        Assert.Equal(92, world.GetView(1).CoreBalance);
+        Assert.Equal(100 - 5, world.GetView(1).CoreBalance);
         Assert.False(world.GetView(1).IsTraining);
         AssertCounts(world.GetView(1));
     }
@@ -232,11 +231,11 @@ public sealed class ReinforcementTests
         Assert.Equal(1, view.Population);
         Assert.Equal(1, view.ReservedPopulation);
         Assert.Equal(1, Reservations(world));
-        Assert.Equal(84, view.CoreBalance);
+        Assert.Equal(100 - 2 * 5, view.CoreBalance);
         while (view.IsTraining) world.Step();
         Assert.Equal(2, view.Population);
         Assert.Equal(0, Reservations(world));
-        Assert.Equal(84 + rules.DropAmount(rules.ElementIndex("water")), view.CoreBalance);
+        Assert.Equal(100 - 2 * 5 + rules.DropAmount(rules.ElementIndex("water")), view.CoreBalance);
         Assert.Contains(view.Events, e => e.Kind == SimEventKind.CorePickedUp);
         AssertCounts(view);
     }
@@ -273,47 +272,7 @@ public sealed class ReinforcementTests
         AssertCounts(view);
     }
 
-    [Fact]
-    public void EmptyDestinationKeepsItsIdentityWhenOtherSquadSurvives()
-    {
-        var rules = GameRulesTests.Rules();
-        var world = DistantWorld(rules);
-        world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 2));
-        world.Step();
-        while (world.GetView(1).IsTraining) world.Step();
-        var view = world.GetView(1);
-        var newborn = Assert.Single(view.Units, u => u.IsReinforcing);
-        Assert.Equal(2, newborn.DestinationSquadId);
-        Assert.InRange(Vector2.Distance(view.Squads[1].Position, view.BasePosition), rules.BaseRadius, rules.GarrisonRadius);
-        while (view.Squads[1].ReinforcingCount > 0) world.Step();
-        Assert.Equal(1, view.Squads[0].JoinedCount);
-        Assert.Equal(1, view.Squads[1].JoinedCount);
-        AssertCounts(view);
-    }
 
-    [Fact]
-    public void OnlyGuardTargetReservesGuardCapacityAndTransferUsesThatReservation()
-    {
-        var rules = GameRulesTests.Rules();
-        var setup = WorldCoreTests.Setup(level: 1);
-        for (int i = 0; i < 4; i++) setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(200 + i * 2, 215), garrison: true));
-        setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(200, 210)));
-        var world = new SimulationWorld(rules, setup, 1);
-        world.TryEnqueue(1, SimCommand.Train(1, "water", 4, 2));
-        world.TryEnqueue(1, SimCommand.Train(2, "water", 3, 4));
-        world.TryEnqueue(1, SimCommand.Transfer(3, 1, 4, 1));
-        world.Step();
-        var view = world.GetView(1);
-        Assert.Equal(7, view.ReservedPopulation);
-        Assert.Equal(5, view.Squads[3].JoinedCount);
-        Assert.Equal(3, view.Squads[3].ReservedPopulation);
-        Assert.Equal(4, view.Squads[1].ReservedPopulation);
-        world.TryEnqueue(1, SimCommand.Train(4, "water", 1, 4));
-        world.Step();
-        Assert.Equal(7, view.ReservedPopulation);
-        Assert.Contains(view.Events, e => e.Sequence == 4 && e.Detail == (int)CommandFailure.PopulationCap);
-        AssertCounts(view);
-    }
 
     [Theory]
     [InlineData(0)]
@@ -348,29 +307,6 @@ public sealed class ReinforcementTests
         Assert.Throws<ArgumentException>(() => SimulationWorld.RestoreCheckpoint(rules, saved.ToObject<WorldCheckpoint>()!));
     }
 
-    [Fact]
-    public void EliminatedDestinationKeepsItsCenterWithoutReassigningTraveller()
-    {
-        var rules = GameRulesTests.Rules();
-        var world = DistantWorld(rules);
-        world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 1));
-        world.Step();
-        while (world.GetView(1).IsTraining) world.Step();
-        SetUnit(world, 1, "Health", 0f);
-        SetUnit(world, 1, "Dead", true);
-        world.Step();
-        world.Step();
-        var view = world.GetView(1);
-        Assert.Equal(new Vector2(400), view.Squads[0].Position);
-        UnitView unit = Assert.Single(view.Units, u => u.OwnerId == 1);
-        Assert.Equal(unit.IsReinforcing ? (byte)0 : (byte)1, unit.SquadId);
-        Assert.Equal(unit.IsReinforcing ? (byte)1 : (byte)0, unit.DestinationSquadId);
-        int travelTicks = (int)System.Math.Ceiling((Vector2.Distance(unit.Position, view.Squads[0].Position) + rules.BaseRadius * 4) /
-            (rules.LegionSpeed * rules.RallySpeedMultiplier * rules.DeltaTime));
-        for (int i = 0; i < travelTicks && view.Squads[0].ReinforcingCount > 0; i++) world.Step();
-        Assert.Equal(1, view.Squads[0].JoinedCount);
-        AssertCounts(view);
-    }
 
     private static SimulationWorld DistantWorld(GameRules rules)
     {

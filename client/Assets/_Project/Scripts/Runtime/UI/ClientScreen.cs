@@ -162,7 +162,7 @@ namespace ElementalLegion.Client.UI
             var tutorialButton = ui.Button(panel, tutorialCompleted ? TutorialDoneCaption : TutorialCaption, 40, 440, 360, 42,
                 () => Begin(tutorial));
             tutorialButton.name = TutorialCaption;
-            matchupEntry = ui.Button(panel, "원소 상성표", 40, 490, 360, 38, showMatchups);
+            matchupEntry = ui.Button(panel, "원소 도감", 40, 490, 360, 38, showMatchups);
             ui.Button(panel, "설정", 40, 534, 360, 38, settings);
             ui.Button(panel, "게임 종료", 40, 578, 360, 38, () => Confirmation("게임을 종료할까요?", null, quit));
         }
@@ -316,11 +316,11 @@ namespace ElementalLegion.Client.UI
             {
                 if (dashboardFlare != null)
                 {
-                    var matchupsButton = ui.PointerButton(panel, "원소 상성표", 940, 85, 156, 42, showMatchups);
+                    var matchupsButton = ui.PointerButton(panel, "원소 도감", 940, 85, 156, 42, showMatchups);
                     StyleDashboardButton(matchupsButton, false);
                     matchupEntry = matchupsButton;
                 }
-                else matchupEntry = ui.Button(panel, "원소 상성표", 940, 85, 156, 42, () => showMatchups(default));
+                else matchupEntry = ui.Button(panel, "원소 도감", 940, 85, 156, 42, () => showMatchups(default));
             }
             if (first == null) first = ownTab;
 
@@ -474,7 +474,7 @@ namespace ElementalLegion.Client.UI
             economy.text = $"주력 {names[frame.MainElement]}  ·  보유 핵 {frame.CoreBalance:N0}\n" +
                 $"본진 레벨 {frame.BaseLevel}  ·  완공 시설 {frame.OwnBuildingCount}개  ·  건설 중 {pendingBuildings}개\n" +
                 $"인구 {frame.Population} / {frame.PopulationCap}  ·  예약 {frame.ReservedPopulation}\n" +
-                $"본진 수비대 {frame.WaitingGarrisonCount}기  ·  이동 중 증원 {frame.RallyingCount}기";
+                $"4분대(본진) {frame.WaitingGarrisonCount}기  ·  이동 중 증원 {frame.RallyingCount}기";
             foreach (var squad in frame.Squads)
             {
                 if (squad.Id < 1 || squad.Id > dashboardSquads.Length) continue;
@@ -486,7 +486,7 @@ namespace ElementalLegion.Client.UI
                     SquadOrderKind.MoveTo => $"이동 {squad.Destination.X:0}, {squad.Destination.Y:0}",
                     _ => squad.Id == 4 ? "본진 대기" : "대기"
                 };
-                string name = squad.Id == 4 ? "4 수비대" : $"{squad.Id}번";
+                string name = squad.Id == 4 ? "4분대(본진)" : $"{squad.Id}분대";
                 label.text = $"{name} {squad.MemberCount}기  ·  합류 {squad.JoinedCount}기  ·  증원 {squad.ReinforcingCount}기  ·  예약 {squad.ReservedPopulation}기  ·  {order}";
                 label.color = selected ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
             }
@@ -667,7 +667,7 @@ namespace ElementalLegion.Client.UI
                 ? ObservatoryUi.Rect(matchups, "Matchup content", 28, 10, width, 650)
                 : matchups;
             if (battlefieldDashboard) dashboardCanvasSize = Vector2.zero;
-            Header(content, "ELEMENT MATCHUPS", "원소 상성표", dashboardFlare == null ? () => CloseMatchups() : null);
+            Header(content, "ELEMENT CODEX", "원소 도감", dashboardFlare == null ? () => CloseMatchups() : null);
             if (dashboardFlare != null)
             {
                 dashboardFlare.StyleTitle(matchups.Find("Heading").GetComponent<TMP_Text>());
@@ -688,27 +688,39 @@ namespace ElementalLegion.Client.UI
             RectTransform table = ObservatoryUi.Rect(content, "Damage matrix", 0, bodyTop, width, 514);
             if (celestialMenu) BuildMenuDamageMatrix(table, rules, names, width);
             else BuildDamageMatrix(table, rules, names, width);
+            RectTransform elementsTab = ObservatoryUi.Rect(content, "Codex elements", 0, bodyTop, width, 514);
+            RectTransform synergyTab = ObservatoryUi.Rect(content, "Codex synergies", 0, bodyTop, width, 514);
+            ElementCodex.Palette palette = celestialMenu
+                ? new ElementCodex.Palette(MenuUiArt.Text, MenuUiArt.Muted, MenuUiArt.Teal, MenuUiArt.Gold, new Color(1, 1, 1, .04f))
+                : ElementCodex.Default;
+            ElementCodex.BuildElements(ui, elementsTab, rules, names, width, 514, palette);
+            ElementCodex.BuildSynergies(ui, synergyTab, rules, names, width, 514, palette);
             float tabsTop = celestialMenu ? 100 : 31;
-            var graphTab = ui.Button(content, "상성 그래프", celestialMenu ? 0 : 658, tabsTop, 144, 42, null);
-            var tableTab = ui.Button(content, "피해 배율표", celestialMenu ? 154 : 809, tabsTop, 144, 42, null);
-            void Show(bool showGraph)
+            RectTransform[] pages = { elementsTab, synergyTab, graph, table };
+            string[] titles = { "원소", "시너지", "상성 그래프", "피해 배율표" };
+            var tabs = new Button[pages.Length];
+            void Show(int shown)
             {
-                graph.gameObject.SetActive(showGraph);
-                table.gameObject.SetActive(!showGraph);
-                if (celestialMenu)
+                for (int index = 0; index < pages.Length; index++)
                 {
-                    MenuUiArt.Style(graphTab, showGraph);
-                    MenuUiArt.Style(tableTab, !showGraph);
-                    return;
+                    bool active = index == shown;
+                    pages[index].gameObject.SetActive(active);
+                    if (celestialMenu)
+                    {
+                        MenuUiArt.Style(tabs[index], active);
+                        continue;
+                    }
+                    tabs[index].targetGraphic.color = active ? ObservatoryUi.Surface : ObservatoryUi.Raised;
+                    tabs[index].GetComponentInChildren<TMP_Text>().color = active ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
                 }
-                graphTab.targetGraphic.color = showGraph ? ObservatoryUi.Surface : ObservatoryUi.Raised;
-                tableTab.targetGraphic.color = showGraph ? ObservatoryUi.Raised : ObservatoryUi.Surface;
-                graphTab.GetComponentInChildren<TMP_Text>().color = showGraph ? ObservatoryUi.Accent : ObservatoryUi.TextColor;
-                tableTab.GetComponentInChildren<TMP_Text>().color = showGraph ? ObservatoryUi.TextColor : ObservatoryUi.Accent;
             }
-            graphTab.onClick.AddListener(() => Show(true));
-            tableTab.onClick.AddListener(() => Show(false));
-            Show(true);
+            for (int index = 0; index < pages.Length; index++)
+            {
+                int page = index;
+                float x = celestialMenu ? index * 154 : 500 + index * 114;
+                tabs[index] = ui.Button(content, titles[index], x, tabsTop, celestialMenu ? 144 : 110, 42, () => Show(page));
+            }
+            Show(0);
         }
 
         private void BuildDamageMatrix(RectTransform table, GameRules rules, string[] names, int width)

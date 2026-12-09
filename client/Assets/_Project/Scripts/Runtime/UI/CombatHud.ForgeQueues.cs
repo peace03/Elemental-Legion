@@ -165,8 +165,8 @@ namespace ElementalLegion.Client.UI
             return true;
         }
 
-        private bool GarrisonFull(GameplayFrame frame) =>
-            OrderDestination == GarrisonTrainingDestination && TryGetGarrisonSeats(frame, out int used, out int cap) && used >= cap;
+        // 4분대(본진)는 일반 분대가 되어 인원 상한이 없다. 이전 화면 경로와의 호환을 위해 항상 false다.
+        private bool GarrisonFull(GameplayFrame frame) => false;
 
         private void TickForgeShift()
         {

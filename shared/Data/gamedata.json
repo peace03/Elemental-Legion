@@ -89,7 +89,23 @@
       "server.m5DemoPort",
       "server.discoveryPort",
       "elements[].effect 중 duration·radius 값 (ice, smoke, water, lightning, magnetism, crystal, light)",
-      "reactions[] 중 기획서에 수치가 없는 값 (sandstorm.damagePerSecond, plasma_burst.damage, burn_spread.radius, 각 반응의 radius)"
+      "reactions[] 중 기획서에 수치가 없는 값 (sandstorm.damagePerSecond, plasma_burst.damage, burn_spread.radius, 각 반응의 radius)",
+      "captain",
+      "conversion",
+      "split",
+      "progression",
+      "elements[].armor",
+      "elements[].penetration",
+      "towers.penetration",
+      "reactions[fission]",
+      "reactions[crystallize]",
+      "reactions[stellar_flash]",
+      "economy.opening.bundleSize",
+      "economy.mapCoreSpawnPerPlayerPerMinute",
+      "economy.coreDropRatio",
+      "economy.mainElementDiscount",
+      "buildings.collector.production.coresPerCycle",
+      "facilityUpgrades.collector.b"
     ]
   },
 
@@ -149,6 +165,37 @@
     }
   },
 
+  "captain": {
+    "_comment": "분대마다 첫 원소가 대장이 된다. 대장은 분대 중심점이며 최대 체력이 원소 기본값의 배율만큼 늘어난다. 시험값.",
+    "healthMultiplier": 2.0
+  },
+
+  "conversion": {
+    "_comment": "대장이 죽은 분대의 원소는 전향 가능 상태가 되어 contactRadius 안에 먼저 닿은 플레이어 원소의 분대로 전향한다. dormantSeconds 뒤 남은 원소는 중립이 된다. 시험값.",
+    "contactRadius": 2.0,
+    "dormantSeconds": 30
+  },
+
+  "split": {
+    "_comment": "unlockSquadSize 이상이던 분대를 대장까지 잃으면 해금되고, 양성 원소가 분대에 배치되면 사용할 수 있다. 분대 일반 원소의 절반이 커서 방향으로 돌진한다. 시험값.",
+    "unlockSquadSize": 30,
+    "speedMultiplier": 3.0,
+    "dashSeconds": 1.2,
+    "engageSeconds": 5.0,
+    "engageLeash": 10.0,
+    "cooldownSeconds": 45
+  },
+
+  "progression": {
+    "_comment": "온라인 계정의 주력 원소 해금. 경험치는 중계 서버가 관찰한 경기 참여 시간으로만 지급한다. 해금은 선택지만 늘리며 능력치는 바꾸지 않는다. 시험값.",
+    "defaultUnlocked": ["water"],
+    "unlockCost": 100,
+    "xpPerMinute": 10,
+    "xpPerMatchCap": 150,
+    "matchBonus": 20,
+    "minimumMinutes": 3
+  },
+
   "start": {
     "unitCount": 12,
     "fieldUnitCount": 8,
@@ -159,23 +206,23 @@
 
   "economy": {
     "pvpRecovery": { "instant": true, "lifetimeSeconds": 20, "secureSeconds": 3, "radius": 5, "convertedHealthRatio": 0.5, "rescuedHealthRatio": 0.25 },
-    "opening": { "firstCoreMinDistance": 20, "firstCoreMaxDistance": 35, "bundleSize": 4, "nearbyBundlesPerMinute": 3, "sharedBundlesPerMinute": 2, "explorationBundlesPerMinute": 10, "explorationCoreLifetimeSeconds": 120 },
+    "opening": { "firstCoreMinDistance": 20, "firstCoreMaxDistance": 35, "bundleSize": 10, "nearbyBundlesPerMinute": 3, "sharedBundlesPerMinute": 2, "explorationBundlesPerMinute": 10, "explorationCoreLifetimeSeconds": 120 },
     "resource": "element_core",
     "natureUnitCost": 10,
     "energyUnitCost": 17,
-    "mainElementDiscount": 0.2,
+    "mainElementDiscount": 0.5,
     "mainElementDiscountAppliesTo": "nature",
     "conversionChance": 0.6,
-    "coreDropRatio": 0.5,
+    "coreDropRatio": 1.0,
     "coreDropRounding": "floor",
     "convertedHealthRatio": 1.0,
-    "corePickupRadius": 1.5,
+    "corePickupRadius": 2.5,
     "droppedCoreLifetimeSeconds": 60,
     "convertedUnitAlwaysDropsCore": true,
     "towerKillsConvert": false,
     "overPopulationBecomesCore": true,
     "conversionOwner": "last_hit",
-    "mapCoreSpawnPerPlayerPerMinute": 20,
+    "mapCoreSpawnPerPlayerPerMinute": 50,
     "mapCoreWalkSpacingSeconds": 3.0,
     "targetNewUnitShare": {
       "_comment": "점검 지표. 새로 얻은 유닛 중 양성과 전향의 비율 목표",
@@ -218,7 +265,7 @@
   "buildings": {
     "base":         { "displayName": "원시핵", "hp": 2000, "radius": 6.0, "cost": 0, "incomingDamagePerSecond": 250 },
     "collector":    { "displayName": "포집기", "hp": 400,  "radius": 2.0, "cost": 15, "collectRadius": 40, "buildSeconds": 5,
-      "production": { "intervalSeconds": 4.5, "coresPerCycle": 1 } },
+      "production": { "intervalSeconds": 4.5, "coresPerCycle": 2 } },
     "forge_nature": { "displayName": "응집로", "hp": 600,  "radius": 3.0, "cost": 30, "buildSeconds": 5, "maxCount": 3, "costMultipliers": [1, 2, 3] },
     "forge_energy": { "displayName": "점화로", "hp": 800,  "radius": 3.5, "cost": 55, "buildSeconds": 8, "maxCount": 3, "costMultipliers": [1, 2, 3] },
     "dome":         { "displayName": "자기권", "hp": 1000, "radius": 12.0, "cost": 75, "buildSeconds": 10 }
@@ -232,6 +279,7 @@
     "hp": 500,
     "radius": 1.5,
     "buildSeconds": 6,
+    "penetration": 20,
     "elementFixedOnBuild": true,
     "canMove": false
   },
@@ -240,7 +288,7 @@
     "_comment": "a와 b의 배열은 1단계부터 순서대로 읽는다. effect는 구매 후 적용되는 값이며, 양성소 할인과 공격력은 정수 퍼센트다.",
     "collector": {
       "a": [{ "cost": 18, "effect": 3.5 }, { "cost": 20, "effect": 3 }, { "cost": 28, "effect": 2.5 }, { "cost": 36, "effect": 2 }],
-      "b": [{ "cost": 34, "effect": 2 }, { "cost": 75, "effect": 3 }, { "cost": 110, "effect": 4 }, { "cost": 150, "effect": 5 }]
+      "b": [{ "cost": 34, "effect": 3 }, { "cost": 75, "effect": 4 }, { "cost": 110, "effect": 5 }, { "cost": 150, "effect": 6 }]
     },
     "tower": {
       "a": [{ "cost": 20, "effect": 8 }, { "cost": 30, "effect": 9 }, { "cost": 45, "effect": 10 }, { "cost": 60, "effect": 11 }],
@@ -295,73 +343,73 @@
   "elements": [
     {
       "id": "earth", "group": "nature", "displayName": "흙", "cosmic": "암석과 우주 먼지", "color": "#b0824a",
-      "role": "melee", "hp": 160, "attack": 8, "attacksPerSecond": 0.7, "range": 1.5,
+      "role": "melee", "hp": 170, "armor": 40, "penetration": 0, "attack": 8, "attacksPerSecond": 0.7, "range": 1.5,
       "effect": null
     },
     {
       "id": "ice", "group": "nature", "displayName": "얼음", "cosmic": "혜성과 얼음 천체", "color": "#6fd3ee",
-      "role": "melee", "hp": 130, "attack": 7, "attacksPerSecond": 0.8, "range": 1.5,
+      "role": "melee", "hp": 130, "armor": 25, "penetration": 0, "attack": 7, "attacksPerSecond": 0.8, "range": 1.5,
       "effect": { "type": "on_hit_attack_speed_debuff", "amount": -0.15, "durationSeconds": 2.0, "appliesStatus": "chill" }
     },
     {
       "id": "fire", "group": "nature", "displayName": "불", "cosmic": "핵융합과 열", "color": "#ff5a36",
-      "role": "melee", "hp": 90, "attack": 11, "attacksPerSecond": 1.0, "range": 2.0,
+      "role": "melee", "hp": 95, "armor": 10, "penetration": 10, "attack": 11, "attacksPerSecond": 1.0, "range": 2.0,
       "effect": { "type": "burn", "damagePerSecond": 2, "durationSeconds": 3.0, "appliesStatus": "burn" }
     },
     {
       "id": "smoke", "group": "nature", "displayName": "연기", "cosmic": "성운 가스", "color": "#9aa0ad",
-      "role": "mid", "hp": 80, "attack": 6, "attacksPerSecond": 1.0, "range": 4.0,
+      "role": "mid", "hp": 85, "armor": 10, "penetration": 0, "attack": 6, "attacksPerSecond": 1.0, "range": 4.0,
       "effect": { "type": "enemy_range_aura", "amount": -0.2, "radius": 4.0, "appliesStatus": "smoke" }
     },
     {
       "id": "water", "group": "nature", "displayName": "물", "cosmic": "원시 바다와 얼음 위성의 물", "color": "#3d8bfd",
-      "role": "ranged", "hp": 70, "attack": 9, "attacksPerSecond": 1.1, "range": 6.0,
+      "role": "ranged", "hp": 75, "armor": 5, "penetration": 0, "attack": 9, "attacksPerSecond": 1.1, "range": 6.0,
       "effect": { "type": "apply_status", "appliesStatus": "wet", "durationSeconds": 4.0 }
     },
     {
       "id": "wind", "group": "nature", "displayName": "바람", "cosmic": "항성풍", "color": "#5cc98a",
-      "role": "ranged", "hp": 55, "attack": 6, "attacksPerSecond": 1.8, "range": 6.0,
+      "role": "ranged", "hp": 60, "armor": 0, "penetration": 5, "attack": 6, "attacksPerSecond": 1.8, "range": 6.0,
       "effect": null
     },
     {
       "id": "lightning", "group": "nature", "displayName": "번개", "cosmic": "플라즈마", "color": "#f2c014",
-      "role": "ranged", "hp": 50, "attack": 12, "attacksPerSecond": 1.2, "range": 7.0,
+      "role": "ranged", "hp": 55, "armor": 0, "penetration": 20, "attack": 12, "attacksPerSecond": 1.2, "range": 7.0,
       "effect": { "type": "chain", "extraTargets": 1, "damageRatio": 0.5, "radius": 3.0 }
     },
 
     {
       "id": "dark_matter", "group": "energy", "displayName": "암흑 물질", "cosmic": "보이지 않는 질량", "color": "#7a5cff",
-      "role": "melee", "hp": 100, "attack": 13, "attacksPerSecond": 1.1, "range": 1.5,
+      "role": "melee", "hp": 105, "armor": 15, "penetration": 20, "attack": 13, "attacksPerSecond": 1.1, "range": 1.5,
       "effect": { "type": "lifesteal", "ratio": 0.2 }
     },
     {
       "id": "magnetism", "group": "energy", "displayName": "자기장", "cosmic": "행성 자기장", "color": "#3fbdf0",
-      "role": "melee", "hp": 150, "attack": 9, "attacksPerSecond": 0.8, "range": 2.0,
+      "role": "melee", "hp": 160, "armor": 45, "penetration": 0, "attack": 9, "attacksPerSecond": 0.8, "range": 2.0,
       "effect": { "type": "ally_shield_aura", "absorb": 20, "intervalSeconds": 4.0, "radius": 5.0 }
     },
     {
       "id": "crystal", "group": "energy", "displayName": "결정", "cosmic": "물질이 질서를 이루는 결정 구조", "color": "#4fd6c0",
-      "role": "mid", "hp": 90, "attack": 9, "attacksPerSecond": 1.0, "range": 5.0,
+      "role": "mid", "hp": 95, "armor": 30, "penetration": 0, "attack": 9, "attacksPerSecond": 1.0, "range": 5.0,
       "effect": { "type": "ally_attack_speed_aura", "amount": 0.1, "radius": 5.0 }
     },
     {
       "id": "gravity", "group": "energy", "displayName": "중력", "cosmic": "중력", "color": "#5866d6",
-      "role": "mid", "hp": 100, "attack": 14, "attacksPerSecond": 0.7, "range": 5.0,
+      "role": "mid", "hp": 110, "armor": 20, "penetration": 30, "attack": 14, "attacksPerSecond": 0.7, "range": 5.0,
       "effect": { "type": "splash", "radius": 3.0 }
     },
     {
       "id": "light", "group": "energy", "displayName": "빛", "cosmic": "항성의 복사", "color": "#ffcf4d",
-      "role": "ranged", "hp": 75, "attack": 15, "attacksPerSecond": 1.0, "range": 8.0,
+      "role": "ranged", "hp": 75, "armor": 5, "penetration": 25, "attack": 15, "attacksPerSecond": 1.0, "range": 8.0,
       "effect": { "type": "pierce", "maxTargets": 3, "width": 1.0 }
     },
     {
       "id": "decay", "group": "energy", "displayName": "붕괴", "cosmic": "방사성 붕괴", "color": "#9fd03f",
-      "role": "ranged", "hp": 70, "attack": 6, "attacksPerSecond": 1.0, "range": 6.0,
+      "role": "ranged", "hp": 75, "armor": 5, "penetration": 40, "attack": 6, "attacksPerSecond": 1.0, "range": 6.0,
       "effect": { "type": "radiation_dot", "damagePerSecond": 4, "durationSeconds": 5.0, "stacks": false }
     },
     {
       "id": "life", "group": "energy", "displayName": "생명", "cosmic": "행성에 깃드는 생명", "color": "#ff8fbb",
-      "role": "ranged", "hp": 70, "attack": 4, "attacksPerSecond": 1.0, "range": 6.0,
+      "role": "ranged", "hp": 80, "armor": 10, "penetration": 0, "attack": 4, "attacksPerSecond": 1.0, "range": 6.0,
       "effect": { "type": "heal_nearest_injured_ally", "healAmount": 10 },
       "targeting": "nearest_injured_ally"
     }
@@ -376,17 +424,17 @@
     {
       "id": "freeze", "displayName": "빙결",
       "requiresInLegion": ["water", "ice"], "status": "wet", "triggerElement": "ice",
-      "effect": { "attackSpeedDebuff": -0.5, "durationSeconds": 2.0 }
+      "effect": { "attackSpeedDebuff": -0.4, "durationSeconds": 2.5 }
     },
     {
       "id": "steam", "displayName": "증기",
       "requiresInLegion": ["water", "fire"], "status": "wet", "triggerElement": "fire",
-      "effect": { "areaRangeDebuff": -0.3, "durationSeconds": 2.0, "radius": 3.0 }
+      "effect": { "areaRangeDebuff": -0.3, "durationSeconds": 3.0, "radius": 3.0 }
     },
     {
       "id": "burn_spread", "displayName": "화염 확산",
       "requiresInLegion": ["fire", "wind"], "status": "burn", "triggerElement": "wind",
-      "effect": { "spreadStatus": "burn", "radius": 3.0 }
+      "effect": { "spreadStatus": "burn", "radius": 3.5 }
     },
     {
       "id": "sandstorm", "displayName": "모래폭풍",
@@ -394,12 +442,27 @@
       "_comment": "흙이 맞힌 적에게 바람이 닿을 때 발동하는 것으로 가정. 발동 조건은 플레이테스트로 확정",
       "triggerAfterHitBy": "earth",
       "triggerWindowSeconds": 4.0,
-      "effect": { "damagePerSecond": 3, "areaRangeDebuff": -0.2, "durationSeconds": 3.0, "radius": 3.0 }
+      "effect": { "damagePerSecond": 5, "areaRangeDebuff": -0.2, "durationSeconds": 3.0, "radius": 3.0 }
     },
     {
       "id": "plasma_burst", "displayName": "플라즈마 폭발",
       "requiresInLegion": ["smoke", "lightning"], "status": "smoke", "triggerElement": "lightning",
-      "effect": { "damage": 20, "radius": 3.0 }
+      "effect": { "damage": 25, "radius": 3.0 }
+    },
+    {
+      "id": "fission", "displayName": "핵분열",
+      "requiresInLegion": ["decay", "gravity"], "status": "radiation", "triggerElement": "gravity",
+      "effect": { "damage": 30, "radius": 3.5 }
+    },
+    {
+      "id": "crystallize", "displayName": "결정화",
+      "requiresInLegion": ["crystal", "ice"], "status": "chill", "triggerElement": "crystal",
+      "effect": { "attackSpeedDebuff": -0.5, "durationSeconds": 2.0 }
+    },
+    {
+      "id": "stellar_flash", "displayName": "항성 섬광",
+      "requiresInLegion": ["light", "fire"], "status": "burn", "triggerElement": "light",
+      "effect": { "triggerDamageMultiplier": 1.6 }
     }
   ],
 
@@ -415,7 +478,7 @@
     "groupSizeMax": 4,
     "benchmarkGroupSizeMax": 7,
     "soloChance": 0.25,
-    "energyGroupRatio": 0.15,
+    "energyGroupRatio": 0.10,
     "energyZoneFraction": 0.25,
     "groupsPerSquareKm": 12,
     "worldGroupsPerSquareKm": 180,

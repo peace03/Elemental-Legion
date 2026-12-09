@@ -31,6 +31,7 @@ public static class OnlineGameServer
     private sealed record RoomRequest(string? Title, int? MinimumPlayers, int Capacity);
     private sealed record HostedRoomRequest(string? Title, int? MinimumPlayers, int Capacity, string? Password, int Version, string? DataHash);
     private sealed record TicketRequest(int Version, string? DataHash, int? StartElement, string? Password);
+    private sealed record UnlockRequest(string? Element);
 
     public static WebApplication Build(GameRules rules, NetworkSettings settings, int port, X509Certificate2? certificate,
         string storageDirectory, bool allowRoomCreation = true, TimeProvider? timeProvider = null, string? persistentWorldTitle = null, bool mainMap = false)
@@ -40,6 +41,7 @@ public static class OnlineGameServer
             throw new ArgumentException("HTTPS 인증서의 개인 키가 필요합니다.", nameof(certificate));
         var accounts = new FileAccountStore(Path.Combine(storageDirectory, "accounts"));
         var store = new FileWorldStore(Path.Combine(storageDirectory, "worlds"), rules);
+        var progression = new FileProgressionStore(Path.Combine(storageDirectory, "progression"), rules);
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Configuration.Sources.Clear();
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
@@ -91,7 +93,7 @@ public static class OnlineGameServer
         var app = builder.Build();
         app.Lifetime.ApplicationStopped.Register(accountLimits.Dispose);
         var rooms = app.Services.GetRequiredService<OnlineRooms>();
-        var relay = new HostedRelay(rules, accounts, clock, settings);
+        var relay = new HostedRelay(rules, accounts, clock, settings) { Progression = progression };
         var creationGate = new object();
         app.Use(async (context, next) =>
         {
@@ -149,10 +151,34 @@ public static class OnlineGameServer
         {
             IResult? denied = Authorize(context, out AccountIdentity? account);
             if (denied != null) return denied;
-            string? error = relay.Owns(roomId)
-                ? relay.IssueTicket(roomId, account!, ClientIp(context), body.Version, body.DataHash, body.StartElement, body.Password, out string? ticket)
-                : rooms.IssueTicket(roomId, account!, body.Version, body.DataHash, body.StartElement, out ticket);
-            return error == null ? Results.Json(new { ticket }) : Error(error);
+            // 주력 원소는 계정이 해금한 것만 고를 수 있다. 고르지 않으면 기본 해금 원소다.
+            int startElement = body.StartElement ?? progression.DefaultElement;
+            bool unlocked;
+            try { unlocked = progression.IsUnlocked(account!.Id, startElement); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return Error("unavailable"); }
+            if (!rules.StartingElements.Contains(startElement)) return Error("invalidElement");
+            if (!unlocked) return Error("lockedElement");
+            string? failure = relay.Owns(roomId)
+                ? relay.IssueTicket(roomId, account!, ClientIp(context), body.Version, body.DataHash, startElement, body.Password, out string? ticket)
+                : rooms.IssueTicket(roomId, account!, body.Version, body.DataHash, startElement, out ticket);
+            return failure == null ? Results.Json(new { ticket }) : Error(failure);
+        });
+        app.MapGet("/progression", (HttpContext context) =>
+        {
+            IResult? denied = Authorize(context, out AccountIdentity? account);
+            if (denied != null) return denied;
+            try { return Results.Json(progression.Get(account!.Id)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return Error("unavailable"); }
+        });
+        app.MapPost("/progression/unlock", (HttpContext context, UnlockRequest body) =>
+        {
+            IResult? denied = Authorize(context, out AccountIdentity? account);
+            if (denied != null) return denied;
+            string? error;
+            ProgressionView? view;
+            try { error = progression.Unlock(account!.Id, body.Element, out view); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidDataException) { return Error("unavailable"); }
+            return error == null ? Results.Json(view) : Error(error);
         });
         app.MapGet("/rooms/{roomId}/host", (HttpContext context, string roomId) => relay.Connect(context, roomId, false,
             app.Lifetime.ApplicationStopping)).RequireRateLimiting("online-websocket");
@@ -164,7 +190,7 @@ public static class OnlineGameServer
             app.Lifetime.ApplicationStopping)).RequireRateLimiting("online-migration");
         app.MapGet("/rooms/{roomId}/migration/download", (HttpContext context, string roomId) => relay.Backup(context, roomId, true,
             app.Lifetime.ApplicationStopping)).RequireRateLimiting("online-migration");
-        app.MapGet("/rooms/{roomId}/play", (HttpContext context, string roomId) => Play(context, roomId, rooms, relay, accounts,
+        app.MapGet("/rooms/{roomId}/play", (HttpContext context, string roomId) => Play(context, roomId, rooms, relay, accounts, progression,
             Math.Max(12, rules.CommandRateLimit * 2), app.Lifetime.ApplicationStopping)).RequireRateLimiting("online-websocket");
         return app;
 
@@ -196,8 +222,8 @@ public static class OnlineGameServer
         }
     }
 
-    private static async Task Play(HttpContext context, string roomId, OnlineRooms rooms, HostedRelay relay, IAccountStore accounts, int maxMessages,
-        CancellationToken applicationStopping)
+    private static async Task Play(HttpContext context, string roomId, OnlineRooms rooms, HostedRelay relay, IAccountStore accounts,
+        FileProgressionStore progression, int maxMessages, CancellationToken applicationStopping)
     {
         if (!context.WebSockets.IsWebSocketRequest)
         {
@@ -230,7 +256,20 @@ public static class OnlineGameServer
             string? error = rooms.Attach(ticket, out OnlinePeer? peer);
             if (error != null) { await RejectSocket(socket, error); return; }
             peer!.UseOnlineFrames = true;
-            await peer!.Run(socket, maxMessages, connection.Token);
+            try { peer.AllowedElements = progression.UnlockedMask(ticket.Account.Id) | (1UL << peer.Element); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // 진행을 읽지 못하면 입장권으로 검증된 원소 하나만 허용한다.
+                peer.AllowedElements = 1UL << peer.Element;
+            }
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            try { await peer!.Run(socket, maxMessages, connection.Token); }
+            finally
+            {
+                // 서버 권위 방은 서버가 직접 잰 접속 시간으로 경험치를 준다.
+                try { progression.Award(ticket.Account.Id, ticket.RoomId, System.Diagnostics.Stopwatch.GetElapsedTime(started)); }
+                catch (Exception awardError) when (awardError is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { }
+            }
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 await CloseSocket(socket, WebSocketCloseStatus.NormalClosure, "");
         }

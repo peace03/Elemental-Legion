@@ -15,10 +15,10 @@ namespace ElementalLegion.Client.UI
         private static readonly string[] KeyNames =
         {
             "위로 이동", "아래로 이동", "왼쪽 이동", "오른쪽 이동",
-            "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "수비대 → 1번 집결", "게임 메뉴", "현황 (누르고 있기)",
+            "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "4분대 → 1분대 집결", "게임 메뉴", "현황 (누르고 있기)",
             "분대 1 선택·이동", "분대 2 선택·이동", "분대 3 선택·이동", "분대 4 선택·이동",
             "야전 병력 전체 선택", "본진으로 화면 이동", "선택 병력 귀환", "기지 전체 양자 철수",
-            "양성 창 열기·닫기", "건설 창 열기·닫기"
+            "양성 창 열기·닫기", "건설 창 열기·닫기", "분열 (커서 방향)"
         };
         private const string ShortcutHint = "분대 키를 눌렀다 떼면 선택합니다. 출발 분대 키를 누른 채 목적 분대 키를 누르면 병력을 보냅니다.";
         private ObservatoryUi ui;
@@ -218,8 +218,8 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < ControlBindings.Count; index++)
             {
                 int slot = index;
-                // 양성과 건설은 같은 줄에 배치한다.
-                int cell = index < ControlBindings.Training ? index : index + 1;
+                // 양성과 건설은 같은 줄에 배치하고, 분열은 그 앞의 빈 칸을 쓴다.
+                int cell = index == ControlBindings.Split ? ControlBindings.Training : index < ControlBindings.Training ? index : index + 1;
                 int column = cell < ControlBindings.Rally ? cell / 4 : (cell - ControlBindings.Rally) % 2;
                 int row = cell < ControlBindings.Rally ? cell % 4 : 4 + (cell - ControlBindings.Rally) / 2;
                 int x = 22 + column * 445;

@@ -19,7 +19,7 @@ namespace ElementalLegion.Shared.Net
         private const int SquadWaypointCountBytes = 4, RecallHeaderBytes = 1 + 8 + 8 + 2;
         // 시설 레코드의 상태 바이트다. bit0=옛자리 정지, bit1=양자 철수 시전 중인 원시핵.
         private const byte AbandonedBuildingFlag = 1, EvacuatingBuildingFlag = 2;
-        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=335+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
+        private const int BuildingBytes=57, CandidateBytes=26, EventBytes=71, OwnStateBytes=352+SquadCombatBytes+SquadWaypointCountBytes+JourneyBytes+EvacuationBytes, StandingHeaderBytes=13, TrainingOrderBytes=10;
         // 양성 줄 하나: 건물 ID(4)·계열(1)·원소(4)·목적 분대(1)·시작 틱(8)·완료 틱(8)·대기 수(2).
         private const int TrainingLaneBytes=28;
         internal static void WriteBody(NetDataWriter writer,WorldView view,NetworkEvent[] events,int count)
@@ -38,6 +38,8 @@ namespace ElementalLegion.Shared.Net
             writer.Put(view.OwnBuildingCount); writer.Put(view.BattleWins);
             writer.Put(view.FocusAnchor);
             writer.Put(view.MoveSpeedRank);
+            writer.Put(view.Roster);
+            writer.Put((byte)((view.SplitUnlocked?1:0)|(view.SplitArmed?2:0)));writer.Put(view.SplitReadyTick);
             foreach(SquadView squad in view.Squads)
             {
                 writer.Put(squad.Id);PutPoint(writer,squad.Position);PutPoint(writer,squad.Direction);
@@ -171,6 +173,13 @@ namespace ElementalLegion.Shared.Net
             frame.BattleWins = reader.GetLong();
             frame.FocusAnchor=reader.GetByte();if(frame.FocusAnchor<1||frame.FocusAnchor>4)return false;
             frame.MoveSpeedRank=reader.GetByte();
+            frame.Roster=reader.GetULong();
+            byte split=reader.GetByte();frame.SplitReadyTick=reader.GetLong();
+            frame.SplitUnlocked=(split&1)!=0;frame.SplitArmed=(split&2)!=0;
+            // 양성 가능 목록은 실제 원소만 담고 주력 원소를 포함한다. 분열은 해금 뒤에만 무장된다.
+            if(rules.Elements.Count<64&&frame.Roster>>rules.Elements.Count!=0||frame.MainElement<0||frame.MainElement>=rules.Elements.Count||
+                (frame.Roster&(1UL<<frame.MainElement))==0||split>3||frame.SplitArmed&&!frame.SplitUnlocked||
+                frame.SplitReadyTick<0||frame.SplitReadyTick>tick+rules.SplitCooldownTicks)return false;
             int squadPopulation=0,squadReservations=0,waypointTotal=0;
             Span<int> waypointCounts=stackalloc int[4];
             for(int index=0;index<4;index++)
@@ -252,7 +261,6 @@ namespace ElementalLegion.Shared.Net
                 (allowOverPopulationCap && frame.Population > frame.PopulationCap ? frame.ReservedPopulation > rules.MaxPopulation
                     : frame.ReservedPopulation > frame.PopulationCap - frame.Population) ||
                 waiting>rules.MaxPopulation||waiting+active>frame.ReservedPopulation) return false;
-            if(frame.SquadBuffer[3].JoinedCount+frame.SquadBuffer[3].ReservedPopulation>rules.GarrisonCap(frame.BaseLevel))return false;
             // 공용 이동속도 단계도 원시핵 레벨 잠금을 지켜야 한다.
             if(frame.MoveSpeedRank>GameRules.MaxFacilityUpgradeRank||frame.MoveSpeedRank!=0&&GameRules.FacilityUpgradeRequiredLevel(frame.MoveSpeedRank)>frame.BaseLevel)return false;
             int available = reader.AvailableBytes - JourneyBytes - EvacuationBytes - rules.Elements.Count * 4 - 28;
@@ -341,7 +349,7 @@ namespace ElementalLegion.Shared.Net
             for(int index=0;index<frame.AreaCount;index++)
             {
                 int id=reader.GetInt();ReactionKind kind=(ReactionKind)reader.GetByte();Vector2 position=Point(reader);float radius=reader.GetFloat();long end=reader.GetLong();
-                if(id<=previous||kind>ReactionKind.PlasmaBurst||!ValidPoint(position,rules)||!Protocol.Finite(radius)||radius<=0||radius>rules.MapSize||end<tick)return false;
+                if(id<=previous||kind>ReactionKind.StellarFlash||!ValidPoint(position,rules)||!Protocol.Finite(radius)||radius<=0||radius>rules.MapSize||end<tick)return false;
                 previous=id;frame.AreaBuffer[index]=new AreaView(id,kind,position,radius,end);
             }
             if(!Count(reader,MaxCandidates,CandidateBytes,out frame.CandidateCount))return false;previous=0;
@@ -361,7 +369,7 @@ namespace ElementalLegion.Shared.Net
                 float amount=reader.GetFloat();int detail=reader.GetInt();ulong sequence=reader.GetULong();int element=reader.GetShort();byte hasOrigin=reader.GetByte();
                 Vector2 origin=Point(reader);ObservedEntityKind entityKind=(ObservedEntityKind)reader.GetByte();int entity=reader.GetInt();long at=reader.GetLong();ulong serial=reader.GetULong();
                 ObservedEntityKind sourceKind=(ObservedEntityKind)reader.GetByte(),targetKind=(ObservedEntityKind)reader.GetByte();
-                if(kind>SimEventKind.QuantumArrived||player< -1||player==0||source<0||target<0||!ValidPoint(position,rules)||!Protocol.Finite(amount)||amount<0||element< -1||element>=rules.Elements.Count||hasOrigin>1||entityKind>ObservedEntityKind.Candidate||entity<0||at<previousTick||at<0||at>tick||serial<=previousSerial)return false;
+                if(kind>SimEventKind.SplitDash||player< -1||player==0||source<0||target<0||!ValidPoint(position,rules)||!Protocol.Finite(amount)||amount<0||element< -1||element>=rules.Elements.Count||hasOrigin>1||entityKind>ObservedEntityKind.Candidate||entity<0||at<previousTick||at<0||at>tick||serial<=previousSerial)return false;
                 if(sourceKind!=ObservedEntityKind.Unit&&sourceKind!=ObservedEntityKind.Building||
                     targetKind!=ObservedEntityKind.Unit&&targetKind!=ObservedEntityKind.Building||
                     source==0&&sourceKind!=ObservedEntityKind.Unit||target==0&&targetKind!=ObservedEntityKind.Unit)return false;
@@ -379,8 +387,8 @@ namespace ElementalLegion.Shared.Net
                     amount <= 0 || amount > (float)int.MaxValue || amount != MathF.Truncate(amount) ||
                     source != 0 || target != 0 || position != Vector2.Zero || detail != 0 || sequence != 0 || element != -1 ||
                     hasOrigin != 0 || (entity != 0 && !IsOwnCollector(frame.Buildings, entity, owner)))) return false;
-                if(kind==SimEventKind.Reaction&&(detail<0||detail>(int)ReactionKind.PlasmaBurst)||
-                    kind==SimEventKind.CommandRejected&&(player!=owner||sequence==0||detail<=0||detail>(int)CommandFailure.WaypointLimit)||
+                if(kind==SimEventKind.Reaction&&(detail<0||detail>(int)ReactionKind.StellarFlash)||
+                    kind==SimEventKind.CommandRejected&&(player!=owner||sequence==0||detail<=0||detail>(int)CommandFailure.SplitUnavailable)||
                     kind==SimEventKind.CommandApplied&&(player!=owner||sequence==0||
                         !ValidAppliedCommand(detail,amount,rules)))return false;
                 frame.EventBuffer[index]=new NetworkEvent(serial,at,new SimEvent(kind,player,source,target,position,amount,detail,sequence,element,origin,hasOrigin!=0,entity,entityKind,sourceKind,targetKind));
@@ -487,7 +495,8 @@ namespace ElementalLegion.Shared.Net
                 case CommandKind.UpgradeFacility:
                 case CommandKind.Evacuate:
                 case CommandKind.CancelEvacuation:
-                case CommandKind.Demolish: return amount == 0;
+                case CommandKind.Demolish:
+                case CommandKind.Split: return amount == 0;
                 case CommandKind.QuickTransfer:
                     return amount >= 1 && amount <= rules.QuickTransferCount && amount == MathF.Truncate(amount);
                 default: return false;

@@ -17,6 +17,8 @@ public sealed class ReactionEconomyTests
     {
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 120), new Vector2(100, 100), 4));
+        // 대장은 분대를 떠나지 않으므로 공격하지 않는 생명을 1번 분대 대장으로 먼저 둔다.
+        setup.Units.Add(new UnitSpawn(1, "life", new Vector2(100, 100)));
         setup.Units.Add(new UnitSpawn(1, first, new Vector2(100, 100)));
         setup.Units.Add(new UnitSpawn(1, first, new Vector2(100, 140)));
         setup.Units.Add(new UnitSpawn(1, trigger, new Vector2(100, 100)));
@@ -24,7 +26,7 @@ public sealed class ReactionEconomyTests
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)); world.Step();
         Assert.Equal(0, world.Metrics.Reactions[(int)reaction]);
-        Assert.Equal((byte)2, CombatTests.Find(world, 1).SquadId);
+        Assert.Equal((byte)2, CombatTests.Find(world, 2).SquadId);
     }
 
     [Theory]
@@ -70,7 +72,8 @@ public sealed class ReactionEconomyTests
         json["World"]!["Units"]![0]!["AttackRemaining"] = 10;
         json["World"]!["Units"]![1]!["AttackRemaining"] = 10;
         world = SimulationWorld.RestoreMigrationState(GameRulesTests.Rules(), json.ToObject<MigrationWorldState>()!);
-        world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 2)); world.Step();
+        // 물(1번)은 1번 분대 대장이라 남고 불(2번)만 2번 분대로 옮긴다.
+        world.TryEnqueue(1, SimCommand.Transfer(1, 1, 2, 1)); world.Step();
         var after = JObject.Parse(Newtonsoft.Json.JsonConvert.SerializeObject(world.CaptureMigrationState()));
         Assert.Equal(1, Assert.Single(after["World"]!["Areas"]!)!["SourceSquad"]!.Value<int>());
         Assert.Equal(1, after["Units"]![2]!["AreaSquad"]!.Value<int>());
@@ -113,8 +116,12 @@ public sealed class ReactionEconomyTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "water", 50, garrison: false), CombatTests.Unit(1, "lightning", 50, garrison: false), CombatTests.Unit(2, "earth", 53), CombatTests.Unit(2, "earth", 57.8f)), 1);
         world.Step();
-        Assert.Equal(138.4f, CombatTests.Find(world, 3).Health, 3);
-        Assert.Equal(155.2f, CombatTests.Find(world, 4).Health, 3);
+        var rules = GameRulesTests.Rules();
+        int earth = rules.ElementIndex("earth");
+        float water = rules.ArmorMultiplier(rules.ElementIndex("water"), earth), lightning = rules.ArmorMultiplier(rules.ElementIndex("lightning"), earth);
+        // 주 대상(대장): 물 7.2 + 감전 증폭 번개 9.6×1.5, 연쇄 대상: 증폭 없는 번개 4.8. 각각 방어·관통 배율을 곱한다.
+        Assert.Equal(CombatTests.Find(world, 3).MaxHealth - (7.2f * water + 14.4f * lightning), CombatTests.Find(world, 3).Health, 3);
+        Assert.Equal(CombatTests.Find(world, 4).MaxHealth - 4.8f * lightning, CombatTests.Find(world, 4).Health, 3);
         Assert.Equal(1, world.Metrics.Reactions[(int)ReactionKind.Electrocute]);
         for (int i = 0; i < 17; i++) world.Step();
         Assert.True(world.Metrics.Reactions[(int)ReactionKind.Electrocute] >= 2);
@@ -125,7 +132,8 @@ public sealed class ReactionEconomyTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "water", 50, garrison: false), CombatTests.Unit(1, "ice", 50, garrison: false), CombatTests.Unit(2, "earth", 51)), 1);
         world.Step();
-        Assert.Equal(0.425f, CombatTests.Find(world, 3).AttackSpeedMultiplier, 3);
+        // 냉기(-15%)와 빙결(-40%)을 곱한다: 0.85 × 0.6.
+        Assert.Equal(0.51f, CombatTests.Find(world, 3).AttackSpeedMultiplier, 3);
         Assert.Equal(1, world.Metrics.Reactions[(int)ReactionKind.Freeze]);
     }
 
@@ -146,22 +154,29 @@ public sealed class ReactionEconomyTests
         var spread = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "fire", 50, garrison: false), CombatTests.Unit(1, "wind", 50, garrison: false), CombatTests.Unit(2, "earth", 51.5f), CombatTests.Unit(2, "earth", 54)), 1);
         spread.Step(); spread.Step();
         Assert.Equal(1, spread.Metrics.Reactions[(int)ReactionKind.BurnSpread]);
-        Assert.True(CombatTests.Find(spread, 4).Health < 160);
+        Assert.True(CombatTests.Find(spread, 4).Health < CombatTests.Find(spread, 4).MaxHealth);
         var plasma = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "smoke", 50, garrison: false), CombatTests.Unit(1, "lightning", 50, garrison: false), CombatTests.Unit(2, "earth", 53.5f), CombatTests.Unit(2, "earth", 55)), 1);
         plasma.Step();
         Assert.Equal(1, plasma.Metrics.Reactions[(int)ReactionKind.PlasmaBurst]);
-        Assert.True(CombatTests.Find(plasma, 4).Health < 155.2f);
+        var rules = GameRulesTests.Rules();
+        float chain = 4.8f * rules.ArmorMultiplier(rules.ElementIndex("lightning"), rules.ElementIndex("earth"));
+        Assert.True(CombatTests.Find(plasma, 4).Health < CombatTests.Find(plasma, 4).MaxHealth - chain);
     }
 
     [Fact]
     public void StatusFromAnotherLegionDoesNotTriggerReaction()
     {
-        var setup = CombatTests.Battle(CombatTests.Unit(3, "water", 55, 55, garrison: false), CombatTests.Unit(1, "water", 50, 80, garrison: false), CombatTests.Unit(1, "lightning", 47, garrison: false), CombatTests.Unit(-1, "earth", 53));
+        // 번개를 1번 분대 대장으로 둬 분대 중심이 멀리 있는 물 쪽으로 옮겨 가지 않게 한다.
+        var setup = CombatTests.Battle(CombatTests.Unit(3, "water", 55, 55, garrison: false), CombatTests.Unit(1, "lightning", 47, garrison: false), CombatTests.Unit(1, "water", 50, 80, garrison: false), CombatTests.Unit(-1, "earth", 53));
         setup.Players[0] = new PlayerSpawn(1, "water", new Vector2(300, 300), new Vector2(47, 50), 4);
         setup.Players.Add(new PlayerSpawn(3, "water", new Vector2(1000, 1000), new Vector2(55, 55), 4));
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.Step();
-        Assert.Equal(143.2f, CombatTests.Find(world, 4).Health, 3);
+        var rules = GameRulesTests.Rules();
+        int earth = rules.ElementIndex("earth");
+        // 다른 군단의 젖음이라 감전 없이 물 7.2 + 번개 9.6이 각각 방어·관통 배율로 들어간다.
+        Assert.Equal(CombatTests.Find(world, 4).MaxHealth - 7.2f * rules.ArmorMultiplier(rules.ElementIndex("water"), earth) -
+            9.6f * rules.ArmorMultiplier(rules.ElementIndex("lightning"), earth), CombatTests.Find(world, 4).Health, 3);
         Assert.Equal(0, world.Metrics.Reactions[(int)ReactionKind.Electrocute]);
     }
 
@@ -180,14 +195,15 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void JoiningLaterDoesNotRetroactivelyQualifyAnExistingWetStatus()
     {
-        var setup = CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(1, "water", 50, 80, garrison: false), CombatTests.Unit(1, "lightning", 50, garrison: false), CombatTests.Unit(2, "earth", 53));
+        // 수비대 대장(생명)은 집결하지 않으므로 젖음을 건 수비대 물(2번)을 따로 둔다. 번개를 1번 분대 대장으로 둔다.
+        var setup = CombatTests.Battle(CombatTests.Unit(1, "life", 44, 55), CombatTests.Unit(1, "water", 50), CombatTests.Unit(1, "lightning", 50, garrison: false), CombatTests.Unit(1, "water", 50, 80, garrison: false), CombatTests.Unit(2, "earth", 53));
         setup.Players[0] = new PlayerSpawn(1, "water", new Vector2(50, 60), new Vector2(50, 50), 4);
         var world = new SimulationWorld(GameRulesTests.Rules(), setup, 1);
         world.Step();
-        Assert.True(CombatTests.Find(world, 1).Garrison);
+        Assert.True(CombatTests.Find(world, 2).Garrison);
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(1)));
         world.Step();
-        Assert.False(CombatTests.Find(world, 1).Garrison);
+        Assert.False(CombatTests.Find(world, 2).Garrison);
         for (int tick = 0; tick < 16; tick++) world.Step();
         Assert.Equal(0, world.Metrics.Reactions[(int)ReactionKind.Electrocute]);
     }
@@ -222,7 +238,7 @@ public sealed class ReactionEconomyTests
         var converted = CombatTests.Find(world, 2);
         Assert.Equal(1, converted.OwnerId);
         Assert.Equal(GameRulesTests.Rules().ElementIndex("earth"), converted.Element);
-        Assert.Equal(160, converted.Health);
+        Assert.Equal(converted.MaxHealth, converted.Health);
         Assert.True(converted.Converted);
         Assert.Equal(1, world.Metrics.Attacks);
         world.Step();
@@ -239,9 +255,12 @@ public sealed class ReactionEconomyTests
         Assert.Equal(1, world.Metrics.Deaths);
         Assert.Equal(1, world.Metrics.Drops);
         Assert.Equal(0, world.Metrics.Conversions);
-        Assert.Equal(8, Assert.Single(winner.Events, item => item.Kind == SimEventKind.CoreDropped).Amount);
-        Assert.Equal(8, Assert.Single(winner.Events, item => item.Kind == SimEventKind.CorePickedUp).Amount);
-        Assert.Equal(initialCores + 8, winner.CoreBalance);
+        // 붕괴 17 × coreDropRatio 1.0 = 17.
+        int drop = GameRulesTests.Rules().DropAmount(GameRulesTests.Rules().ElementIndex("decay"));
+        Assert.Equal(17, drop);
+        Assert.Equal(drop, Assert.Single(winner.Events, item => item.Kind == SimEventKind.CoreDropped).Amount);
+        Assert.Equal(drop, Assert.Single(winner.Events, item => item.Kind == SimEventKind.CorePickedUp).Amount);
+        Assert.Equal(initialCores + drop, winner.CoreBalance);
         Assert.Empty(winner.Cores);
         world.Step();
         Assert.Equal(1, world.Metrics.Drops);

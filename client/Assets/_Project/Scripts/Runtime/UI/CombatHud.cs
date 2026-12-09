@@ -30,6 +30,9 @@ namespace ElementalLegion.Client.UI
         private GameRules rules;
         private string[] names;
         private bool subscribed;
+        /// <summary>도감·튜토리얼 시너지 패널이 읽는 현재 규칙과 원소 표시 이름이다.</summary>
+        internal GameRules CodexRules => rules;
+        internal string[] CodexNames => names;
         private TMP_Text mapStatus;
         private string lastRallyNotice;
         private TMP_Text trainingQueue;
@@ -332,7 +335,7 @@ namespace ElementalLegion.Client.UI
             TrainRequested?.Invoke(element, OrderQuantity, OrderDestination, forge);
         }
 
-        private static string TrainingDestination(byte target) => target == 4 ? "수비대" : $"{target}번";
+        private static string TrainingDestination(byte target) => target == 4 ? "4분대(본진)" : $"{target}분대";
 
         private void UpdateTrainingQueue(IReadOnlyList<TrainingOrderView> orders)
         {
@@ -410,6 +413,8 @@ namespace ElementalLegion.Client.UI
             CommandFailure.TrainingNotWaiting => "이미 양성이 시작됐거나 취소된 예약입니다.",
             CommandFailure.RecallInterrupted => "이동 명령, 피격 또는 본진 상태 변화로 양자 이동을 취소했습니다.",
             CommandFailure.WaypointLimit => $"경유점은 현재 목적지를 포함해 {SquadView.MaxRoutePoints}개까지 지정할 수 있습니다.",
+            CommandFailure.NotInRoster => "아직 얻지 못한 원소입니다. 전향으로 얻으면 양성할 수 있습니다.",
+            CommandFailure.SplitUnavailable => "분열을 쓸 수 없습니다(해금·무장·재사용 대기·대장 확인).",
             _ => "명령 실패"
         };
         public void CommandFailed(CommandFailure failure)

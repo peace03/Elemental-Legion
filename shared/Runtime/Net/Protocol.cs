@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 39;
+        public const ushort Version = 40;
         public const string OnlineUserAgent = "ElementalLegion-Online/1.0";
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
@@ -19,7 +19,7 @@ namespace ElementalLegion.Shared.Net
         public const int MaxDatagramBytes = 1024;
         private const int UnitBytes = 29;
         private const int UnitHeaderBytes = 29;
-        private const byte ReinforcingUnitFlag = 8, SquadTransferUnitFlag = 16, QuantumCastingUnitFlag = 32;
+        private const byte ReinforcingUnitFlag = 8, SquadTransferUnitFlag = 16, QuantumCastingUnitFlag = 32, CaptainUnitFlag = 64, DormantUnitFlag = 128;
         private const int CommandHeaderBytes = 9;
         private const int BuildBodyBytes = 10;
         private const int HelloPrefixBytes = 36;
@@ -185,6 +185,9 @@ namespace ElementalLegion.Shared.Net
         {writer.Reset();writer.Put((byte)PacketKind.Recall);writer.Put(sequence);writer.Put(squad);}
         public static void WriteEvacuate(NetDataWriter writer, ulong sequence)
         { writer.Reset(); writer.Put((byte)PacketKind.Evacuate); writer.Put(sequence); }
+        /// <summary>분열: 분대 절반을 목표 지점 방향으로 돌진시킨다. 사용 가능 여부는 서버가 판정한다.</summary>
+        public static void WriteSplit(NetDataWriter writer, ulong sequence, byte squad, Vector2 target)
+        { writer.Reset(); writer.Put((byte)PacketKind.Split); writer.Put(sequence); writer.Put(squad); PutVector(writer, target); }
         public static void WriteCancelEvacuation(NetDataWriter writer, ulong sequence)
         { writer.Reset(); writer.Put((byte)PacketKind.CancelEvacuation); writer.Put(sequence); }
         public static void WriteAcknowledgeJourney(NetDataWriter writer,ulong sequence)
@@ -319,6 +322,12 @@ namespace ElementalLegion.Shared.Net
                 byte anchor=reader.GetByte();if(anchor<1||anchor>4)return false;
                 command=SimCommand.Focus(sequence,anchor);return true;
             }
+            if(kind==PacketKind.Split&&reader.AvailableBytes==9)
+            {
+                byte squad=reader.GetByte();Vector2 target=GetVector(reader);
+                if(squad<1||squad>4||!InWorld(target,rules.MapSize))return false;
+                command=SimCommand.Split(sequence,squad,target);return true;
+            }
             if(kind==PacketKind.Recall&&reader.AvailableBytes==1)
             {
                 byte squad=reader.GetByte();if(squad<1||squad>3)return false;
@@ -452,7 +461,7 @@ namespace ElementalLegion.Shared.Net
                 writer.Put(Quantize(relative.X, mapSize)); writer.Put(Quantize(relative.Y, mapSize));
                 writer.Put((byte)((unit.Garrison ? 1 : 0) | (unit.Converted ? 2 : 0) | (unit.Ghost ? 4 : 0) |
                     (unit.IsReinforcing ? ReinforcingUnitFlag : 0) | (unit.IsSquadTransfer ? SquadTransferUnitFlag : 0) |
-                    (unit.QuantumCasting ? QuantumCastingUnitFlag : 0)));
+                    (unit.QuantumCasting ? QuantumCastingUnitFlag : 0) | (unit.Captain ? CaptainUnitFlag : 0) | (unit.Dormant ? DormantUnitFlag : 0)));
                 writer.Put(unit.Health);writer.Put(unit.Shield);writer.Put(unit.StatusMask);
                 writer.Put(unit.SquadId);writer.Put(unit.MovementRevision);
             }
@@ -483,13 +492,17 @@ namespace ElementalLegion.Shared.Net
                     bool reinforcing = (flags & ReinforcingUnitFlag) != 0;
                     bool squadTransfer = (flags & SquadTransferUnitFlag) != 0;
                     bool casting = (flags & QuantumCastingUnitFlag) != 0;
+                    bool captain = (flags & CaptainUnitFlag) != 0, dormant = (flags & DormantUnitFlag) != 0;
+                    // 대장은 합류한 소유 원소만, 전향 가능은 소유자 없는 원소만 될 수 있다. 대장 체력은 배율만큼 크다.
+                    float maxHealth = element < rules.Elements.Count ? rules.Elements[element].Hp * (captain ? rules.CaptainHealthMultiplier : 1) : 0;
                     float tolerance = rules.MapSize / short.MaxValue;
                     if (id <= 0 || owner < -1 || owner == 0 || owner == -1 && ((flags & 13) != 0 || squad != 0) ||
                         owner > 0 && (squad > 4 || !reinforcing && (squad < 1 || ((flags & 1) != 0) != (squad == 4))) ||
                         squadTransfer && (!reinforcing || owner != player || squad != 0) ||
                         casting && (owner <= 0 || reinforcing || squad < 1 || squad > 3) ||
-                        element >= rules.Elements.Count || flags > 63 ||!Finite(health)||health<=0||health>rules.Elements[element].Hp||!Finite(shield)||shield<0||status>1023||point.X < -tolerance || point.Y < -tolerance || point.X > rules.MapSize + tolerance || point.Y > rules.MapSize + tolerance) return false;
-                    if (pass == 1) target[start + offset] = new NetworkUnit(id, owner, element, Vector2.Clamp(point, Vector2.Zero, new Vector2(rules.MapSize)), (flags&1)!=0,health,shield,(flags&2)!=0,status,(flags&4)!=0,squad,reinforcing,movement,squadTransfer,casting);
+                        captain && (owner <= 0 || reinforcing || squad < 1 || squad > 4 || dormant) || dormant && owner != -1 ||
+                        element >= rules.Elements.Count ||!Finite(health)||health<=0||health>maxHealth||!Finite(shield)||shield<0||status>2047||point.X < -tolerance || point.Y < -tolerance || point.X > rules.MapSize + tolerance || point.Y > rules.MapSize + tolerance) return false;
+                    if (pass == 1) target[start + offset] = new NetworkUnit(id, owner, element, Vector2.Clamp(point, Vector2.Zero, new Vector2(rules.MapSize)), (flags&1)!=0,health,shield,(flags&2)!=0,status,(flags&4)!=0,squad,reinforcing,movement,squadTransfer,casting,captain,dormant);
                 }
             }
             return true;

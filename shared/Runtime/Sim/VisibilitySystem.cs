@@ -85,6 +85,8 @@ namespace ElementalLegion.Shared.Sim
                 view.Direction = player.Direction; view.AppliedSequence = player.AppliedSequence;
                 view.FocusAnchor = player.FocusAnchor;
                 view.MoveSpeedRank = player.MoveSpeedRank;
+                view.Roster = player.Roster; view.SplitUnlocked = player.SplitUnlocked; view.SplitArmed = player.SplitArmed;
+                view.SplitReadyTick = player.SplitReadyTick;
                 view.RecallSquad = player.RecallSquad; view.RecallEndTick = player.RecallEndTick;
                 view.RecallReadyTick = player.RecallReadyTick; view.RecallArrivalSlots = player.RecallArrivalSlots;
                 view.Evacuation = new EvacuationView(player.RaidWarningEndTick, player.SiegeEndTick,
@@ -184,7 +186,7 @@ namespace ElementalLegion.Shared.Sim
                 ulong audience = unit.VisibleTo | ownerMask;
                 if (audience == 0) continue;
                 world.PreviousObservedUnits.Add(unit.Id, audience);
-                float maxHealth = world.Rules.Elements[unit.Element].Hp;
+                float maxHealth = unit.MaxHealth;
                 ushort statusMask = UnitView.ReadStatusMask(unit, time);
                 // 시전 여부만 공개한다. 종료 틱·목적지·귀환 슬롯은 소유자 상태에만 있다.
                 bool casting = owner != null && owner.RecallSquad != 0 && unit.SquadId == owner.RecallSquad && !unit.IsReinforcing;
@@ -244,12 +246,15 @@ namespace ElementalLegion.Shared.Sim
                 ulong sourcePrevious = item.HasSourcePosition && sourceAudience != activeSlots
                     ? PreviousAudience(world, item.SourceId, item.SourceKind) : 0;
                 ulong targetPrevious = targetAudience != activeSlots ? PreviousAudience(world, item.TargetId, item.TargetKind) : 0;
-                bool command = item.Kind == SimEventKind.CommandRejected || item.Kind == SimEventKind.CommandApplied;
+                // 분열 해금은 본인에게만 알린다.
+                bool command = item.Kind == SimEventKind.CommandRejected || item.Kind == SimEventKind.CommandApplied || item.Kind == SimEventKind.SplitUnlocked;
                 // 소유자는 자기 상태로 같은 연출을 그리므로 양자 출발·도착 사건은 다른 관측자에게만 보낸다.
                 bool quantum = item.Kind == SimEventKind.QuantumDeparted || item.Kind == SimEventKind.QuantumArrived;
-                bool ownDelivery = command || item.Kind == SimEventKind.CorePickedUp || item.Kind == SimEventKind.Trained;
+                // 대장 사망·분열 발동은 본인에게 시야와 무관하게 알리고, 다른 관측자는 시야 안일 때만 본다.
+                bool ownDelivery = command || item.Kind == SimEventKind.CorePickedUp || item.Kind == SimEventKind.Trained ||
+                    item.Kind == SimEventKind.CaptainFallen || item.Kind == SimEventKind.SplitDash;
                 bool identifiesOwner = item.Kind == SimEventKind.Converted || item.Kind == SimEventKind.Rescued || item.Kind == SimEventKind.Trained;
-                bool victimElement = identifiesOwner || item.Kind == SimEventKind.Death;
+                bool victimElement = identifiesOwner || item.Kind == SimEventKind.Death || item.Kind == SimEventKind.Neutralized;
                 bool commonPosition = commonCamera.HasValue && commonCamera.Value.Contains(item.Position);
                 bool commonOrigin = item.HasSourcePosition && commonCamera.HasValue && commonCamera.Value.Contains(item.SourcePosition);
                 bool samePosition = item.SourcePosition == item.Position;

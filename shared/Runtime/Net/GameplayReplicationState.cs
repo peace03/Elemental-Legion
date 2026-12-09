@@ -114,7 +114,8 @@ namespace ElementalLegion.Shared.Net
                     continue;
                 }
                 bool alert=data.Kind==SimEventKind.BaseUnderAttack;
-                bool command=data.Kind==SimEventKind.CommandRejected||data.Kind==SimEventKind.CommandApplied;
+                // 분열 해금은 명령 결과처럼 본인에게만 보낸다(본진이 보이는 다른 관측자에게 새지 않게).
+                bool command=data.Kind==SimEventKind.CommandRejected||data.Kind==SimEventKind.CommandApplied||data.Kind==SimEventKind.SplitUnlocked;
                 bool personal=command||alert;
                 if (personal ? data.OwnerId != view.PlayerId : !view.CanSeePoint(data.Position))
                 {

@@ -34,8 +34,9 @@ public sealed class CombatTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "water", 50), Unit(2, "earth", 52, 49), Unit(2, "earth", 52, 51)), 1);
         world.Step();
-        Assert.True(Find(world, 2).Health < 160);
-        Assert.Equal(160, Find(world, 3).Health);
+        // 같은 거리면 ID가 작은 쪽(여기서는 대장)을 친다.
+        Assert.True(Find(world, 2).Health < Find(world, 2).MaxHealth);
+        Assert.Equal(Find(world, 3).MaxHealth, Find(world, 3).Health);
     }
 
     [Theory]
@@ -45,8 +46,11 @@ public sealed class CombatTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, element, 50), Unit(2, "earth", 52), Unit(2, "earth", 54)), 1);
         world.Step();
-        Assert.Equal(160 - primary, Find(world, 2).Health, 3);
-        Assert.Equal(160 - secondary, Find(world, 3).Health, 3);
+        var rules = GameRulesTests.Rules();
+        float armor = rules.ArmorMultiplier(rules.ElementIndex(element), rules.ElementIndex("earth"));
+        // 2번은 상대 분대 대장이라 최대 체력이 배율만큼 크다. 피해는 상성 뒤 방어·관통 배율을 곱한다.
+        Assert.Equal(Find(world, 2).MaxHealth - primary * armor, Find(world, 2).Health, 3);
+        Assert.Equal(Find(world, 3).MaxHealth - secondary * armor, Find(world, 3).Health, 3);
     }
 
     [Fact]
@@ -54,11 +58,11 @@ public sealed class CombatTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "light", 50), Unit(2, "earth", 52), Unit(2, "earth", 54), Unit(2, "earth", 56), Unit(2, "earth", 58), Unit(2, "earth", 54, 52)), 1);
         world.Step();
-        Assert.Equal(145, Find(world, 2).Health);
-        Assert.Equal(145, Find(world, 3).Health);
-        Assert.Equal(145, Find(world, 4).Health);
-        Assert.Equal(160, Find(world, 5).Health);
-        Assert.Equal(160, Find(world, 6).Health);
+        var rules = GameRulesTests.Rules();
+        float hit = rules.Elements[rules.ElementIndex("light")].Attack * rules.ArmorMultiplier(rules.ElementIndex("light"), rules.ElementIndex("earth"));
+        for (int id = 2; id <= 4; id++) Assert.Equal(Find(world, id).MaxHealth - hit, Find(world, id).Health, 3);
+        Assert.Equal(Find(world, 5).MaxHealth, Find(world, 5).Health);
+        Assert.Equal(Find(world, 6).MaxHealth, Find(world, 6).Health);
     }
 
     [Fact]
@@ -68,7 +72,8 @@ public sealed class CombatTests
         world.Step();
         float health = Find(world, 2).Health;
         world.Step();
-        Assert.Equal(health - 2f * 0.05f * 0.8f, Find(world, 2).Health, 3);
+        var rules = GameRulesTests.Rules();
+        Assert.Equal(health - 2f * 0.05f * 0.8f * rules.ArmorMultiplier(rules.ElementIndex("fire"), rules.ElementIndex("earth")), Find(world, 2).Health, 3);
     }
 
     [Fact]
@@ -90,7 +95,10 @@ public sealed class CombatTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "dark_matter", 50, hp: 50), Unit(2, "earth", 51, hp: 1, converted: true)), 1);
         world.Step();
-        Assert.Equal(50.2f, Find(world, 1).Health, 3);
+        // 두 유닛 모두 분대 대장이라 시작 체력이 배율만큼 커진다(50→100, 1→2). 흡혈은 실제로 깎인 2의 20%다.
+        var rules = GameRulesTests.Rules();
+        float multiplier = rules.CaptainHealthMultiplier;
+        Assert.Equal(50 * multiplier + 0.2f * multiplier, Find(world, 1).Health, 3);
     }
 
     [Fact]
@@ -98,10 +106,12 @@ public sealed class CombatTests
     {
         var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "magnetism", 50), Unit(1, "magnetism", 50, 51), Unit(2, "water", 54)), 1);
         world.Step();
-        Assert.Equal(150, Find(world, 1).Health);
-        Assert.Equal(11, Find(world, 1).Shield);
+        Assert.Equal(Find(world, 1).MaxHealth, Find(world, 1).Health);
+        var rules = GameRulesTests.Rules();
+        float shield = 20 - 9 * rules.ArmorMultiplier(rules.ElementIndex("water"), rules.ElementIndex("magnetism"));
+        Assert.Equal(shield, Find(world, 1).Shield, 3);
         world.Step();
-        Assert.Equal(11, Find(world, 1).Shield);
+        Assert.Equal(shield, Find(world, 1).Shield, 3);
         Assert.Equal(20, Find(world, 2).Shield);
     }
 
@@ -127,22 +137,24 @@ public sealed class CombatTests
     [Fact]
     public void AuraBonusesAreRemovedAfterSourceDiesOrChangesOwner()
     {
-        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "crystal", 50, hp: 1), Unit(1, "wind", 50, 51), Unit(2, "water", 54)), 1);
+        // 오라 원천이 대장이면 대장 사망으로 분대 전체가 전향 가능이 되므로, 사거리 밖에 별도 대장을 먼저 둔다.
+        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "earth", 44, 45), Unit(1, "crystal", 50, hp: 1), Unit(1, "wind", 50, 51), Unit(2, "water", 54)), 1);
         world.Step();
-        Assert.Equal(1.1f, Find(world, 2).AttackSpeedMultiplier, 3);
+        Assert.Equal(1.1f, Find(world, 3).AttackSpeedMultiplier, 3);
         world.Step();
-        Assert.Equal(1, Find(world, 2).AttackSpeedMultiplier);
-        world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "smoke", 50, hp: 1), Unit(2, "water", 53)), 1);
+        Assert.Equal(1, Find(world, 3).AttackSpeedMultiplier);
+        world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "earth", 44, 45), Unit(1, "smoke", 50, hp: 1), Unit(2, "water", 53)), 1);
         world.Step(); world.Step();
-        Assert.Equal(1, Find(world, 2, 2).RangeMultiplier);
+        Assert.Equal(1, Find(world, 3, 2).RangeMultiplier);
     }
 
     [Fact]
     public void LifeHealsItselfAndCapsAtMaxHealth()
     {
-        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "life", 50, hp: 65)), 1);
+        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "life", 50, hp: 78)), 1);
         world.Step();
-        Assert.Equal(70, Find(world, 1).Health);
+        // 유일한 원소라 대장이다. 시작 체력 78은 배율로 156이 되고, 치유 10은 최대 체력에서 멈춘다.
+        Assert.Equal(Find(world, 1).MaxHealth, Find(world, 1).Health);
     }
 
     [Fact]

@@ -13,13 +13,13 @@ namespace ElementalLegion.Client.Input
             Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow,
             Key.LeftArrow, Key.RightArrow, Key.G, Key.Escape, Key.Tab,
             Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-            Key.Q, Key.E
+            Key.Q, Key.E, Key.F
         };
         private readonly Key[] keys = (Key[])Defaults.Clone();
         public const int Rally = 8, Menu = 9, Dashboard = 10;
         public const int Squad1 = 11, Squad2 = 12, Squad3 = 13, Squad4 = 14,
             AllField = 15, BaseFocus = 16, Recall = 17, Evacuation = 18;
-        public const int Training = 19, Construction = 20, Count = 21;
+        public const int Training = 19, Construction = 20, Split = 21, Count = 22;
         internal int Revision { get; private set; }
 
         public Key this[int slot] => keys[slot];
@@ -54,7 +54,7 @@ namespace ElementalLegion.Client.Input
         public bool Restore(string serialized)
         {
             string[] values = serialized?.Split(',');
-            if (values == null || (values.Length != Count && values.Length != Training && values.Length != Evacuation &&
+            if (values == null || (values.Length != Count && values.Length != Split && values.Length != Training && values.Length != Evacuation &&
                 values.Length != Dashboard && values.Length != Squad1)) return false;
             var restored = new Key[Count];
             for (int index = 0; index < values.Length; index++)

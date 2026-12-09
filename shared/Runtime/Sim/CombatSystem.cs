@@ -17,7 +17,7 @@ namespace ElementalLegion.Shared.Sim
             foreach (PlayerState player in world.Players) foreach (SquadState squad in player.Squads) squad.ElementMask = 0;
             foreach (UnitState unit in world.Units)
             {
-                unit.Haste = 0; unit.SmokeDebuff = 0; unit.SteamDebuff = 0; unit.SandDebuff = 0; unit.SmokeOwners = unit.SmokeOwners2 = unit.SmokeOwners3 = 0;
+                unit.Haste = 0; unit.SmokeDebuff = 0; unit.SteamDebuff = 0; unit.SandDebuff = 0; unit.SmokeOwners = unit.SmokeOwners2 = unit.SmokeOwners3 = unit.SmokeOwners4 = 0;
                 if (unit.OwnerId < 0 || unit.Health <= 0) continue;
                 PlayerState owner = world.PlayerById[unit.OwnerId];
                 unit.Protected = owner.ProtectionEndTick > world.Tick;
@@ -25,7 +25,7 @@ namespace ElementalLegion.Shared.Sim
             }
             foreach (UnitState source in world.Units)
             {
-                if (source.Health <= 0) continue;
+                if (source.Health <= 0 || source.Dormant) continue;
                 ElementDefinition definition = world.Rules.Elements[source.Element];
                 bool shieldPulse = false;
                 if (definition.Effect == EffectKind.ShieldAura)
@@ -60,7 +60,8 @@ namespace ElementalLegion.Shared.Sim
                 if (ownerBit == 0) continue;
                 if (source.SquadId == 1) target.SmokeOwners |= ownerBit;
                 else if (source.SquadId == 2) target.SmokeOwners2 |= ownerBit;
-                else target.SmokeOwners3 |= ownerBit;
+                else if (source.SquadId == 3) target.SmokeOwners3 |= ownerBit;
+                else target.SmokeOwners4 |= ownerBit;
             }
         }
 
@@ -86,7 +87,7 @@ namespace ElementalLegion.Shared.Sim
             foreach (UnitState unit in world.Units)
             {
                 unit.BuildingTarget = null;
-                if (unit.Health <= 0 || RecallSystem.IsCasting(world, unit))
+                if (unit.Health <= 0 || unit.Dormant || RecallSystem.IsCasting(world, unit))
                 {
                     unit.Target = null;
                     continue;
@@ -94,10 +95,14 @@ namespace ElementalLegion.Shared.Sim
                 ElementDefinition definition = world.Rules.Elements[unit.Element];
                 float range = definition.Range * unit.RangeMultiplier;
                 bool playerUnit = unit.OwnerId >= 0;
+                bool heal = HealsAllies(unit, definition);
+                // 사거리 안에 적 대장이 있으면 대장을 먼저 친다. 회복 원소는 아군을 고르므로 제외한다.
+                UnitState captain = heal ? null : world.Grid.FindNearest(unit, range, 0, false, captainOnly: true);
                 if (!playerUnit && unit.EcologyNeutral)
                 {
                     if (unit.NeutralReturning) continue;
-                    if (unit.Target == null)
+                    if (captain != null) unit.Target = captain;
+                    else if (unit.Target == null)
                         unit.Target = world.Grid.FindNearest(unit, world.Rules.NeutralAggroRadius, 0, false, neutralLeash);
                     else if (!MovementSystem.RetainNeutralTarget(unit, neutralLeash * neutralLeash))
                     {
@@ -106,10 +111,10 @@ namespace ElementalLegion.Shared.Sim
                     }
                     continue;
                 }
-                bool heal = HealsAllies(unit, definition);
-                float leash = !unit.Garrison && playerUnit && world.PlayerById[unit.OwnerId].GhostEndTick == 0 &&
-                    !heal ? world.Rules.LeashDistance : 0;
-                unit.Target = world.Grid.FindNearest(unit, range, leash, heal);
+                bool engaging = unit.EngageEndTick > world.Tick;
+                float leash = playerUnit && world.PlayerById[unit.OwnerId].GhostEndTick == 0 && !heal && !unit.Captain
+                    ? engaging ? world.Rules.SplitEngageLeash : world.Rules.LeashDistance : 0;
+                unit.Target = captain ?? world.Grid.FindNearest(unit, range, leash, heal);
                 if (unit.Target == null && playerUnit && !heal)
                     unit.BuildingTarget = SiegeSystem.FindTarget(world, unit, range, leash);
             }
@@ -126,7 +131,7 @@ namespace ElementalLegion.Shared.Sim
             }
             foreach (UnitState source in world.Units)
             {
-                if (source.Health <= 0) continue;
+                if (source.Health <= 0 || source.Dormant) continue;
                 ElementDefinition definition = world.Rules.Elements[source.Element];
                 source.AttackRemaining -= world.Rules.DeltaTime * source.SpeedMultiplier;
                 if (RecallSystem.IsCasting(world, source))
@@ -138,8 +143,8 @@ namespace ElementalLegion.Shared.Sim
                 float range = definition.Range * source.RangeMultiplier;
                 bool heal = HealsAllies(source, definition);
                 bool valid = target != null && target.Health > 0 && Vector2.DistanceSquared(source.Position, target.Position) <= range * range;
-                if (heal) valid &= target != null && target.OwnerId == source.OwnerId && target.Health < world.Rules.Elements[target.Element].Hp;
-                else valid &= target != null && target.OwnerId != source.OwnerId;
+                if (heal) valid &= target != null && target.OwnerId == source.OwnerId && target.Health < target.MaxHealth;
+                else valid &= target != null && target.OwnerId != source.OwnerId && !target.Dormant;
                 if (!valid)
                 {
                     BuildingState building = source.BuildingTarget;
@@ -155,7 +160,7 @@ namespace ElementalLegion.Shared.Sim
                 if (source.AttackRemaining > 0) continue;
                 if (heal)
                 {
-                    float before=target.Health;target.Health=Math.Min(world.Rules.Elements[target.Element].Hp,target.Health+definition.Heal);
+                    float before=target.Health;target.Health=Math.Min(target.MaxHealth,target.Health+definition.Heal);
                     if(target.Health>before)world.Events.Add(new SimEvent(SimEventKind.Healed,source.OwnerId,source.Id,target.Id,target.Position,target.Health-before,
                         element:source.Element,sourcePosition:source.Position,hasSourcePosition:true,entityId:target.Id));
                 }
@@ -188,7 +193,7 @@ namespace ElementalLegion.Shared.Sim
                 case EffectKind.Burn: ApplyStatus(world, target, StatusKind.Burn, source, definition.Duration, dps: definition.DamagePerSecond * attackMultiplier); break;
                 case EffectKind.Radiation: ApplyStatus(world, target, StatusKind.Radiation, source, definition.Duration, dps: definition.DamagePerSecond * attackMultiplier); break;
                 case EffectKind.Lifesteal:
-                    float before=source.Health;source.Health=Math.Min(definition.Hp,source.Health+actual*definition.Ratio);
+                    float before=source.Health;source.Health=Math.Min(source.MaxHealth,source.Health+actual*definition.Ratio);
                     if(source.Health>before)world.Events.Add(new SimEvent(SimEventKind.Healed,source.OwnerId,source.Id,source.Id,source.Position,source.Health-before,
                         element:source.Element,sourcePosition:source.Position,hasSourcePosition:true,entityId:source.Id));
                     break;
@@ -261,10 +266,10 @@ namespace ElementalLegion.Shared.Sim
 
         internal static float Damage(WorldState world, UnitState target, float amount, int owner, int source, int element, bool tower = false, bool impact = true, byte? sourceSquad = null)
         {
-            if (target.Health <= 0 || amount <= 0) return 0;
+            if (target.Health <= 0 || amount <= 0 || target.Dormant) return 0;
             if (owner >= 0 && SiegeSystem.IsProtected(world, target.OwnerId)) return 0;
             SiegeSystem.BreakProtection(world, owner, target.OwnerId);
-            amount *= world.Rules.Matchup(element, target.Element);
+            amount *= world.Rules.Matchup(element, target.Element) * world.Rules.ArmorMultiplier(element, target.Element, tower);
             float absorbed = Math.Min(target.Shield, amount);
             target.Shield -= absorbed; amount -= absorbed;
             float actual = Math.Min(target.Health, amount);

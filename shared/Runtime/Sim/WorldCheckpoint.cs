@@ -86,7 +86,8 @@ namespace ElementalLegion.Shared.Sim
                     EvacuationUsed = player.EvacuationUsed, MoveSpeedRank = player.MoveSpeedRank,
                     FocusAnchor = player.FocusAnchor, Squads = CaptureSquads(player),
                     RecallSquad = player.RecallSquad, RecallEndTick = player.RecallEndTick, RecallReadyTick = player.RecallReadyTick,
-                    RecallSequence = player.RecallSequence, RecallArrivalSlots = CopyRecallSlots(player)
+                    RecallSequence = player.RecallSequence, RecallArrivalSlots = CopyRecallSlots(player),
+                    Roster = player.Roster, SplitUnlocked = player.SplitUnlocked, SplitArmed = player.SplitArmed, SplitReadyTick = player.SplitReadyTick
                 };
             }
             for (int index = 0; index < snapshot.Units.Length; index++)
@@ -119,7 +120,10 @@ namespace ElementalLegion.Shared.Sim
                     KillerTower = unit.KillerTower, KillerSquad = unit.KillerSquad,
                     SquadId = unit.SquadId, DestinationSquadId = unit.DestinationSquadId, IsReinforcing = unit.IsReinforcing, MovementRevision = unit.MovementRevision,
                     IsSquadTransfer = unit.IsSquadTransfer,
-                    LastHitSquads = (byte[])unit.LastHitSquads.Clone()
+                    LastHitSquads = (byte[])unit.LastHitSquads.Clone(),
+                    Captain = unit.Captain, Dormant = unit.Dormant, DormantEndTick = unit.DormantEndTick,
+                    DormantFrom = unit.Dormant ? unit.DormantFrom : (int?)null, FromForge = unit.FromForge,
+                    DashEndTick = unit.DashEndTick, EngageEndTick = unit.EngageEndTick, DashDirection = unit.DashDirection, EngageAnchor = unit.EngageAnchor
                 };
             }
             for (int index = 0; index < snapshot.Buildings.Length; index++)
@@ -223,7 +227,7 @@ namespace ElementalLegion.Shared.Sim
                 Check(saved.Id > previous && saved.Id < NextAreaId && saved.Reaction >= 0 && saved.Reaction < rules.Reactions.Count &&
                     world.PlayerById.ContainsKey(saved.Owner) && saved.Source > 0 && saved.Source < NextId &&
                     saved.Target > 0 && saved.Target < NextId && Element(rules, saved.Element) && Inside(rules, saved.Position) &&
-                    Finite(saved.Expires) && saved.Expires > world.Time - rules.DeltaTime && saved.SourceSquad >= 1 && saved.SourceSquad <= 3, "반응 영역");
+                    Finite(saved.Expires) && saved.Expires > world.Time - rules.DeltaTime && saved.SourceSquad >= 1 && saved.SourceSquad <= 4, "반응 영역");
                 ReactionDefinition reaction = rules.Reactions[saved.Reaction];
                 Check(reaction.Kind == ReactionKind.Steam || reaction.Kind == ReactionKind.Sandstorm, "영역 반응 종류");
                 world.Areas.Add(new AreaState
@@ -283,8 +287,12 @@ namespace ElementalLegion.Shared.Sim
                     EvacuationEndTick = saved.EvacuationEndTick, EvacuationSequence = saved.EvacuationSequence,
                     EvacuationUsed = saved.EvacuationUsed,
                     MoveSpeedRank = saved.MoveSpeedRank,
+                    Roster = saved.Roster | 1UL << saved.MainElement,
+                    SplitUnlocked = saved.SplitUnlocked, SplitArmed = saved.SplitArmed, SplitReadyTick = saved.SplitReadyTick,
                     PopulationCap = rules.PopulationCap(saved.BaseLevel), Vision = new VisionGrid(rules.MapSize, rules.CellSize)
                 };
+                Check((saved.Roster >> rules.Elements.Count) == 0 && (!saved.SplitArmed || saved.SplitUnlocked) &&
+                    saved.SplitReadyTick >= 0 && saved.SplitReadyTick <= Tick + rules.SplitCooldownTicks, "양성 목록·분열 상태");
                 Check(saved.MoveSpeedRank == 0 || saved.MoveSpeedRank <= GameRules.MaxFacilityUpgradeRank &&
                     GameRules.FacilityUpgradeRequiredLevel(saved.MoveSpeedRank) <= saved.BaseLevel, "공용 이동속도 단계");
                 RestoreSquads(world, player, saved);
@@ -447,7 +455,15 @@ namespace ElementalLegion.Shared.Sim
                     (saved.Owner == -1 && !saved.Garrison || world.PlayerById.ContainsKey(saved.Owner)) &&
                     ValidTrainingAttackBonus(saved.TrainingAttackBonus) && (saved.Owner >= 0 || saved.TrainingAttackBonus == 0) &&
                     Inside(rules, saved.Position) && Finite(saved.Home.X) && Finite(saved.Home.Y) &&
-                    saved.Health > 0 && saved.Health <= rules.Elements[saved.Element].Hp &&
+                    saved.Health > 0 && saved.Health <= rules.Elements[saved.Element].Hp * (saved.Captain ? rules.CaptainHealthMultiplier : 1) &&
+                    (!saved.Captain || saved.Owner >= 0 && !saved.IsReinforcing && saved.SquadId >= 1 && saved.SquadId <= 4 && !saved.Dormant) &&
+                    (saved.Dormant ? saved.Owner == -1 && saved.DormantFrom >= 0 && saved.DormantEndTick > Tick && saved.DormantEndTick <= Tick + rules.DormantTicks
+                        : saved.DormantEndTick == 0 && saved.DormantFrom == null) &&
+                    saved.DashEndTick >= 0 && saved.EngageEndTick >= saved.DashEndTick &&
+                    saved.EngageEndTick <= Tick + rules.SplitDashTicks + rules.SplitEngageTicks &&
+                    (saved.EngageEndTick == 0 || saved.Owner >= 0 && !saved.Captain) &&
+                    Finite(saved.DashDirection.X) && Finite(saved.DashDirection.Y) && saved.DashDirection.LengthSquared() <= 1.001f &&
+                    (saved.EngageEndTick == 0 || Inside(rules, saved.EngageAnchor)) &&
                     Finite(saved.Shield) && saved.Shield >= 0 && Finite(saved.RangeMultiplier) && saved.RangeMultiplier >= 0 &&
                     Finite(saved.SpeedMultiplier) && saved.SpeedMultiplier >= 0 && Finite(saved.Haste) && saved.Haste >= 0 &&
                     Debuff(saved.SmokeDebuff) && Debuff(saved.SteamDebuff) && Debuff(saved.SandDebuff) &&
@@ -468,7 +484,11 @@ namespace ElementalLegion.Shared.Sim
                     DetourSide = saved.Detour < 0 ? 0 : saved.DetourSide, KillerOwner = saved.KillerOwner, KillerSource = saved.KillerSource,
                     KillerElement = saved.KillerElement, KillerTower = saved.KillerTower, KillerSquad = saved.KillerSquad, FreeOrigin = saved.FreeOrigin, RescuedOnce = saved.RescuedOnce,
                     SquadId = saved.SquadId, DestinationSquadId = saved.DestinationSquadId, IsReinforcing = saved.IsReinforcing, MovementRevision = saved.MovementRevision,
-                    IsSquadTransfer = saved.IsSquadTransfer
+                    IsSquadTransfer = saved.IsSquadTransfer,
+                    MaxHealth = rules.Elements[saved.Element].Hp * (saved.Captain ? rules.CaptainHealthMultiplier : 1),
+                    Captain = saved.Captain, Dormant = saved.Dormant, DormantEndTick = saved.DormantEndTick, DormantFrom = saved.DormantFrom ?? -1,
+                    FromForge = saved.FromForge, DashEndTick = saved.DashEndTick, EngageEndTick = saved.EngageEndTick,
+                    DashDirection = saved.DashDirection, EngageAnchor = saved.EngageAnchor
                 };
                 Check(saved.Statuses != null && saved.Statuses.Length == unit.Statuses.Length &&
                     saved.LastHitTimes != null && saved.LastHitTimes.Length == unit.LastHitTimes.Length &&
@@ -484,7 +504,7 @@ namespace ElementalLegion.Shared.Sim
                     Check(Finite(status.Expires) && status.Expires >= 0 && Finite(status.Amount) && Finite(status.Dps) && status.Dps >= 0 &&
                         status.Owner >= -1 && status.LegionOwner >= -1 && status.SourceSquad <= 4 &&
                         (status.Expires <= world.Time || status.LegionOwner == -1 ||
-                            status.SourceSquad >= 1 && status.SourceSquad <= 3 && status.LegionOwner == status.Owner) && status.Source >= 0 && status.Source < NextId &&
+                            status.SourceSquad >= 1 && status.SourceSquad <= 4 && status.LegionOwner == status.Owner) && status.Source >= 0 && status.Source < NextId &&
                         Element(rules, status.Element), "상태 이상");
                     unit.Statuses[index] = new TimedStatus
                     {
@@ -496,7 +516,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     double hit = saved.LastHitTimes[index];
                     Check((double.IsNegativeInfinity(hit) || Finite(hit) && hit >= 0 && hit <= world.Time) &&
-                        saved.LastHitOwners[index] >= -1 && saved.LastHitSquads[index] <= 3 &&
+                        saved.LastHitOwners[index] >= -1 && saved.LastHitSquads[index] <= 4 &&
                         (saved.LastHitOwners[index] < 0 ? saved.LastHitSquads[index] == 0 : saved.LastHitSquads[index] >= 1), "공격 귀속");
                     unit.LastHitTimes[index] = hit;
                     unit.LastHitOwners[index] = saved.LastHitOwners[index];
@@ -522,9 +542,25 @@ namespace ElementalLegion.Shared.Sim
                     unit.NeutralReturning = true;
             }
             foreach (PlayerState player in world.Players)
-            {
                 Check(player.Population + player.TrainingCount <= player.PopulationCap, "예약 인구");
-                Check(TrainingSystem.GarrisonSlotsUsed(world, player) <= rules.GarrisonCap(player.BaseLevel), "수비대 예약 인구");
+            RestoreCaptains(world);
+        }
+
+        /// <summary>
+        /// 저장된 대장 참조가 실제 대장 원소와 일치하는지 확인한다. 대장 정보가 없는 이전 저장은 각 분대의 첫 원소를 대장으로 세운다.
+        /// </summary>
+        private static void RestoreCaptains(WorldState world)
+        {
+            // 분대 참조와 어긋난 대장 표시는 일반 원소로 되돌린다. 체력 비율은 유지하므로 저장을 고쳐 얻는 이득이 없다.
+            foreach (UnitState unit in world.Units)
+                if (unit.Captain && world.PlayerById[unit.OwnerId].Squads[unit.SquadId - 1].CaptainId != unit.Id)
+                    CaptainSystem.SetCaptainHealth(world, unit, false);
+            foreach (PlayerState player in world.Players)
+            {
+                foreach (SquadState squad in player.Squads)
+                    if (squad.CaptainId != 0 && CaptainSystem.Captain(world, player, squad) == null) squad.CaptainId = 0;
+                foreach (UnitState unit in world.Units) if (unit.OwnerId == player.Id) player.Roster |= 1UL << unit.Element;
+                CaptainSystem.InitializeCaptains(world, player);
             }
         }
 
@@ -557,10 +593,7 @@ namespace ElementalLegion.Shared.Sim
                 previous = item.Id;
             }
             foreach (PlayerState player in world.Players)
-            {
                 Check(player.Population + player.ReservedPopulation <= player.PopulationCap, "후보 예약 인구");
-                Check(TrainingSystem.GarrisonSlotsUsed(world, player) <= world.Rules.GarrisonCap(player.BaseLevel), "후보 수비대 예약");
-            }
         }
 
         internal static void Check(bool valid, string field)
@@ -662,7 +695,8 @@ namespace ElementalLegion.Shared.Sim
                 result[i] = new SquadData { Id = squad.Id, Position = squad.Position, Direction = squad.Direction, Heading = squad.Heading,
                     Destination = squad.Destination, Order = squad.Order, AppliedSequence = squad.AppliedSequence,
                     ElementMask = squad.ElementMask, MovementRevision = squad.MovementRevision, FormationDirty = squad.FormationDirty,
-                    FollowFormation = squad.FollowFormation, Waypoints = squad.Waypoints.Count == 0 ? null : squad.Waypoints.ToArray() };
+                    FollowFormation = squad.FollowFormation, Waypoints = squad.Waypoints.Count == 0 ? null : squad.Waypoints.ToArray(),
+                    CaptainId = squad.CaptainId, PeakMembers = squad.PeakMembers };
             }
             return result;
         }
@@ -693,6 +727,9 @@ namespace ElementalLegion.Shared.Sim
                 squad.Order = data.Order; squad.AppliedSequence = data.AppliedSequence; squad.ElementMask = data.ElementMask;
                 squad.MovementRevision = data.MovementRevision; squad.FormationDirty = data.FormationDirty;
                 squad.FollowFormation = data.FollowFormation;
+                Check(data.CaptainId >= 0 && data.CaptainId < world.NextId && data.PeakMembers >= 0 && data.PeakMembers <= world.Rules.MaxPopulation &&
+                    (data.CaptainId == 0) == (data.PeakMembers == 0), "분대 대장");
+                squad.CaptainId = data.CaptainId; squad.PeakMembers = data.PeakMembers;
             }
             Check(saved.LegionPosition == player.LegionPosition && saved.Heading == player.Heading, "1번 분대 별칭");
         }
@@ -709,6 +746,8 @@ namespace ElementalLegion.Shared.Sim
             // 스키마 6 안에서 추가한 필드다. 경유점이 없으면 기록하지 않고, 없는 저장은 빈 경로로 읽는다.
             [JsonProperty(Required = Required.DisallowNull, NullValueHandling = NullValueHandling.Ignore)]
             public Vector2[] Waypoints;
+            // 대장 개편에서 추가한 필드다. 없는 저장은 복원 뒤 각 분대의 첫 원소를 대장으로 세운다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public int CaptainId, PeakMembers;
         }
 
         [JsonObject(ItemRequired = Required.Always)]
@@ -746,6 +785,10 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool EvacuationUsed;
             // 스키마 6에서 추가한 공용 이동속도 단계다. 0이면 기록하지 않아 스키마 5 이관 결과와 같은 모양을 유지한다.
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public byte MoveSpeedRank;
+            // 대장 개편에서 추가한 양성 목록과 분열 상태다. 없는 저장은 주력 원소와 보유 원소로 채운다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong Roster;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool SplitUnlocked, SplitArmed;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long SplitReadyTick;
             public string Nickname;
             public int Id, Slot, MainElement, BaseLevel, BattleWins;
             public Vector2 BasePosition, LegionPosition, Heading;
@@ -791,6 +834,11 @@ namespace ElementalLegion.Shared.Sim
             public byte SquadId, DestinationSquadId, KillerSquad;
             public bool IsReinforcing;
             [JsonProperty(Required = Required.Default, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool IsSquadTransfer;
+            // 대장 개편에서 추가한 대장·전향 가능·분열 상태다. 기본값이면 기록하지 않는다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Captain, Dormant, FromForge;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long DormantEndTick, DashEndTick, EngageEndTick;
+            [JsonProperty(Required = Required.Default, NullValueHandling = NullValueHandling.Ignore)] public int? DormantFrom;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public Vector2 DashDirection, EngageAnchor;
             public uint MovementRevision;
             public byte[] LastHitSquads;
             public StatusData[] Statuses;

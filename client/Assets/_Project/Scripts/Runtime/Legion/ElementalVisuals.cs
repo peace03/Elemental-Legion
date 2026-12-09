@@ -137,6 +137,7 @@ namespace ElementalLegion.Client.Legion
             if(pool!=null)return;
             var rules=new GameRules(new GameDataDocument(gameData.text));maxHealth=new float[rules.Elements.Count];for(int index=0;index<maxHealth.Length;index++)maxHealth[index]=rules.Elements[index].Hp;
             audioElements = rules.Elements;
+            InitializeCaptainVisuals(rules);
             InitializeCores((float)rules.DeltaTime);
             InitializeQuantumRecall(rules);
             InitializeUnitActions(rules.ElementIndex("life"), rules.ElementIndex("dark_matter"));
@@ -311,7 +312,8 @@ namespace ElementalLegion.Client.Legion
                 var location = item.Position;
                 // 표시 반경은 서버 최소 간격의 절반으로 고정한다. 같은 편은 서버가 이 간격을 지켜 겹치지 않고,
                 // 이웃 거리에 따라 줄이면 이동·교전 중 몸체와 소유원이 순간적으로 작아진다.
-                float footprint = unitRingRadius;
+                // 대장은 서버 규칙대로 크게, 전향 가능 원소는 깜박이며 표시한다.
+                float footprint = unitRingRadius * FootprintScale(unit, seconds);
                 float ground = GroundHeight(location.X, location.Y);
                 Quaternion groundRotation = GroundRotation(location.X, location.Y, footprint * .5f);
                 Vector3 position=new Vector3(location.X,ground + bodyHeight,location.Y);ElementArtProfile profile=profiles[unit.Element];
@@ -333,8 +335,9 @@ namespace ElementalLegion.Client.Legion
                     unit.OwnerId == owner && !unit.IsReinforcing ? unit.SquadId : (byte)0,
                     new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0), trailLag: motion.TrailLag);
                 Matrix4x4 ownerRing = Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y),
-                    groundRotation, Vector3.one * Mathf.Min(unitRingRadius, footprint));
-                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing), unit.Health / maxHealth[unit.Element]);
+                    groundRotation, Vector3.one * footprint);
+                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing), unit.Health / MaxHealthOf(unit));
+                if (!unit.Ghost) AddRoleMarks(unit, new Vector3(location.X, ground, location.Y), groundRotation, footprint, warp, seconds);
                 if (!unit.Ghost && groundShadow != null)
                 {
                     Matrix4x4 shadow = Matrix4x4.TRS(new Vector3(location.X, ground + .025f, location.Y),
@@ -762,6 +765,7 @@ namespace ElementalLegion.Client.Legion
             Vector3 point=new Vector3(data.Position.X,bodyHeight,data.Position.Y);
             var entity=new ObservedEntityId(data.EntityKind,data.EntityId);
             var source = new ObservedEntityId(data.SourceKind, data.SourceId);
+            if (PlayRuleEvent(data, point, entity)) return;
             if (IsOutcome(data.Kind))
             {
                 EmitOutcome(data.Kind, point, entity, source, ownerColors.Get(data.OwnerId));
@@ -917,7 +921,7 @@ namespace ElementalLegion.Client.Legion
         private int StatusProfile(ushort mask)
         {
             if((mask&((1<<4)|(1<<1)))!=0)return iceIndex;if((mask&(1<<2))!=0)return fireIndex;if((mask&(1<<3))!=0)return decayIndex;
-            if((mask&((1<<6)|(1<<8)))!=0)return smokeIndex;if((mask&((1<<5)|(1<<9)))!=0)return earthIndex;if((mask&(1<<7))!=0)return windIndex;return waterIndex;
+            if((mask&((1<<6)|(1<<8)))!=0)return smokeIndex;if((mask&((1<<5)|(1<<9)))!=0)return earthIndex;if((mask&((1<<7)|(1<<10)))!=0)return windIndex;return waterIndex;
         }
         private void MeasurePool(){ActiveEffects=auxiliaryParticles=0;foreach(Effect effect in pool){if(effect.Until>Now)ActiveEffects++;auxiliaryParticles+=effect.System.particleCount;}PeakEffects=Mathf.Max(PeakEffects,ActiveEffects);}
 #if UNITY_EDITOR

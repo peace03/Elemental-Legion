@@ -12,6 +12,7 @@ namespace ElementalLegion.Shared.Sim
         private readonly CombatSystem combat = new CombatSystem();
         private readonly EconomySystem economy = new EconomySystem();
         private readonly RecallSystem recall = new RecallSystem();
+        private readonly ConversionContactSystem contact = new ConversionContactSystem();
         private WorldEcology ecology;
         public WorldMetrics Metrics => state.Metrics;
         public WorldMapLayout MapLayout => state.MapLayout;
@@ -73,6 +74,7 @@ namespace ElementalLegion.Shared.Sim
                 var player = new PlayerState
                 {
                     Id = spawn.Id, Nickname = spawn.Nickname, ColorId = ChooseColor(spawn.ColorId), Slot = state.Players.Count, MainElement = element, BaseLevel = spawn.BaseLevel,
+                Roster = 1UL << element,
                     Vision = new VisionGrid(rules.MapSize, rules.CellSize),
                     BasePosition = spawn.BasePosition, LegionPosition = spawn.LegionPosition, Cores = spawn.Cores,
                     SettlementRegionId = SettlementAt(spawn.BasePosition).RegionId,
@@ -103,6 +105,7 @@ namespace ElementalLegion.Shared.Sim
             foreach (PlayerState player in state.Players)
                 if (player.Population > player.PopulationCap) throw new ArgumentException("초기 인구가 상한을 넘었습니다.", nameof(setup));
             foreach (PlayerState player in state.Players) SquadSystem.InitializeCenters(state, player);
+            foreach (PlayerState player in state.Players) CaptainSystem.InitializeCaptains(state, player);
             foreach (CoreSpawn core in setup.Cores)
             {
                 ValidatePosition(rules, core.Position);
@@ -117,14 +120,15 @@ namespace ElementalLegion.Shared.Sim
         public CommandAdmission TryEnqueue(int playerId, SimCommand command)
         {
             if (!state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0) return CommandAdmission.UnknownPlayer;
-            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.CancelEvacuation || !SquadSystem.ValidIntent(state, command) ||
+            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.Split || !SquadSystem.ValidIntent(state, command) ||
                 command.Kind == CommandKind.MoveDir && (!Finite(command.Direction.X) || !Finite(command.Direction.Y)) ||
                 command.Kind == CommandKind.Build && !ConstructionSystem.ValidIntent(state.Rules, command) ||
                 command.Kind == CommandKind.UpgradeFacility && !ConstructionSystem.ValidUpgradeIntent(command) ||
                 (command.Kind is CommandKind.Evacuate or CommandKind.CancelEvacuation) && !EvacuationSystem.ValidIntent(state, command) ||
                 command.Kind == CommandKind.Demolish && !ConstructionSystem.ValidDemolitionIntent(command) ||
                 command.Kind == CommandKind.Train && (!state.Rules.TryElementIndex(command.Element, out _) || !TrainingForgeChoice.ValidTarget(command.BuildingId)) ||
-                command.Kind == CommandKind.CancelTraining && command.TrainingOrderId == 0)
+                command.Kind == CommandKind.CancelTraining && command.TrainingOrderId == 0 ||
+                command.Kind == CommandKind.Split && !SplitSystem.ValidIntent(state, command))
                 return CommandAdmission.InvalidInput;
             if (command.Sequence <= player.LastSequence) return CommandAdmission.StaleSequence;
             long window = state.Tick / state.Rules.TickRate;
@@ -149,8 +153,8 @@ namespace ElementalLegion.Shared.Sim
             state.Events.Clear(); state.Tick++;
             long start = Timestamp();
             ConstructionSystem.CompleteDueBuildings(state);
-            ApplyCommands(); MarkStage(0, ref start);
-            MovementSystem.MoveLegions(state); MarkStage(1, ref start);
+            ApplyCommands(); CaptainSystem.Maintain(state); MarkStage(0, ref start);
+            MovementSystem.MoveLegions(state); CaptainSystem.PinCaptains(state); MarkStage(1, ref start);
             MovementSystem.MoveUnits(state); MarkStage(2, ref start);
             state.Grid.Rebuild(state.Units);
             long auraStart = Timestamp(); combat.Prepare(state);
@@ -164,8 +168,15 @@ namespace ElementalLegion.Shared.Sim
             ConversionRecoverySystem.Tick(state);
             ecology?.ReserveVacancies();
             TrainingSystem.Tick(state); ecology?.Tick(state);
-            MovementSystem.ResolveGuardCenters(state);
+            // 사망·양성·전향 뒤 대장 붕괴(전향 가능화)와 새 대장 승격을 확정한다.
+            CaptainSystem.Maintain(state);
+            MovementSystem.ResolveGuardCenters(state); CaptainSystem.PinCaptains(state);
             state.Grid.Rebuild(state.Units);
+            if (contact.Tick(state))
+            {
+                CaptainSystem.Maintain(state);
+                state.Grid.Rebuild(state.Units);
+            }
             economy.TickCores(state); EconomySystem.ProduceCores(state); MarkStage(6, ref start);
             // 핵 획득과 생산은 유닛의 위치나 목록을 바꾸지 않는다.
             VisibilitySystem.RefreshFromCurrentGrid(state); MarkStage(7, ref start);
@@ -256,6 +267,7 @@ namespace ElementalLegion.Shared.Sim
             var player = new PlayerState
             {
                 Id = spawn.Id, Nickname = spawn.Nickname, ColorId = colorId, Slot = slot, MainElement = element, BaseLevel = spawn.BaseLevel,
+                Roster = 1UL << element,
                 Vision = new VisionGrid(state.Rules.MapSize, state.Rules.CellSize),
                 BasePosition = spawn.BasePosition, LegionPosition = spawn.LegionPosition, Cores = spawn.Cores,
                 SettlementRegionId = settlementRegion,
@@ -280,6 +292,7 @@ namespace ElementalLegion.Shared.Sim
             for (int index = 0; index < state.Rules.StartGarrisonUnitCount; index++)
                 state.AddUnit(player.Id, element, slots[index], garrison: true, consumeReservation: true, freeOrigin: true);
             SquadSystem.InitializeCenters(state, player);
+            CaptainSystem.InitializeCaptains(state, player);
             ReserveBuffers(); VisibilitySystem.Refresh(state);
             return true;
         }
@@ -428,6 +441,7 @@ namespace ElementalLegion.Shared.Sim
                         CommandKind.Recall => RecallSystem.Start(state, player, command),
                         CommandKind.Evacuate => EvacuationSystem.Start(state, player, command),
                         CommandKind.CancelEvacuation => EvacuationSystem.CancelRequestedCast(player),
+                        CommandKind.Split => SplitSystem.Apply(state, player, command),
                         _ => TrainingSystem.Start(state, player, state.Rules.ElementIndex(command.Element), command.Count, command.TargetSquad, command.BuildingId)
                     };
                     if (failure != CommandFailure.None) Reject(player, command, failure);
@@ -453,7 +467,7 @@ namespace ElementalLegion.Shared.Sim
             state.PreviousObservedBuildings.EnsureCapacity(state.Buildings.Count);
             int candidateCapacity = Math.Max(count, state.Candidates.Count);
             state.Candidates.Capacity = Math.Max(state.Candidates.Capacity, candidateCapacity);
-            combat.Reserve(count); economy.Reserve(count);
+            combat.Reserve(count); economy.Reserve(count); contact.Reserve(count);
             recall.Reserve(state.Rules.MaxPopulation);
             foreach (PlayerState player in state.Players)
             {

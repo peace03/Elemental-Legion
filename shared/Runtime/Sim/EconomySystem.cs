@@ -76,11 +76,14 @@ namespace ElementalLegion.Shared.Sim
                     unit.Home = unit.Position;
                     unit.Detour = unit.BuildingTarget = null;
                     unit.DetourSide = 0;
+                    // 대장은 일반 원소로 전향된다. 최대 체력도 기본값으로 돌아간다.
+                    unit.Captain = false; unit.MaxHealth = world.Rules.Elements[unit.Element].Hp;
+                    unit.DashEndTick = unit.EngageEndTick = 0; unit.FromForge = false;
                     unit.Health = world.Rules.Elements[unit.Element].Hp *
                         (neutralVictim ? world.Rules.ConvertedHealthRatio : world.Rules.PvpRecoveryConvertedHealthRatio);
                     unit.TrainingAttackBonus = 0;
                     unit.Shield = 0; unit.AttackRemaining = 0; unit.ShieldRemaining = 0; unit.Target = null;
-                    unit.SpeedMultiplier = 1; unit.RangeMultiplier = 1; unit.Haste = 0; unit.SmokeDebuff = 0; unit.SteamDebuff = 0; unit.SandDebuff = 0; unit.AreaDamage = 0; unit.SmokeOwners = unit.SmokeOwners2 = unit.SmokeOwners3 = 0;
+                    unit.SpeedMultiplier = 1; unit.RangeMultiplier = 1; unit.Haste = 0; unit.SmokeDebuff = 0; unit.SteamDebuff = 0; unit.SandDebuff = 0; unit.AreaDamage = 0; unit.SmokeOwners = unit.SmokeOwners2 = unit.SmokeOwners3 = unit.SmokeOwners4 = 0;
                     unit.AreaOwner = unit.AreaSource = unit.AreaElement = unit.AreaSquad = 0;
                     unit.KillerOwner = -1; unit.KillerSource = unit.KillerElement = unit.KillerSquad = 0;
                     unit.ImpactTick = unit.ImpactIndex = -1;
@@ -90,7 +93,8 @@ namespace ElementalLegion.Shared.Sim
                     if (killer.ConvertedCount < long.MaxValue - killer.TrainedCount) killer.ConvertedCount++;
                     killer.JourneyTotal = killer.JourneyTotal.Add(converted: 1);
                     world.InsertUnit(unit); world.Metrics.Conversions++;
-                    world.Events.Add(new SimEvent(SimEventKind.Converted, killer.Id, source, unit.Id, unit.Position, unit.Health,element:unit.Element,entityId:unit.Id));
+                    world.Events.Add(new SimEvent(SimEventKind.Converted, killer.Id, source, unit.Id, unit.Position, unit.Health,
+                        detail: (int)ConversionCause.Kill, element:unit.Element,entityId:unit.Id));
                 }
                 else
                 {

@@ -663,6 +663,12 @@ internal sealed class OnlineRooms : BackgroundService
             }
             if (kind == PacketKind.LobbyReady && M5Protocol.TryReadLobbyReady(reader, rules, out int element, out bool ready))
             {
+                // 입장권은 해금한 원소만 받지만 대기실에서 바꾸는 원소도 계정 해금 범위 안이어야 한다.
+                if (peer.AllowedElements != 0 && (peer.AllowedElements & (1UL << element)) == 0)
+                {
+                    SendLobbyError(peer, LobbyError.InvalidState);
+                    return;
+                }
                 if (element != peer.Element || ready != peer.Ready)
                 {
                     peer.Element = element;

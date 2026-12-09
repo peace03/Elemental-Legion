@@ -58,7 +58,7 @@ namespace ElementalLegion.Shared.Sim
                     Id = unit.Id, Slot = unit.Slot, MoveStart = unit.MoveStart, Separation = unit.Separation,
                     MoveStep = unit.MoveStep, AreaDamage = unit.AreaDamage, AreaOwner = unit.AreaOwner,
                     AreaSource = unit.AreaSource, AreaElement = unit.AreaElement, AreaSquad = unit.AreaSquad, SmokeOwners = unit.SmokeOwners,
-                    SmokeOwners2 = unit.SmokeOwners2, SmokeOwners3 = unit.SmokeOwners3,
+                    SmokeOwners2 = unit.SmokeOwners2, SmokeOwners3 = unit.SmokeOwners3, SmokeOwners4 = unit.SmokeOwners4,
                     Ghost = unit.Ghost, Protected = unit.Protected, Dead = unit.Dead,
                     ImpactTick = unit.ImpactTick, ImpactIndex = unit.ImpactIndex
                 };
@@ -148,7 +148,7 @@ namespace ElementalLegion.Shared.Sim
                     saved.AreaSource >= 0 && saved.AreaSource < state.NextId &&
                     saved.AreaElement >= 0 && saved.AreaElement < state.Rules.Elements.Count &&
                     (saved.SmokeOwners >> state.Rules.MaxPlayers) == 0 && (saved.SmokeOwners2 >> state.Rules.MaxPlayers) == 0 &&
-                    (saved.SmokeOwners3 >> state.Rules.MaxPlayers) == 0 && saved.AreaSquad <= 3 && !saved.Dead &&
+                    (saved.SmokeOwners3 >> state.Rules.MaxPlayers) == 0 && (saved.SmokeOwners4 >> state.Rules.MaxPlayers) == 0 && saved.AreaSquad <= 4 && !saved.Dead &&
                     saved.ImpactTick >= -1 && saved.ImpactTick <= state.Tick && saved.ImpactIndex >= -1 &&
                     saved.Ghost == (unit.OwnerId >= 0 && state.PlayerById[unit.OwnerId].GhostEndTick != 0), "승계 유닛");
                 unit.Slot = saved.Slot;
@@ -159,7 +159,7 @@ namespace ElementalLegion.Shared.Sim
                 unit.AreaOwner = saved.AreaOwner;
                 unit.AreaSource = saved.AreaSource;
                 unit.AreaElement = saved.AreaElement;
-                unit.SmokeOwners = saved.SmokeOwners; unit.SmokeOwners2 = saved.SmokeOwners2; unit.SmokeOwners3 = saved.SmokeOwners3; unit.AreaSquad = saved.AreaSquad;
+                unit.SmokeOwners = saved.SmokeOwners; unit.SmokeOwners2 = saved.SmokeOwners2; unit.SmokeOwners3 = saved.SmokeOwners3; unit.SmokeOwners4 = saved.SmokeOwners4; unit.AreaSquad = saved.AreaSquad;
                 unit.Ghost = saved.Ghost;
                 unit.Protected = saved.Protected;
                 unit.Dead = saved.Dead;
@@ -227,6 +227,8 @@ namespace ElementalLegion.Shared.Sim
             public Vector2 Slot, MoveStart, Separation;
             public float MoveStep, AreaDamage;
             public ulong SmokeOwners, SmokeOwners2, SmokeOwners3;
+            // 4번 분대(본진)도 연기 시너지 출처가 된 뒤 추가했다. 없는 승계 자료는 0으로 읽는다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong SmokeOwners4;
             public byte AreaSquad;
             public bool Ghost, Protected, Dead;
         }

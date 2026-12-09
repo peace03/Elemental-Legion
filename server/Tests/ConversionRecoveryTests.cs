@@ -18,7 +18,7 @@ public sealed class ConversionRecoveryTests
         world.Step();
         Assert.Empty(world.GetView(1).Candidates);
         Assert.Equal(1, CombatTests.Find(world, 2).OwnerId);
-        Assert.Equal(160, CombatTests.Find(world, 2).Health);
+        Assert.Equal(170, CombatTests.Find(world, 2).Health);
     }
 
     [Fact]
@@ -37,7 +37,7 @@ public sealed class ConversionRecoveryTests
         world.Step();
         Assert.Empty(world.GetView(1).Candidates);
         Assert.Equal(1, CombatTests.Find(world, 2).OwnerId);
-        Assert.Equal(80, CombatTests.Find(world, 2).Health);
+        Assert.Equal(85, CombatTests.Find(world, 2).Health);
         Assert.Equal(0, world.GetView(1).ReservedPopulation);
         Assert.Contains(world.GetView(1).Events, item => item.Kind == SimEventKind.Converted);
     }
@@ -76,7 +76,7 @@ public sealed class ConversionRecoveryTests
         for (int tick = 0; tick < 60; tick++) world.Step();
         Assert.Empty(world.GetView(2).Candidates);
         var unit = CombatTests.Find(world, 2, 2);
-        Assert.Equal(2, unit.OwnerId); Assert.Equal(40, unit.Health); Assert.False(unit.Converted);
+        Assert.Equal(2, unit.OwnerId); Assert.Equal(42.5f, unit.Health); Assert.False(unit.Converted);
         Assert.True((bool)JObject.FromObject(world.CaptureCheckpoint())["Units"]![1]!["RescuedOnce"]!);
         Assert.Equal(0, world.GetView(1).ReservedPopulation);
         Assert.Contains(world.GetView(2).Events, item => item.Kind == SimEventKind.Rescued);
@@ -157,7 +157,7 @@ public sealed class ConversionRecoveryTests
         for (int tick = 0; tick < 41; tick++) { world.Step(); migrated.Step(); disk.Step(); }
         Assert.True(JToken.DeepEquals(JObject.FromObject(world.CaptureMigrationState()), JObject.FromObject(migrated.CaptureMigrationState())));
         Assert.Empty(disk.GetView(1).Candidates);
-        Assert.Equal(80, CombatTests.Find(disk, 2).Health);
+        Assert.Equal(85, CombatTests.Find(disk, 2).Health);
     }
 
     [Theory]
@@ -185,28 +185,26 @@ public sealed class ConversionRecoveryTests
     }
 
     [Fact]
-    public void ActualGuardLastHitReservesGuardCapacityBeforeTrainingAndTransfer()
+    public void ActualGuardLastHitSecuresIntoTheGuardSquad()
     {
+        // 4분대(본진)는 상한 없는 일반 분대다. 4분대가 막타를 치면 후보는 4분대로 확보된다.
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 120), new Vector2(100), 1, 100, true));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720)));
+        // 1번은 4분대 대장(중심 고정), 2번이 막타를 치는 4분대 원소다.
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 140), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100), garrison: true));
         setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(101, 100), health: 1));
-        int cap = GameRulesTests.Rules().GarrisonCap(1);
-        for (int index = 1; index < cap - 1; index++) setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100 + index, 130), garrison: true));
-        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 130)));
-        var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1); world.Step();
+        var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1);
+        Set(Unit(world, 2), "Position", new Vector2(100)); world.Step();
         Assert.Equal(1, world.GetView(1).Squads[3].ReservedPopulation);
         Assert.Equal(4, JObject.FromObject(world.CaptureCheckpoint())["Candidates"]![0]!["SecureSquad"]!.Value<int>());
-        world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 4));
-        world.TryEnqueue(1, SimCommand.Transfer(2, 1, 4, 1)); world.Step();
-        Assert.Equal(1, world.GetView(1).ReservedPopulation);
-        Assert.Equal(2, world.GetView(1).Events.Count(item => item.Kind == SimEventKind.CommandRejected));
         Assert.Equal(1, SimulationWorld.RestoreMigrationState(ReactionEconomyTests.CertainConversion(), world.CaptureMigrationState()).GetView(1).Squads[3].ReservedPopulation);
-        for (int tick = 0; tick < 59; tick++) world.Step();
+        // 진형 자리로 돌아가지 않도록 확보하는 동안 후보 곁에 세워 둔다.
+        for (int tick = 0; tick < 60; tick++) { Set(Unit(world, 2), "Position", new Vector2(100)); world.Step(); }
         Assert.Empty(world.GetView(1).Candidates);
-        Assert.Equal((byte)4, CombatTests.Find(world, 2).SquadId);
-        Assert.True(CombatTests.Find(world, 2).Garrison);
+        Assert.Equal((byte)4, CombatTests.Find(world, 3).SquadId);
+        Assert.True(CombatTests.Find(world, 3).Garrison);
     }
 
     [Fact]
@@ -214,23 +212,26 @@ public sealed class ConversionRecoveryTests
     {
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "fire", new Vector2(100, 120), new Vector2(100), 4));
-        setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720)));
+        setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720), 4));
+        // 1번은 4분대 대장(본진 앞 중심에 고정), 2번이 화상을 거는 4분대 원소다.
+        setup.Units.Add(new UnitSpawn(1, "fire", new Vector2(100, 140), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "fire", new Vector2(100), garrison: true));
         setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(101, 100), health: 30));
-        var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1); world.Step();
-        Set(Unit(world, 1), "AttackRemaining", 100d);
-        var burn = JObject.FromObject(world.CaptureCheckpoint())["Units"]![1]!["Statuses"]!.Single(status => status["Dps"]!.Value<float>() > 0);
+        var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1);
+        Set(Unit(world, 2), "Position", new Vector2(100)); world.Step();
+        Set(Unit(world, 2), "Position", new Vector2(100));
+        Set(Unit(world, 2), "AttackRemaining", 100d);
+        var burn = JObject.FromObject(world.CaptureCheckpoint())["Units"]![2]!["Statuses"]!.Single(status => status["Dps"]!.Value<float>() > 0);
         Assert.Equal(4, burn["SourceSquad"]!.Value<int>());
-        Assert.Equal(-1, burn["LegionOwner"]!.Value<int>());
-        Set(Unit(world, 2), "Health", 0.01f);
+        // 4분대는 일반 분대라 시너지 군단 소유자가 기록된다.
+        Assert.Equal(1, burn["LegionOwner"]!.Value<int>());
+        Set(Unit(world, 3), "Health", 0.01f);
         world.TryEnqueue(1, SimCommand.Transfer(1, 4, 2, 1));
         world = SimulationWorld.RestoreMigrationState(ReactionEconomyTests.CertainConversion(), world.CaptureMigrationState());
         world.Step();
         var candidate = Assert.Single(JObject.FromObject(world.CaptureCheckpoint())["Candidates"]!);
         Assert.Equal(4, candidate["SecureSquad"]!.Value<int>());
-        Assert.Equal((byte)2, CombatTests.Find(world, 1).SquadId);
-        for (int tick = 0; tick < 60; tick++) world.Step();
-        Assert.Equal(0, Assert.Single(world.GetView(1).Candidates).ProgressTicks);
+        Assert.Equal((byte)2, CombatTests.Find(world, 2).SquadId);
     }
 
     [Theory]
@@ -296,8 +297,10 @@ public sealed class ConversionRecoveryTests
     [InlineData(0)] [InlineData(1)] [InlineData(2)]
     public void EliminatedSquadNeverRegainsCandidateAuthorityAfterRefillOrRestore(int restore)
     {
-        var world = Create(); world.Step(); AddRescuer(ref world, 1);
-        Set(Unit(world, 3), "SquadId", (byte)2); Move(world, 3, new Vector2(102, 100));
+        var world = Create(); world.Step(); AddRescuer(ref world, 1); AddRescuer(ref world, 1);
+        // 3번은 2분대 대장, 4번은 대장이 쓰러져 없어진 1분대를 다시 채울 원소다.
+        Set(Unit(world, 3), "SquadId", (byte)2); Set(Unit(world, 4), "SquadId", (byte)2);
+        Move(world, 3, new Vector2(300, 300)); Move(world, 4, new Vector2(302, 300));
         Kill(world, 1, 2, 1); Set(Unit(world, 1), "KillerTower", true); world.Step();
         if (restore == 1) world = SimulationWorld.RestoreMigrationState(ReactionEconomyTests.CertainConversion(), world.CaptureMigrationState());
         if (restore == 2)
@@ -305,10 +308,10 @@ public sealed class ConversionRecoveryTests
             world = SimulationWorld.RestoreCheckpoint(ReactionEconomyTests.CertainConversion(), world.CaptureCheckpoint());
             Assert.True(world.TryResumeGhost(1));
         }
-        Move(world, 3, new Vector2(300, 320));
+        Move(world, 4, new Vector2(300, 320));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Transfer(1, 2, 1, 1))); world.Step();
-        Assert.Equal((byte)1, CombatTests.Find(world, 3).SquadId);
-        Move(world, 3, new Vector2(102, 100));
+        Assert.Equal((byte)1, CombatTests.Find(world, 4).SquadId);
+        Move(world, 4, new Vector2(102, 100));
         for (int tick = 0; tick < 60; tick++) world.Step();
         Assert.True(world.HasConversionCandidates);
         Assert.Equal(0, Assert.Single(world.GetView(1).Candidates).ProgressTicks);
@@ -322,32 +325,15 @@ public sealed class ConversionRecoveryTests
         Kill(world, 1, 2, 1); Set(Unit(world, 1), "KillerTower", true); world.Step();
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(1, "water", 1, 1))); world.Step();
         for (int tick = 0; tick < 200 && world.GetView(1).IsTraining; tick++) world.Step();
+        // 대장 없는 1분대로 양성한 원소는 본진 앞에서 바로 1분대 대장이 된다(새 분대).
         var reinforcement = Assert.Single(world.GetView(1).Units, unit => unit.OwnerId == 1);
-        Assert.True(reinforcement.IsReinforcing);
-        // 빈 분대의 원격 중심은 유지된다. 이 검사는 보행 시간과 분리해 도착 뒤의 확보 권한만 확인한다.
-        Set(Unit(world, reinforcement.Id), "Position", world.GetView(1).Squads[0].Position);
-        Set(Unit(world, reinforcement.Id), "AttackRemaining", 100d);
-        world.Step();
-        reinforcement = Assert.Single(world.GetView(1).Units, unit => unit.OwnerId == 1);
-        Assert.False(reinforcement.IsReinforcing); Assert.Equal((byte)1, reinforcement.SquadId);
+        Assert.False(reinforcement.IsReinforcing); Assert.Equal((byte)1, reinforcement.SquadId); Assert.True(reinforcement.Captain);
         Move(world, reinforcement.Id, new Vector2(102, 100));
         for (int tick = 0; tick < 60; tick++) world.Step();
         Assert.True(world.HasConversionCandidates);
         Assert.Equal(0, Assert.Single(world.GetView(1).Candidates).ProgressTicks);
     }
 
-    [Fact]
-    public void TransferBeforeEliminationKeepsTheLivingSquadsAuthority()
-    {
-        var world = Create(); world.Step(); AddRescuer(ref world, 1);
-        Set(Unit(world, 3), "SquadId", (byte)2); Move(world, 3, new Vector2(300, 320));
-        world.TryEnqueue(1, SimCommand.Transfer(1, 2, 1, 1)); world.Step();
-        Assert.Equal((byte)1, CombatTests.Find(world, 3).SquadId);
-        Move(world, 3, new Vector2(102, 100));
-        Kill(world, 1, 2, 1); Set(Unit(world, 1), "KillerTower", true);
-        for (int tick = 0; tick < 60; tick++) world.Step();
-        Assert.False(world.HasConversionCandidates); Assert.Equal(1, world.Metrics.Conversions);
-    }
 
     [Fact]
     public void MissingAuthorityMarkerAndLostAuthorityWithProgressAreRejected()
@@ -385,10 +371,10 @@ public sealed class ConversionRecoveryTests
         for (int tick = 0; tick < 60; tick++) world.Step();
         var converted = CombatTests.Find(world, 2);
         Assert.Equal((byte)2, converted.SquadId); Assert.False(converted.IsReinforcing);
-        Assert.Equal(80, converted.Health); Assert.Equal(attacks, world.Metrics.Attacks);
+        Assert.Equal(85, converted.Health); Assert.Equal(attacks, world.Metrics.Attacks);
         Assert.False(world.HasConversionCandidates);
         AddRescuer(ref world);
-        Move(world, 3, converted.Position + Vector2.UnitX * 0.5f); world.Step();
+        Move(world, 4, converted.Position + Vector2.UnitX * 0.5f); world.Step();
         Assert.Contains(world.GetView(1).Events, item => item.Kind == SimEventKind.Attack && item.SourceId == 2);
     }
 
@@ -405,7 +391,8 @@ public sealed class ConversionRecoveryTests
         var candidate = Assert.Single(JObject.FromObject(world.CaptureCheckpoint())["Candidates"]!);
         Assert.Equal(2, candidate["SecureSquad"]!.Value<int>());
         Assert.Equal(1, world.GetView(1).Squads[1].ReservedPopulation); Assert.Equal(0, world.GetView(1).Squads[2].ReservedPopulation);
-        Assert.True(candidate["SecureAuthorityLost"]!.Value<bool>());
+        // 증원이 3분대로 방향을 바꿔도 2분대 대장이 살아 있으므로 2분대의 확보 권한은 남는다.
+        Assert.False(candidate["SecureAuthorityLost"]!.Value<bool>());
         using var receiver = new GameplayReplica(ReactionEconomyTests.CertainConversion());
         var frame = RecoveryProtocolTests.Publish(ReactionEconomyTests.CertainConversion(), world.GetView(1), receiver);
         Assert.Equal(1, frame.ReservedPopulation); Assert.Equal(1, frame.Squads[1].ReservedPopulation);
@@ -417,7 +404,7 @@ public sealed class ConversionRecoveryTests
         var world = ReinforcementWorld(neutral: true); world.Step();
         Assert.Empty(world.GetView(1).Candidates);
         var converted = CombatTests.Find(world, 2);
-        Assert.Equal((byte)2, converted.SquadId); Assert.Equal(160, converted.Health);
+        Assert.Equal((byte)2, converted.SquadId); Assert.Equal(170, converted.Health);
         Assert.False(converted.IsReinforcing); Assert.False(converted.Garrison);
     }
 
@@ -455,7 +442,10 @@ public sealed class ConversionRecoveryTests
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720), 4));
         setup.Units.Add(new UnitSpawn(1, element, new Vector2(100)));
         setup.Units.Add(new UnitSpawn(neutral ? -1 : 2, "earth", new Vector2(101, 100), health));
+        // 대장 없는 분대로 가는 증원은 그 자리에서 대장이 되므로, 2분대 대장(3번)을 멀리 먼저 세운다.
+        setup.Units.Add(new UnitSpawn(1, element, new Vector2(300, 330)));
         var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1);
+        Set(Unit(world, 3), "SquadId", (byte)2);
         Set(Unit(world, 1), "SquadId", (byte)0); Set(Unit(world, 1), "DestinationSquadId", (byte)2);
         Set(Unit(world, 1), "IsReinforcing", true); return world;
     }
@@ -507,15 +497,16 @@ public sealed class ConversionRecoveryTests
     {
         JObject json = JObject.FromObject(world.CaptureMigrationState());
         var units = (JArray)json["World"]!["Units"]!;
-        JObject unit = (JObject)units[0]!.DeepClone(); unit["Id"] = 3; unit["Owner"] = owner;
+        int id = (int)json["World"]!["NextId"]!;
+        JObject unit = (JObject)units[0]!.DeepClone(); unit["Id"] = id; unit["Owner"] = owner;
         unit["Element"] = GameRulesTests.Rules().ElementIndex("life");
         unit["Position"] = JObject.FromObject(new Vector2(102, 100)); unit["Health"] = 70; unit["AttackRemaining"] = 100;
-        units.Add(unit); json["World"]!["NextId"] = 4;
-        var runtime = (JObject)json["Units"]![0]!.DeepClone(); runtime["Id"] = 3;
+        units.Add(unit); json["World"]!["NextId"] = id + 1;
+        var runtime = (JObject)json["Units"]![0]!.DeepClone(); runtime["Id"] = id;
         runtime["Ghost"] = (long)Get(Player(world, owner), "GhostEndTick") != 0;
         ((JArray)json["Units"]!).Add(runtime);
         world = SimulationWorld.RestoreMigrationState(ReactionEconomyTests.CertainConversion(), json.ToObject<MigrationWorldState>()!);
-        Move(world, 3, new Vector2(102, 100));
+        Move(world, id, new Vector2(102, 100));
         Set(Unit(world, 1), "AttackRemaining", 100d);
     }
 

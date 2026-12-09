@@ -28,6 +28,10 @@ namespace ElementalLegion.Shared.Sim
         public ushort StatusMask { get; }
         /// <summary>양자 이동을 시전 중인 분대의 원소다. 시야 안 관측자 모두에게 공개하며 종료 틱·목적지는 담지 않는다.</summary>
         public bool QuantumCasting { get; }
+        /// <summary>분대 중심점인 대장이다.</summary>
+        public bool Captain { get; }
+        /// <summary>대장을 잃어 소유자 없이 접촉을 기다리는 전향 가능 원소다.</summary>
+        public bool Dormant { get; }
         internal UnitView(UnitState unit, float maxHealth, ushort statusMask, bool own = false, bool quantumCasting = false)
         {
             Id = unit.Id; OwnerId = unit.OwnerId; Element = unit.Element; Position = unit.Position;
@@ -38,6 +42,7 @@ namespace ElementalLegion.Shared.Sim
             IsSquadTransfer = own && unit.IsSquadTransfer;
             StatusMask = statusMask;
             QuantumCasting = quantumCasting;
+            Captain = unit.Captain; Dormant = unit.Dormant;
         }
 
         internal static ushort ReadStatusMask(UnitState unit, double time)
@@ -48,6 +53,8 @@ namespace ElementalLegion.Shared.Sim
             if(unit.SmokeDebuff<0) statuses|=1<<6;
             if(unit.SteamDebuff<0) statuses|=1<<8;
             if(unit.SandDebuff<0) statuses|=1<<9;
+            // 분열 돌진·교전 중인 원소다(표시 전용).
+            if(unit.DashEndTick>0||unit.EngageEndTick>0) statuses|=1<<10;
             return (ushort)statuses;
         }
     }
@@ -82,6 +89,12 @@ namespace ElementalLegion.Shared.Sim
         public byte FocusAnchor { get; internal set; } = 1;
         /// <summary>응집로·점화로에서 산 공용 분대 이동속도 단계(0~4)다.</summary>
         public byte MoveSpeedRank { get; internal set; }
+        /// <summary>양성할 수 있는 원소 비트마스크다(주력 원소 + 전향·투입으로 얻은 원소).</summary>
+        public ulong Roster { get; internal set; }
+        public bool SplitUnlocked { get; internal set; }
+        public bool SplitArmed { get; internal set; }
+        public long SplitReadyTick { get; internal set; }
+        public bool InRoster(int element) => element >= 0 && element < 64 && (Roster & (1UL << element)) != 0;
         public byte RecallSquad { get; internal set; }
         public long RecallEndTick { get; internal set; }
         public long RecallReadyTick { get; internal set; }
@@ -168,7 +181,7 @@ namespace ElementalLegion.Shared.Sim
     public sealed class WorldMetrics
     {
         internal readonly long[] StageBuffer = new long[8];
-        internal readonly long[] ReactionBuffer = new long[6];
+        internal readonly long[] ReactionBuffer = new long[(int)Data.ReactionKind.StellarFlash + 1];
         public ReadOnlyCollection<long> StageTicks { get; }
         public ReadOnlyCollection<long> Reactions { get; }
         public long Tick { get; internal set; }

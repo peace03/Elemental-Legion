@@ -302,14 +302,13 @@ namespace ElementalLegion.Client.UI
             quantity *= Math.Max(1, forges);
             seconds = rules.TrainingSeconds(element, frame.MainElement);
             bool nature = rules.Elements[element].Group == ElementGroup.Nature;
-            if (!rules.IsUnlocked(frame.BaseLevel, nature ? "forge_nature" : "forge_energy") || forges == 0)
+            // 양성 목록은 주력 원소와 전향으로 얻은 원소뿐이다. 판정은 서버가 다시 한다.
+            if (!frame.InRoster(element))
+                reason = "전향으로 획득 필요";
+            else if (!rules.IsUnlocked(frame.BaseLevel, nature ? "forge_nature" : "forge_energy") || forges == 0)
                 reason = "미해금 · 양성소 필요";
             else if (frame.Population + frame.ReservedPopulation + quantity > frame.PopulationCap)
                 reason = "인구 상한";
-            else if (OrderDestination == GarrisonTrainingDestination && (frame.BaseLevel < 1 || frame.BaseLevel > rules.MaxBaseLevel || frame.Squads.Length != 4 ||
-                frame.Squads[3].JoinedCount + frame.Squads[3].ReinforcingCount + frame.Squads[3].ReservedPopulation +
-                quantity > rules.GarrisonCap(frame.BaseLevel)))
-                reason = "수비대 상한";
             else if (frame.CoreBalance < cost)
                 reason = TrainingCoreShortage;
             return true;

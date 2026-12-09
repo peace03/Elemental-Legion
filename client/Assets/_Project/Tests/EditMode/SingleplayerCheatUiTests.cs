@@ -61,7 +61,7 @@ namespace ElementalLegion.Client.Tests
             string[] order = root.GetComponentsInChildren<Button>(true)
                 .Select(button => button.GetComponentInChildren<TMP_Text>(true).text)
                 .Where(caption => caption != "Nickname" && caption.Length > 0).ToArray();
-            Assert.That(order.Take(6), Is.EqualTo(new[] { "멀티플레이", "캠페인", "튜토리얼", "원소 상성표", "설정", "게임 종료" }));
+            Assert.That(order.Take(6), Is.EqualTo(new[] { "멀티플레이", "캠페인", "튜토리얼", "원소 도감", "설정", "게임 종료" }));
             Find("멀티플레이").onClick.Invoke();
             Find("캠페인").onClick.Invoke();
             Find("튜토리얼").onClick.Invoke();

@@ -211,7 +211,7 @@ namespace ElementalLegion.Shared.Sim
             player.BasePosition = destination;
             player.RecallArrivalSlots = Array.AsReadOnly(recallSlots);
 
-            Span<int> joined = stackalloc int[3];
+            Span<int> joined = stackalloc int[4];
             joined.Clear();
             int guard = 0;
             foreach (UnitState unit in world.Units)

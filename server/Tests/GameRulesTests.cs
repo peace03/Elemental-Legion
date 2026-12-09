@@ -37,11 +37,13 @@ public sealed class GameRulesTests
     {
         var rules = Rules();
         int water = rules.ElementIndex("water"), light = rules.ElementIndex("light");
-        Assert.Equal(8, rules.TrainingCost(water, water));
+        // 주력 원소는 반값(전향 중심 개편 E).
+        Assert.Equal(5, rules.TrainingCost(water, water));
         Assert.Equal(10, rules.TrainingCost(water, rules.ElementIndex("fire")));
         Assert.Equal(17, rules.TrainingCost(light, light));
-        Assert.Equal(5, rules.DropAmount(water));
-        Assert.Equal(8, rules.DropAmount(light));
+        // 떨어뜨리는 핵은 할인 전 가격 × coreDropRatio(1.0)의 내림이다.
+        Assert.Equal(10, rules.DropAmount(water));
+        Assert.Equal(17, rules.DropAmount(light));
     }
 
     [Fact]
@@ -68,7 +70,7 @@ public sealed class GameRulesTests
         Assert.Equal(15, rules.BuildingCost(BuildingKind.Collector));
         Assert.Equal(20, rules.CollectorSlots);
         Assert.Equal(100, rules.RecallReservedSlotCount);
-        Assert.Equal(1, rules.CollectorCoresPerCycle);
+        Assert.Equal(2, rules.CollectorCoresPerCycle);
         Assert.Equal(70d, rules.NeutralWalkSpacingSeconds * rules.LegionSpeed);
         Assert.Equal(21d, rules.MapCoreWalkSpacingSeconds * rules.LegionSpeed);
         Assert.Equal(10, rules.ExplorationBundlesPerMinute);
@@ -80,7 +82,7 @@ public sealed class GameRulesTests
     {
         GameRules rules = Rules();
         int water = rules.ElementIndex("water"), fire = rules.ElementIndex("fire"), light = rules.ElementIndex("light");
-        Assert.Equal(7, rules.TrainingCost(water, water, new FacilityUpgradeRanks(1, 0)));
+        Assert.Equal(4, rules.TrainingCost(water, water, new FacilityUpgradeRanks(1, 0)));
         Assert.Equal(8, rules.TrainingCost(water, fire, new FacilityUpgradeRanks(1, 0)));
         Assert.Equal(9, rules.TrainingCost(light, water, new FacilityUpgradeRanks(4, 0)));
         Assert.Equal(17, rules.TrainingCost(light, water, new FacilityUpgradeRanks(0, 4)));

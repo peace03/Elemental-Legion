@@ -65,7 +65,7 @@ namespace ElementalLegion.Client.UI
             var journeyTab = TacticalButton(overview, "여정 기록", 219, 118, 172, 50, null);
             if (showMatchups != null)
             {
-                var entry = ui.PointerButton(overview, "원소 상성표", 964, 118, 198, 50, showMatchups);
+                var entry = ui.PointerButton(overview, "원소 도감", 964, 118, 198, 50, showMatchups);
                 entry.GetComponentInChildren<TMP_Text>().fontSize = 19;
                 StyleTacticalButton(entry, false);
                 matchupEntry = entry;

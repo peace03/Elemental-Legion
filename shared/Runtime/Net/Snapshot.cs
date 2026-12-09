@@ -17,7 +17,7 @@ namespace ElementalLegion.Shared.Net
         Evacuate = 44, Demolish = 45, CancelEvacuation = 46,
         LobbyOpening = 47, OpeningReady = 48, OpeningState = 49,
         LobbyChatSend = 50, LobbyChatMessage = 51, LobbyChatHistory = 52,
-        Ping = 53, Pong = 54
+        Ping = 53, Pong = 54, Split = 55
     }
     public enum JoinFailure : byte { None, Malformed, VersionMismatch, DataMismatch, InvalidElement, WorldFull, InvalidNickname, InvalidResumeKey, AlreadyConnected, RoomStarted, StorageUnavailable }
     public enum SessionEndReason : byte { BaseDestroyed = 1, Victory = 2 }
@@ -56,12 +56,16 @@ namespace ElementalLegion.Shared.Net
         public uint MovementRevision { get; }
         /// <summary>양자 이동 시전 분대의 원소다. 남은 시간과 목적지는 함께 오지 않는다.</summary>
         public bool QuantumCasting { get; }
+        /// <summary>분대 중심점인 대장이다.</summary>
+        public bool Captain { get; }
+        /// <summary>소유자 없이 접촉을 기다리는 전향 가능 원소다.</summary>
+        public bool Dormant { get; }
         public NetworkUnit(int id, int ownerId, int element, Vector2 position, bool garrison)
             :this(id,ownerId,element,position,garrison,0,0,false,0) { }
         public NetworkUnit(int id,int ownerId,int element,Vector2 position,bool garrison,float health,float shield,bool converted,ushort statusMask,bool ghost=false,
-            byte? squadId=null,bool isReinforcing=false,uint movementRevision=0,bool isSquadTransfer=false,bool quantumCasting=false)
+            byte? squadId=null,bool isReinforcing=false,uint movementRevision=0,bool isSquadTransfer=false,bool quantumCasting=false,bool captain=false,bool dormant=false)
         {Id=id;OwnerId=ownerId;Element=element;Position=position;Garrison=garrison;Health=health;Shield=shield;Converted=converted;StatusMask=statusMask;Ghost=ghost;
-            SquadId=squadId??(byte)(ownerId<0?0:garrison?4:1);IsReinforcing=isReinforcing;MovementRevision=movementRevision;IsSquadTransfer=isSquadTransfer;QuantumCasting=quantumCasting;}
+            SquadId=squadId??(byte)(ownerId<0?0:garrison?4:1);IsReinforcing=isReinforcing;MovementRevision=movementRevision;IsSquadTransfer=isSquadTransfer;QuantumCasting=quantumCasting;Captain=captain;Dormant=dormant;}
     }
 
     /// <summary>비신뢰 MTU 청크를 같은 틱 단위로 조립한다. 완성 전에는 이전 관측값을 유지한다.</summary>

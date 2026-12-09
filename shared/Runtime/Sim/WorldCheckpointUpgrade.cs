@@ -86,7 +86,8 @@ namespace ElementalLegion.Shared.Sim
             for (int i = 0; i < target.Elements.Count; i++)
                 Check((string)sourceRules.Elements[i]["id"] == target.Elements[i].Id, "원소 인덱스 변경");
             var reactions = (JArray)sourceRules.Root["reactions"];
-            Check(reactions.Count == target.Reactions.Count, "반응 수 변경");
+            // 새 시너지는 목록 끝에만 추가하므로 구형 반응 번호는 그대로 유효하다.
+            Check(reactions.Count <= target.Reactions.Count, "반응 수 변경");
             for (int i = 0; i < reactions.Count; i++) Check((string)reactions[i]["id"] == target.Reactions[i].Id, "반응 인덱스 변경");
 
             json["Candidates"] = new JArray();
@@ -121,6 +122,14 @@ namespace ElementalLegion.Shared.Sim
                 int owner = (int)player["Id"];
                 int freeGuard = Math.Max(0, target.GarrisonCap((int)player["BaseLevel"]) - source.Units.Count(unit => unit.Owner == owner && unit.Garrison));
                 foreach (JObject order in training) order["TargetSquad"] = freeGuard-- > 0 ? 4 : 1;
+                // 새 데이터에서 값이 내린 대기 주문(예: 주력 할인 확대)은 차액을 돌려주고 새 값으로 기록한다.
+                foreach (JObject order in training)
+                {
+                    int price = target.TrainingCost((int)order["Element"], main), paid = (int)order["Cost"];
+                    if (paid <= price) continue;
+                    player["Cores"] = checked((long)player["Cores"] + paid - price);
+                    order["Cost"] = price;
+                }
                 ulong last = training.Count == 0 ? 0 : (ulong)training[training.Count - 1]["Id"];
                 Check(last < ulong.MaxValue, "양성 주문 번호 소진");
                 player["NextTrainingOrderId"] = last + 1;

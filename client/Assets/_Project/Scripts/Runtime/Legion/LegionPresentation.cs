@@ -17,6 +17,7 @@ namespace ElementalLegion.Client.Legion
         [SerializeField, Tooltip("월드 바닥의 표현 색입니다.")] private Color groundTint = new Color(0.045f, 0.085f, 0.1f);
         [SerializeField, Min(0.1f), Tooltip("유닛 마커 크기(m)입니다.")] private float unitSize = 1.3f;
         [SerializeField, Min(0.1f), Tooltip("내 군단 중심 마커 크기(m)입니다.")] private float centerSize = 0.6f;
+        [SerializeField, Tooltip("예전 흰색 분대 중심 원을 그립니다. 대장이 중심점 역할을 하므로 기본은 끕니다(개발 확인용).")] private bool showCenterMarker;
         [SerializeField, Min(0), Tooltip("개발용 유닛 마커를 바닥에서 띄울 높이(m)입니다.")] private float markerHeight = 0.3f;
         [SerializeField, Min(1), Tooltip("시각 격자의 간격(m)입니다. 게임 판정과 무관합니다.")] private float gridSpacing = 10;
         [SerializeField, Tooltip("내 유닛 표시 색입니다.")] private Color ownColor = new Color(0.2f, 0.9f, 1);
@@ -75,8 +76,9 @@ namespace ElementalLegion.Client.Legion
         public void Render(SnapshotTimeline timeline, int owner, System.Numerics.Vector2 predicted, double renderTick, byte selectedSquad = 1)
         {
             visuals.Render(timeline,owner,predicted,renderTick,selectedSquad);
-            Set(0, predicted, Color.white, centerSize, 0);
-            int count = 1;
+            // 분대 중심은 대장 원소가 표시한다. 흰 중심 원은 개발 확인용으로만 켠다.
+            int count = 0;
+            if (showCenterMarker) Set(count++, predicted, Color.white, centerSize, 0);
             if (showGrid)
             {
                 System.Numerics.Vector2 offset = predicted - timeline.SampleSquadAnchor(selectedSquad, renderTick);

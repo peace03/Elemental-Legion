@@ -31,6 +31,8 @@ namespace ElementalLegion.Client.UI
         private LobbyState visibleLobby;
         private UnityEngine.UI.Image[] memberIcons;
         private Button[] elementChoices;
+        /// <summary>인터넷 대기실에서 계정이 해금하지 않은 시작 원소. null이면 제한이 없다.</summary>
+        private bool[] lobbyLockedElements;
         private Sprite[] lobbyMedallions;
         private UnityEngine.UI.Image elementPreview;
         private TMP_Text elementPreviewName;
@@ -63,7 +65,8 @@ namespace ElementalLegion.Client.UI
             }
         }
 
-        internal void BuildRoomIndex(IReadOnlyList<RoomCard> rooms, Action create, Action refresh, Action back)
+        internal void BuildRoomIndex(IReadOnlyList<RoomCard> rooms, Action create, Action refresh, Action back,
+            string progression = null, IReadOnlyList<(string Label, Action Unlock)> unlocks = null)
         {
             RectTransform page = roomPage = Center("Room browser", 1060, 600);
             Header(page, "DEPLOYMENT", "방 찾기", back);
@@ -117,6 +120,21 @@ namespace ElementalLegion.Client.UI
             }
             RenderPage();
             status = ui.Label(page, "Connection status", rooms.Count == 0 ? "표시할 방이 없습니다." : "입장할 방을 선택하세요.", 16, 28, 526, 665, 42, MenuUiArt.Muted);
+            if (progression != null)
+            {
+                // 계정 진행은 서버가 저장·검증한다. 여기서는 받은 값을 보여 주고 해금 요청만 보낸다.
+                TMP_Text summary = ui.Label(page, "Account progression", progression, 14, 28, 566, 520, 30, MenuUiArt.Gold);
+                summary.overflowMode = TextOverflowModes.Ellipsis;
+                int count = unlocks?.Count ?? 0;
+                for (int index = 0; index < count && index < 6; index++)
+                {
+                    var unlock = unlocks[index];
+                    Button button = ui.Button(page, unlock.Label + " 해금", 556 + index * 80, 566, 76, 30, unlock.Unlock);
+                    MenuUiArt.Style(button);
+                    button.GetComponentInChildren<TMP_Text>().fontSize = 12;
+                    roomControls.Add(button);
+                }
+            }
 
             void RenderPage()
             {
@@ -311,6 +329,7 @@ namespace ElementalLegion.Client.UI
             Action<int> setColor)
         {
             setLobbyAiDifficulty = setAiDifficulty;
+            lobbyLockedElements = null;
             RectTransform page = Center("Lobby", 1120, 650);
             Header(page, "DEPLOYMENT", "대기실", leave);
             lobbyCount = ui.Label(page, "Lobby player count", $"0 / {capacity}", 22, 725, 32, 164, 42, MenuUiArt.Gold);
@@ -369,7 +388,12 @@ namespace ElementalLegion.Client.UI
             ui.Label(options, "Element", "주력 원소", 21, 23, 0, 184, 35, MenuUiArt.Gold);
             ObservatoryUi.Panel(options, "Element rule", 23, 41, 362, 1, MenuUiArt.Rule);
             lobbyElement = ui.Dropdown(options, names, chosen, 23, 64, 368);
-            lobbyElement.onValueChanged.AddListener(index => setReady(index, false));
+            lobbyElement.onValueChanged.AddListener(index =>
+            {
+                // 잠긴 원소는 드롭다운으로도 고를 수 없다. 이전 선택으로 되돌린다.
+                if (LobbyElementLocked(index)) { lobbyElement.SetValueWithoutNotify(Math.Max(0, lobbySelection)); RefreshLobbyElement(); return; }
+                setReady(index, false);
+            });
             lobbyElement.gameObject.SetActive(false);
             lobbyStartingNames = names;
             lobbyMedallions = new Sprite[rules.Elements.Count];
@@ -452,6 +476,24 @@ namespace ElementalLegion.Client.UI
         }
 
         internal void SetLobbyChat(IReadOnlyList<LobbyChatMessage> messages) => lobbyChat.SetHistory(messages);
+
+        /// <summary>
+        /// 인터넷 대기실에서 계정이 해금하지 않은 원소 버튼을 잠근다. 서버도 잠긴 원소 변경을 거절하므로 표시용이다.
+        /// </summary>
+        internal void SetLobbyLockedElements(bool[] locked)
+        {
+            lobbyLockedElements = locked;
+            if (locked == null || elementChoices == null) return;
+            for (int index = 0; index < elementChoices.Length && index < locked.Length; index++)
+            {
+                if (!locked[index]) continue;
+                elementChoices[index].interactable = false;
+                elementChoices[index].GetComponentInChildren<TMP_Text>().text += " · 잠김";
+            }
+        }
+
+        private bool LobbyElementLocked(int index) =>
+            lobbyLockedElements != null && index < lobbyLockedElements.Length && lobbyLockedElements[index];
 
         internal bool ConsumeLobbyChatCancel(bool escapePressed) => lobbyChat?.ConsumeCancel(escapePressed) == true;
 
@@ -556,7 +598,8 @@ namespace ElementalLegion.Client.UI
                 for (int index = 0; index < starting.Count; index++)
                     if (starting[index] == self.Element) lobbyElement.SetValueWithoutNotify(index);
             lobbyElement.interactable = !self.Ready && !recovering;
-            foreach (Button choice in elementChoices) choice.interactable = !self.Ready && !recovering;
+            for (int index = 0; index < elementChoices.Length; index++)
+                elementChoices[index].interactable = !self.Ready && !recovering && !LobbyElementLocked(index);
             RefreshLobbyElement();
             readyButton.interactable = !recovering;
             readyButton.GetComponentInChildren<TMP_Text>().text = self.Ready ? "준비 취소" : "준비";

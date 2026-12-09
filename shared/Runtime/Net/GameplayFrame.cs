@@ -79,6 +79,12 @@ namespace ElementalLegion.Shared.Net
         public byte FocusAnchor { get; internal set; } = 1;
         /// <summary>응집로·점화로에서 산 공용 분대 이동속도 단계(0~4)다. 이동 예측에 같은 배율을 쓴다.</summary>
         public byte MoveSpeedRank { get; internal set; }
+        /// <summary>양성할 수 있는 원소 비트마스크다(주력 원소 + 전향·투입으로 얻은 원소).</summary>
+        public ulong Roster { get; internal set; }
+        public bool SplitUnlocked { get; internal set; }
+        public bool SplitArmed { get; internal set; }
+        public long SplitReadyTick { get; internal set; }
+        public bool InRoster(int element) => element >= 0 && element < 64 && (Roster & (1UL << element)) != 0;
         public ReadOnlySpan<SquadView> Squads => SquadBuffer;
         public byte RecallSquad { get; internal set; }
         public long RecallEndTick { get; internal set; }
@@ -111,7 +117,7 @@ namespace ElementalLegion.Shared.Net
         {
             Tick=-1;PlayerId=-1;Revision=0;SpatialReady=false;BasePosition=default;MainElement=BaseLevel=0;CoreBalance=0;Population=ReservedPopulation=PopulationCap=GarrisonCount=0;
             RallyingCount=0;GarrisonArrivals=0;TrainingLaneBuffer.Clear();TrainedCount=ConvertedCount=0;BuildingCount=CoreCount=AreaCount=CandidateCount=EventCount=0;
-            OwnBuildingCount=0;BattleWins=0;FocusAnchor=1;MoveSpeedRank=0;StandingBuffer.Clear();OwnerColorBuffer.Clear();TrainingQueueBuffer.Clear();
+            OwnBuildingCount=0;BattleWins=0;FocusAnchor=1;MoveSpeedRank=0;Roster=0;SplitUnlocked=SplitArmed=false;SplitReadyTick=0;StandingBuffer.Clear();OwnerColorBuffer.Clear();TrainingQueueBuffer.Clear();
             Journey=default;
             Array.Clear(SquadBuffer,0,SquadBuffer.Length);
             RecallSquad=0;RecallEndTick=RecallReadyTick=0;RecallSlotCount=0;Evacuation=default;

@@ -3,11 +3,22 @@ using ElementalLegion.Shared.Data;
 
 namespace ElementalLegion.Shared.Sim
 {
-    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15 }
+    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15, Split = 16 }
     public enum CommandAdmission { Accepted, UnknownPlayer, InvalidInput, StaleSequence, RateLimited, QueueFull }
-    public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted, WaypointLimit }
+    public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted, WaypointLimit, NotInRoster, SplitUnavailable }
     public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced,
-        QuantumDeparted, QuantumArrived }
+        QuantumDeparted, QuantumArrived,
+        // 대장 사망으로 분대가 무너졌다(Detail = 분대 번호, Amount = 전향 가능이 된 원소 수). 시야 안 관측자에게 보낸다.
+        CaptainFallen,
+        // 전향 가능 원소가 시간이 지나 중립이 됐다.
+        Neutralized,
+        // 분열이 해금됐다(본인만).
+        SplitUnlocked,
+        // 분열 돌진을 시작했다(Amount = 돌진 원소 수, Detail = 분대 번호).
+        SplitDash }
+
+    /// <summary>Converted 사건의 Detail 값이다. 접촉 전향은 대장을 잃은 분대 원소를 먼저 닿은 쪽이 가져간 경우다.</summary>
+    public enum ConversionCause { Kill, Contact }
 
     /// <summary>QuantumDeparted·QuantumArrived의 Detail 값이다. 시전자 소유자에게는 보내지 않고, 각 위치가 시야 안인 관측자에게만 보낸다.</summary>
     public enum QuantumMotionKind { Recall, Evacuation }
@@ -73,6 +84,9 @@ namespace ElementalLegion.Shared.Sim
         public static SimCommand UpgradeFacility(ulong sequence, int buildingId, FacilityUpgradeBranch branch, byte targetRank)
             => new SimCommand(CommandKind.UpgradeFacility, sequence, Vector2.Zero, null,
                 buildingId: buildingId, upgradeBranch: branch, targetRank: targetRank);
+        /// <summary>분열: 분대 일반 원소의 절반을 목표점 방향으로 돌진시킨다. 목표점은 Direction에 담는다.</summary>
+        public static SimCommand Split(ulong sequence, byte squad, Vector2 target)
+            => new SimCommand(CommandKind.Split, sequence, target, null, targetSquad: squad);
         public static SimCommand Demolish(ulong sequence, int buildingId)
             => new SimCommand(CommandKind.Demolish, sequence, Vector2.Zero, null, buildingId: buildingId);
     }
