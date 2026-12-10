@@ -52,6 +52,8 @@ export class RoomRelay {
             roomFailures: 0, accountFailures: new Map(), ipFailures: new Map(),
             generation: 1, players: new Map(), active: null, standby: null, nextOrder: 0, creatorPaired: false,
             lastState: null, lastListing: null, migrating: false, awaitingBridges: false, ended: false,
+            // 경험치는 이 방 객체가 직접 본 '시작된 방' 시간으로만 계산한다.
+            runningSince: null,
         };
         // 표준 소켓 이벤트를 쓰므로 연결 중 객체를 깨우는 저장 I/O가 필요 없다.
         this.timer = setInterval(() => this.sweep(this.now()), this.settings.heartbeatMs);
@@ -59,7 +61,7 @@ export class RoomRelay {
         return { ok: true };
     }
 
-    async issueTicket({ account, startElement, password, ip }) {
+    async issueTicket({ account, startElement, allowedElements, password, ip }) {
         const room = this.room;
         if (!this.isLive(room)) return { error: 'roomNotFound' };
         const denied = await this.checkPassword(room, account.id, ip, password);
@@ -73,7 +75,8 @@ export class RoomRelay {
         }
         if (this.tickets.size >= maxTickets) return { error: 'rateLimited' };
         const key = newProof();
-        this.tickets.set(key.proof, { account, element: startElement ?? null, expiresAt: now + ticketLifetime });
+        const allowed = Number.isSafeInteger(allowedElements) && allowedElements > 0 ? allowedElements : null;
+        this.tickets.set(key.proof, { account, element: startElement ?? null, allowed, expiresAt: now + ticketLifetime });
         return { ticket: key.key };
     }
 
@@ -241,7 +244,8 @@ export class RoomRelay {
         const error = this.canPlay(room, ticket.account.id);
         if (error) throw new Disconnect(error);
         const slot = {
-            account: ticket.account, element: ticket.element, player: connection.socket, bridge: null,
+            account: ticket.account, element: ticket.element, allowed: ticket.allowed, joinedAt: this.now(), awarded: false,
+            player: connection.socket, bridge: null,
             order: ++room.nextOrder, capable: false, leaving: false, terminal: false, authoritySent: false,
             key: key.key, proof: key.proof, deadline: this.now() + pairTimeout,
         };
@@ -256,8 +260,10 @@ export class RoomRelay {
         const bridgeKey = slot.key;
         slot.key = null;
         slot.deadline = this.now() + pairTimeout;
-        return this.sendControl(active, { kind: 'peer', bridgeKey, accountId: slot.account.id,
-            nickname: slot.account.nickname, startElement: slot.element });
+        const peer = { kind: 'peer', bridgeKey, accountId: slot.account.id, nickname: slot.account.nickname, startElement: slot.element };
+        // 방장 PC의 방 서버는 대기실 원소 변경을 이 해금 범위 안으로 제한한다.
+        if (slot.allowed !== null) peer.allowedElements = slot.allowed;
+        return this.sendControl(active, peer);
     }
 
     authenticateBridge(room, connection, proof) {
@@ -309,6 +315,7 @@ export class RoomRelay {
         if (running && tick === 0) this.observeOpening(session, state.openingPhase ?? 0, state.openingRemaining ?? 0);
         session.lastTick = tick ?? session.lastTick;
         room.lastState = now;
+        if (running && room.runningSince === null) room.runningSince = now;
         room.info = { ...room.info, count, running };
         if (changed || room.lastListing === null || now - room.lastListing >= listingRenewal) await this.publishRoom();
         if (connection.closed || this.room !== room || room.active !== session) return;
@@ -446,6 +453,7 @@ export class RoomRelay {
         const { role, slot, session } = connection;
         if (role === 'play' && slot && room.players.get(slot.account.id) === slot) {
             room.players.delete(slot.account.id);
+            this.awardPlayed(room, slot);
             this.resetBridge(slot);
             this.migration.playerGone(slot);
             if (room.creatorPaired && room.players.size === 0) void this.closeRoom('roomClosed');
@@ -500,11 +508,23 @@ export class RoomRelay {
         if (!room.ended) this.migration.sweep(now);
     }
 
+    /** 시작된 방에 머문 시간을 목록 객체의 계정 진행에 한 번만 기록한다. */
+    awardPlayed(room, slot) {
+        if (slot.awarded || room.runningSince === null) return;
+        slot.awarded = true;
+        const played = this.now() - Math.max(slot.joinedAt, room.runningSince);
+        if (!(played > 0)) return;
+        void Promise.resolve()
+            .then(() => this.env.DIRECTORY.getByName('global').award(slot.account.id, room.info.id, played))
+            .catch(error => console.warn('경험치 기록 실패', error?.name));
+    }
+
     async closeRoom(reason) {
         const room = this.room;
         if (!room || room.ended) return;
         room.ended = true;
         clearInterval(this.timer);
+        for (const slot of room.players.values()) this.awardPlayed(room, slot);
         for (const slot of room.players.values()) {
             this.migration.notice(slot, 4, room.generation, room.active?.lastTick ?? 0, slot.account.id === room.creator.id, reason);
         }

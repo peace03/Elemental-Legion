@@ -32,6 +32,9 @@ export function directoryRoute(path) {
     if (path === '/rooms') return { action: 'list', method: 'GET' };
     if (path === '/accounts') return { action: 'register', method: 'POST' };
     if (path === '/hosted-rooms') return { action: 'create', method: 'POST' };
+    // 계정 진행(경험치·주력 원소 해금). .NET 온라인 중계와 같은 경로·응답 형식이다.
+    if (path === '/progression') return { action: 'progress', method: 'GET' };
+    if (path === '/progression/unlock') return { action: 'unlock', method: 'POST' };
     const ticket = path.match(ticketRoute);
     return ticket ? { action: 'ticket', method: 'POST', roomId: ticket[1] } : null;
 }

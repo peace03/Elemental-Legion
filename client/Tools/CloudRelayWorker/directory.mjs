@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { ProgressionLedger, progressionRules } from './progression.mjs';
 import { newProof, sha256Hex } from './room-protocol.mjs';
 import { directoryRoute, reject, reply } from './routes.mjs';
 
@@ -115,11 +116,13 @@ export class DirectoryState {
     #profile;
     #clock;
     #rate = new RateWindows();
+    #progression;
 
     constructor(storage, env, clock = Date.now) {
         this.#storage = storage;
         this.#roomBinding = env.ROOMS;
         this.#profile = serviceProfile(env);
+        this.#progression = new ProgressionLedger(storage, progressionRules(env));
         this.#clock = clock;
     }
 
@@ -144,12 +147,32 @@ export class DirectoryState {
         const account = await this.#authenticate(request);
         if (!account) return reject('invalidAccount');
         if (!this.#rate.allow(`account:${account.id}`, 30, this.#clock())) return reject('rateLimited');
+        if (route.action === 'progress') return this.#progress(() => reply(this.#progression.get(account.id)));
         const { object, failure } = await readObject(request);
         if (failure) return failure;
+        if (route.action === 'unlock') {
+            if (Object.keys(object).some(field => field !== 'element')) return reject('invalidRequest');
+            return this.#progress(() => {
+                const result = this.#progression.unlock(account.id, object.element);
+                return result.error ? reject(result.error) : reply(result.view);
+            });
+        }
         const compatibility = this.#compatibilityError(object);
         if (compatibility) return reject(compatibility);
         if (route.action === 'create') return this.#create(account, object);
         return this.#ticket(route.roomId, account, object, ip);
+    }
+
+    /** 방 객체가 직접 본 참여 시간으로 경험치를 준다. 공개 경로가 없고 방 객체의 내부 호출만 받는다. */
+    award(accountId, roomId, playedMs) {
+        try { return this.#progression.award(accountId, roomId, playedMs); }
+        catch { return 0; }
+    }
+
+    // 손상된 기록·저장 오류의 세부 내용은 공개 응답에서 숨긴다.
+    #progress(action) {
+        try { return action(); }
+        catch { return reject('unavailable'); }
     }
 
     // 방 객체만 처음 공개할 때와 상태가 바뀌거나 목록 기한을 갱신할 때 이 메서드를 호출한다.
@@ -259,13 +282,22 @@ export class DirectoryState {
     }
 
     async #ticket(roomId, account, body, ip) {
-        const startElement = body.startElement ?? null;
-        if (startElement !== null && !this.#profile.elements.has(startElement)) return reject('invalidElement');
+        // 주력 원소는 계정이 해금한 것만 고를 수 있다. 고르지 않으면 기본 해금 원소다.
+        const startElement = body.startElement ?? this.#progression.defaultElement;
+        if (!this.#profile.elements.has(startElement)) return reject('invalidElement');
+        let allowedElements;
+        try {
+            if (!this.#progression.isUnlocked(account.id, startElement)) return reject('lockedElement');
+            // 방장 PC의 방 서버가 대기실 원소 변경도 해금 범위 안으로 제한하도록 함께 넘긴다.
+            allowedElements = Number(this.#progression.unlockedMask(account.id) | (1n << BigInt(startElement)));
+        } catch {
+            return reject('unavailable');
+        }
         const password = body.password ?? null;
         if (password !== null && typeof password !== 'string') return reject('invalidPassword');
         const entry = this.#liveEntries(this.#clock()).find(value => value.room.id === roomId && value.listed);
         if (!entry) return reject('roomNotFound');
-        const result = await this.#roomBinding.getByName(roomId).issueTicket({ account, startElement, password, ip });
+        const result = await this.#roomBinding.getByName(roomId).issueTicket({ account, startElement, allowedElements, password, ip });
         return result.error ? reject(result.error) : reply({ ticket: result.ticket });
     }
 }
