@@ -123,5 +123,16 @@ public sealed class LocalProgressionTests
         Assert.True(played > TimeSpan.Zero);
         Thread.Sleep(30);
         Assert.Equal(played, client.LocalPlayed);
+
+        // 경험치용 시간은 한 판에 한 번만 꺼낼 수 있다(정리 경로가 여러 번 불러도 중복 지급 없음).
+        Assert.Equal(played, client.ClaimLocalPlayed());
+        Assert.Equal(TimeSpan.Zero, client.ClaimLocalPlayed());
+
+        // 새 판을 시작하면 다시 꺼낼 수 있고, 대기실만 거친 세션은 0이다.
+        client.ConnectSingleplayer(rules.StartingElements[0], "테스터");
+        Assert.Equal(TimeSpan.Zero, client.ClaimLocalPlayed());
+        client.ConnectSingleplayer(rules.StartingElements[0], "테스터", startImmediately: true, openingEnabled: false);
+        Thread.Sleep(30);
+        Assert.True(client.ClaimLocalPlayed() > TimeSpan.Zero);
     }
 }

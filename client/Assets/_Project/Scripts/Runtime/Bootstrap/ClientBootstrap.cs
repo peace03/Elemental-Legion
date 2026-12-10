@@ -206,8 +206,6 @@ namespace ElementalLegion.Client.Bootstrap
         }
 
         internal void EndSession() => Disconnect();
-        /// <summary>로컬 전장(싱글플레이·튜토리얼)이 시작된 뒤 흐른 시간이다. 로컬 진행 경험치에 쓴다.</summary>
-        internal TimeSpan LocalPlayed => connection?.LocalPlayed ?? TimeSpan.Zero;
         /// <summary>현재 본 여정의 확인 의도만 보관하고, 승계가 끝난 동일 여정에서 한 번 전송한다.</summary>
         internal void RequestJourneyAcknowledgment()
         {
@@ -1277,6 +1275,8 @@ namespace ElementalLegion.Client.Bootstrap
             tutorialGuide?.Bind(null, input != null ? input.Controls : null);
             if (connection == null) return;
             if (connection.FinalJourney.Id > 0) FinalJourney = connection.FinalJourney;
+            // 승리·패배·중도 이탈·연결 실패·씬 종료가 모두 이 정리를 거치므로 여기서 로컬 전장 경험치를 한 번 준다.
+            flow?.FinishLocalSession(connection);
             connection.FogChanged -= OnFogChanged; connection.UnitsForgotten -= OnForgotten;
             connection.WorldConfigured -= ConfigureWorld;
             connection.MigrationChanged -= OnMigration;

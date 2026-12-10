@@ -34,10 +34,16 @@ namespace ElementalLegion.Client.Bootstrap
         private string progressionServiceUrl;
         /// <summary>오프라인(싱글플레이·튜토리얼) 진행. 처음 쓸 때 이 PC 사용자 폴더에서 읽는다.</summary>
         private LocalProgression localProgression;
-        /// <summary>현재 로컬 전장 시간을 이미 경험치로 바꿨으면 true다. 한 판에 한 번만 준다.</summary>
-        private bool localAwarded;
+        private LocalSessionRewards localRewards;
 
         private LocalProgression Local => localProgression ??= LocalProgressionStore.Load(rules);
+
+        /// <summary>
+        /// 전장 연결을 정리할 때(ClientBootstrap.DisconnectTransport) 부른다. 로컬 전장(싱글플레이·튜토리얼)이면 머문 시간을
+        /// 온라인과 같은 규칙으로 로컬 경험치로 바꿔 저장한다. 승리·패배·중도 이탈·종료 어느 경로든 연결마다 한 번만 준다.
+        /// </summary>
+        internal long FinishLocalSession(ClientConnection connection) =>
+            (localRewards ??= new LocalSessionRewards(() => Local, LocalProgressionStore.Save)).Finish(connection);
 
         private static string ReadRelayTestUrl()
         {
@@ -343,7 +349,6 @@ namespace ElementalLegion.Client.Bootstrap
             if (busy) return;
             // 오프라인에서도 로컬 진행에서 해금한 주력 원소만 고를 수 있다. 잠긴 원소를 고른 상태면 해금한 첫 원소로 바꾼다.
             element = LocalUnlockedIndex(element);
-            localAwarded = false;
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
             transport.ConnectSingleplayer(rules.StartingElements[element], preferences.Nickname,
                 startImmediately: false, initialAiCount: 1, openingEnabled: true, allowedElements: Local.UnlockedMask);
@@ -357,7 +362,6 @@ namespace ElementalLegion.Client.Bootstrap
         private void StartTutorial()
         {
             if (busy) return;
-            localAwarded = false;
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
             transport.ConnectTutorial(rules.StartingElements[element], preferences.Nickname, Local.UnlockedMask);
             StartCoroutine(ConnectToRoom(null, transport));
@@ -403,13 +407,6 @@ namespace ElementalLegion.Client.Bootstrap
             screen.SetLobbyLockedElements(LocalLockedElements(), option => UnlockLocalElement(transport, option), LocalProgressionSummary(notice));
         }
 
-        /// <summary>끝난 로컬 전장의 시간을 온라인과 같은 규칙으로 경험치로 바꾼다. 같은 판은 한 번만 준다.</summary>
-        private void AwardLocalSession(TimeSpan played)
-        {
-            if (localAwarded) return;
-            localAwarded = true;
-            if (Local.Award(played) > 0) LocalProgressionStore.Save(Local);
-        }
 
         /// <summary>target이 null이고 local이 있으면 싱글플레이 연결이다.</summary>
         private IEnumerator ConnectToRoom(JoinTarget target, ClientConnection local = null)
