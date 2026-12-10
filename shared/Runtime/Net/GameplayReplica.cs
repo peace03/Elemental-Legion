@@ -31,9 +31,7 @@ namespace ElementalLegion.Shared.Net
         public int PendingBytes=>queuedBytes+(assembling>=0?total:0);
         public bool Overflowed {get;private set;}
         public string FailureReason {get;private set;}=string.Empty;
-        /// <summary>인구 상한 초과 프레임은 인프로세스 싱글플레이(치트)에서만 허용한다. 멀티플레이 기본값은 false다.</summary>
-        internal bool AllowOverPopulationCap{get;set;}
-        public GameplayReplica(GameRules rules,bool allowOverPopulationCap=false){AllowOverPopulationCap=allowOverPopulationCap;this.rules=rules??throw new ArgumentNullException(nameof(rules));State=new GameplayFrame(rules);spare=new GameplayFrame(rules);}
+        public GameplayReplica(GameRules rules){this.rules=rules??throw new ArgumentNullException(nameof(rules));State=new GameplayFrame(rules);spare=new GameplayFrame(rules);}
         public bool BindPlayer(int player){if(player<=0||owner>0&&owner!=player||queue.Count>0&&queue.Peek().Owner!=player)return false;owner=player;return true;}
         public bool HasExpired(double now)=>Overflowed||queue.Count>0&&now-queue.Peek().At>2||assembling>=0&&now-partialAt>2;
         public bool TryAccept(NetDataReader reader,double now)
@@ -54,7 +52,7 @@ namespace ElementalLegion.Shared.Net
             if(!received[part]){received[part]=true;receivedCount++;}
             if(receivedCount!=(total+GameplayCodec.PayloadBytes-1)/GameplayCodec.PayloadBytes)return false;
             bodyReader.SetSource(scratch,0,total);
-            if(!GameplayCodec.ReadBody(bodyReader,rules,spare,tick,player,fog,AllowOverPopulationCap)){assembling=-1;return Fail("완성된 신뢰 관측의 검증에 실패했습니다.");}
+            if(!GameplayCodec.ReadBody(bodyReader,rules,spare,tick,player,fog)){assembling=-1;return Fail("완성된 신뢰 관측의 검증에 실패했습니다.");}
             if(queuedBytes+total>GameplayCodec.MaxBytes){Overflowed=true;assembling=-1;return false;}
             byte[] bytes=ArrayPool<byte>.Shared.Rent(total);Array.Copy(scratch,bytes,total);
             queue.Enqueue(new QueuedFrame(bytes,total,player,tick,fog,now));queuedBytes+=total;completed=tick;assembling=-1;return true;
@@ -67,7 +65,7 @@ namespace ElementalLegion.Shared.Net
             {
                 if(next.Owner!=fog.PlayerId||owner>0&&next.Owner!=owner)return false;
                 bodyReader.SetSource(next.Bytes,0,next.Length);
-                if(!GameplayCodec.ReadBody(bodyReader,rules,spare,next.Tick,next.Owner,next.Revision,AllowOverPopulationCap))return false;
+                if(!GameplayCodec.ReadBody(bodyReader,rules,spare,next.Tick,next.Owner,next.Revision))return false;
                 spare.BuildingCount=Filter(spare.BuildingBuffer,spare.BuildingCount,ObservedEntityKind.Building,next.Tick);
                 spare.CoreCount=Filter(spare.CoreBuffer,spare.CoreCount,ObservedEntityKind.Core,next.Tick);
                 spare.AreaCount=Filter(spare.AreaBuffer,spare.AreaCount,ObservedEntityKind.Area,next.Tick);

@@ -87,7 +87,8 @@ namespace ElementalLegion.Shared.Sim
                     FocusAnchor = player.FocusAnchor, Squads = CaptureSquads(player),
                     RecallSquad = player.RecallSquad, RecallEndTick = player.RecallEndTick, RecallReadyTick = player.RecallReadyTick,
                     RecallSequence = player.RecallSequence, RecallArrivalSlots = CopyRecallSlots(player),
-                    Roster = player.Roster, SplitUnlocked = player.SplitUnlocked, SplitArmed = player.SplitArmed, SplitReadyTick = player.SplitReadyTick
+                    Roster = player.Roster, SplitUnlocked = player.SplitUnlocked, SplitArmed = player.SplitArmed, SplitReadyTick = player.SplitReadyTick,
+                    Formation = player.Formation
                 };
             }
             for (int index = 0; index < snapshot.Units.Length; index++)
@@ -289,10 +290,12 @@ namespace ElementalLegion.Shared.Sim
                     MoveSpeedRank = saved.MoveSpeedRank,
                     Roster = saved.Roster | 1UL << saved.MainElement,
                     SplitUnlocked = saved.SplitUnlocked, SplitArmed = saved.SplitArmed, SplitReadyTick = saved.SplitReadyTick,
+                    Formation = saved.Formation,
                     PopulationCap = rules.PopulationCap(saved.BaseLevel), Vision = new VisionGrid(rules.MapSize, rules.CellSize)
                 };
                 Check((saved.Roster >> rules.Elements.Count) == 0 && (!saved.SplitArmed || saved.SplitUnlocked) &&
                     saved.SplitReadyTick >= 0 && saved.SplitReadyTick <= Tick + rules.SplitCooldownTicks, "양성 목록·분열 상태");
+                Check(saved.Formation is FormationMode.FrontBack or FormationMode.OuterInner, "진형 방식");
                 Check(saved.MoveSpeedRank == 0 || saved.MoveSpeedRank <= GameRules.MaxFacilityUpgradeRank &&
                     GameRules.FacilityUpgradeRequiredLevel(saved.MoveSpeedRank) <= saved.BaseLevel, "공용 이동속도 단계");
                 RestoreSquads(world, player, saved);
@@ -542,7 +545,9 @@ namespace ElementalLegion.Shared.Sim
                     unit.NeutralReturning = true;
             }
             foreach (PlayerState player in world.Players)
-                Check(player.Population + player.TrainingCount <= player.PopulationCap, "예약 인구");
+                // 접촉 전향은 인구 상한을 넘길 수 있다. 상한 초과 중에는 새 양성 예약이 없으므로 양성 예약은 상한 안, 인구는 최대 인구 안을 본다.
+                Check(player.Population + player.TrainingCount <= player.PopulationCap ||
+                    player.Population <= world.Rules.MaxPopulation && player.TrainingCount <= player.PopulationCap, "예약 인구");
             RestoreCaptains(world);
         }
 
@@ -593,7 +598,8 @@ namespace ElementalLegion.Shared.Sim
                 previous = item.Id;
             }
             foreach (PlayerState player in world.Players)
-                Check(player.Population + player.ReservedPopulation <= player.PopulationCap, "후보 예약 인구");
+                Check(player.Population + player.ReservedPopulation <= player.PopulationCap ||
+                    player.Population <= world.Rules.MaxPopulation && player.ReservedPopulation <= player.PopulationCap, "후보 예약 인구");
         }
 
         internal static void Check(bool valid, string field)
@@ -789,6 +795,8 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong Roster;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool SplitUnlocked, SplitArmed;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long SplitReadyTick;
+            // 원형 진형 방식이다. 기본값(앞뒤)은 기록하지 않아 이전 저장도 그대로 읽힌다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public FormationMode Formation;
             public string Nickname;
             public int Id, Slot, MainElement, BaseLevel, BattleWins;
             public Vector2 BasePosition, LegionPosition, Heading;

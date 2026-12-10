@@ -180,13 +180,13 @@ public sealed class TrainingBotTests
         var basePosition = new Vector2(200, 200);
         var reservePosition = basePosition + new Vector2(0, rules.BaseRadius + rules.SlotSpacing);
         setup.Players.Add(new PlayerSpawn(1, "water", basePosition, new Vector2(200, 500), 1, 100, true));
-        // 수비대 대장은 반대편에 두고 집결 대상에서 뺀다.
+        // 수비대 대장은 반대편에 둔다. 대장도 집결 대상이지만 일반 원소를 먼저 보내므로 1기만 집결시켜 대장을 남긴다.
         setup.Units.Add(new UnitSpawn(1, "earth", basePosition - new Vector2(0, rules.BaseRadius + rules.SlotSpacing), garrison: true));
         if (hasReserve) setup.Units.Add(new UnitSpawn(1, "earth", reservePosition, garrison: true));
         setup.Units.Add(new UnitSpawn(1, "wind", new Vector2(200, 500)));
         var world = new SimulationWorld(rules, setup, 1);
 
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(1)));
+        if (hasReserve) Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(1, 1, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Train(2, "water")));
         int ticks = (int)Math.Ceiling(rules.NatureTrainSeconds * rules.TickRate) + 4;
         for (int tick = 0; tick < ticks; tick++) world.Step();
@@ -200,7 +200,9 @@ public sealed class TrainingBotTests
         Assert.Equal(hasReserve, view.IsRallying);
         Assert.Equal(hasReserve ? 1 : 0, view.RallyingCount);
         Assert.Equal(2, view.GarrisonCount - view.RallyingCount);
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(3)));
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(3, 1, 1)));
+        // 집결 출발 틱에는 아직 걷지 않는다. 원형 진형에서는 새 원소가 이미 제자리에 서 있으므로 한 틱 더 본다.
+        world.Step();
         world.Step();
         Assert.NotEqual(trainedPosition, Assert.Single(view.Units, unit => unit.Id == trained.Id).Position);
         Assert.Equal(hasReserve ? 2 : 1, view.RallyingCount);

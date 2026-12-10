@@ -170,6 +170,17 @@ namespace ElementalLegion.Shared.Data
         public float MinimumSeparation { get; }
         public float CatchUpDistance { get; }
         public float CatchUpSpeedMultiplier { get; }
+        /// <summary>
+        /// 원형 진형에서 원소를 앞(바깥)·뒤(안쪽)에 놓는 성향 가중치다. legion.formation.traits.
+        /// 내구(체력×방어)는 앞으로, 사거리는 뒤로 민다. 치유는 뒤로, 아군 오라는 가운데 쪽으로, 적 오라·흡혈은 앞으로 민다.
+        /// </summary>
+        public float FormationDurabilityWeight { get; }
+        public float FormationRangeWeight { get; }
+        public float FormationHealerPull { get; }
+        public float FormationAllyAuraPull { get; }
+        public float FormationEnemyAuraPush { get; }
+        public float FormationLifestealPush { get; }
+        private float[] formationScores;
         public float LeashDistance { get; }
         public float RallySpeedMultiplier { get; }
         public float BaseRadius { get; }
@@ -331,6 +342,12 @@ namespace ElementalLegion.Shared.Data
             CatchUpSpeedMultiplier = Positive(root, "legion.formation.catchUpSpeedMultiplier");
             if (CatchUpSpeedMultiplier <= 1 || float.IsInfinity(LegionSpeed * CatchUpSpeedMultiplier))
                 throw Invalid("legion.formation.catchUpSpeedMultiplier", "1보다 크고 적용 속도가 유한해야 합니다.");
+            FormationDurabilityWeight = NonNegative(root, "legion.formation.traits.durability", 10);
+            FormationRangeWeight = NonNegative(root, "legion.formation.traits.range", 10);
+            FormationHealerPull = NonNegative(root, "legion.formation.traits.healer", 10);
+            FormationAllyAuraPull = NonNegative(root, "legion.formation.traits.allyAura", 10);
+            FormationEnemyAuraPush = NonNegative(root, "legion.formation.traits.enemyAura", 10);
+            FormationLifestealPush = NonNegative(root, "legion.formation.traits.lifesteal", 10);
             LeashDistance = Positive(root, "legion.leashDistance");
             RallySpeedMultiplier = Positive(root, "legion.rally.speedMultiplier");
             for (int index = 0; index < FacilityKeys.Length; index++)
@@ -943,6 +960,42 @@ namespace ElementalLegion.Shared.Data
             if (value < min || value > max || value != Math.Truncate(value)) throw Invalid(path, "정수 범위를 벗어났습니다.");
             return (int)value;
         }
+        /// <summary>
+        /// 원소의 전열 점수다. 클수록 원형 진형의 앞쪽(앞뒤 방식) 또는 바깥 고리(바깥안 방식)에 선다.
+        /// 내구 = 체력×(1+방어/100)을 원소 중 최댓값으로 나눈 값, 사거리도 최댓값으로 나눈 값으로 맞춘 뒤 가중치를 곱한다.
+        /// </summary>
+        public float FormationScore(int element)
+        {
+            float[] scores = formationScores;
+            if (scores == null)
+            {
+                scores = new float[Elements.Count];
+                float durable = 0, reach = 0;
+                foreach (ElementDefinition item in Elements)
+                {
+                    durable = Math.Max(durable, item.Hp * (1 + item.Armor / 100f));
+                    reach = Math.Max(reach, item.Range);
+                }
+                for (int index = 0; index < scores.Length; index++)
+                {
+                    ElementDefinition item = Elements[index];
+                    float score = FormationDurabilityWeight * item.Hp * (1 + item.Armor / 100f) / Math.Max(1e-6f, durable) -
+                        FormationRangeWeight * item.Range / Math.Max(1e-6f, reach);
+                    score += item.Effect switch
+                    {
+                        EffectKind.Heal => -FormationHealerPull,
+                        EffectKind.ShieldAura or EffectKind.HasteAura => -FormationAllyAuraPull,
+                        EffectKind.SmokeAura => FormationEnemyAuraPush,
+                        EffectKind.Lifesteal => FormationLifestealPush,
+                        _ => 0
+                    };
+                    scores[index] = score;
+                }
+                formationScores = scores;
+            }
+            return element >= 0 && element < scores.Length ? scores[element] : 0;
+        }
+
         private static float Positive(JToken root, string path)
         {
             double value = Number(root, path);

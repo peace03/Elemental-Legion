@@ -3,7 +3,7 @@ using ElementalLegion.Shared.Data;
 
 namespace ElementalLegion.Shared.Sim
 {
-    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15, Split = 16 }
+    public enum CommandKind { MoveDir, Train, Rally, Build, UpgradeBase, CancelTraining, MoveTo, Transfer, Focus, Recall, AcknowledgeJourney = 10, QuickTransfer = 11, UpgradeFacility = 12, Evacuate = 13, Demolish = 14, CancelEvacuation = 15, Split = 16, Formation = 17 }
     public enum CommandAdmission { Accepted, UnknownPlayer, InvalidInput, StaleSequence, RateLimited, QueueFull }
     public enum CommandFailure { None, InsufficientCores, PopulationCap, Busy, NotUnlocked, InvalidPlacement, BuildingLimit, MaxLevel, TrainingNotWaiting, RecallInterrupted, WaypointLimit, NotInRoster, SplitUnavailable }
     public enum SimEventKind { CommandRejected, Attack, Reaction, Death, Converted, CoreDropped, CorePickedUp, Trained, Healed, ShieldPulse, Impact, CommandApplied, BaseUnderAttack, Rescued, CoresProduced,
@@ -22,6 +22,13 @@ namespace ElementalLegion.Shared.Sim
 
     /// <summary>QuantumDeparted·QuantumArrived의 Detail 값이다. 시전자 소유자에게는 보내지 않고, 각 위치가 시야 안인 관측자에게만 보낸다.</summary>
     public enum QuantumMotionKind { Recall, Evacuation }
+
+    /// <summary>
+    /// 대장을 중심으로 한 원형 진형에서 원소를 놓는 방식이다. 플레이어마다 하나이고 네 분대에 함께 적용한다.
+    /// FrontBack: 원 모양은 그대로 두고, 전열 점수가 높은 원소를 진행 방향 앞쪽, 낮은 원소를 뒤쪽에 둔다(기본값).
+    /// OuterInner: 전열 점수가 높은 원소를 바깥 고리, 낮은 원소를 대장 가까운 안쪽 고리에 둔다.
+    /// </summary>
+    public enum FormationMode : byte { FrontBack = 0, OuterInner = 1 }
 
     /// <summary>지점 이동이 분대 경로를 바꾸는 방식이다. Shift 우클릭은 경유점을 추가하고, 누른 채 끌면 마지막 경유점만 옮긴다.</summary>
     public enum RouteMode : byte { Replace, Append, ReplaceLast }
@@ -87,6 +94,9 @@ namespace ElementalLegion.Shared.Sim
         /// <summary>분열: 분대 일반 원소의 절반을 목표점 방향으로 돌진시킨다. 목표점은 Direction에 담는다.</summary>
         public static SimCommand Split(ulong sequence, byte squad, Vector2 target)
             => new SimCommand(CommandKind.Split, sequence, target, null, targetSquad: squad);
+        /// <summary>진형 방식을 바꾼다. 방식 값은 Count에 담는다.</summary>
+        public static SimCommand Formation(ulong sequence, FormationMode mode)
+            => new SimCommand(CommandKind.Formation, sequence, Vector2.Zero, null, count: (int)mode);
         public static SimCommand Demolish(ulong sequence, int buildingId)
             => new SimCommand(CommandKind.Demolish, sequence, Vector2.Zero, null, buildingId: buildingId);
     }

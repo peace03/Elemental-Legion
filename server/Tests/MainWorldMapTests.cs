@@ -440,15 +440,15 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
 
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.QuickTransfer(2, 1, 2)));
         world.Step();
-        // 대장은 분대를 떠나지 않으므로 1번 분대 대장을 뺀 2기만 옮겨 간다.
-        Assert.Equal(2, view.Units.Count(u => u.IsReinforcing && u.DestinationSquadId == 2));
+        // 일반 원소 2기와 1번 분대 대장(일반 원소로 바뀜)까지 3기가 옮겨 가고 1번 분대는 사라진다.
+        Assert.Equal(3, view.Units.Count(u => u.IsReinforcing && u.DestinationSquadId == 2));
         for (int step = 0; step < 44 * rules.TickRate; step++)
         {
             world.Step();
             Assert.All(view.Units, unit => Assert.False(layout.OverlapsObstacle(unit.Position, rules.MinimumSeparation * .5f)));
         }
         Assert.All(view.Units.Where(unit => unit.SquadId != 1), unit => Assert.True(unit.SquadId == 2 && !unit.IsReinforcing));
-        Assert.Equal(3, view.Units.Count(unit => unit.SquadId == 2));
+        Assert.Equal(4, view.Units.Count(unit => unit.SquadId == 2));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Recall(3, 2)));
         world.Step();
         Assert.Equal(2, view.RecallSquad);

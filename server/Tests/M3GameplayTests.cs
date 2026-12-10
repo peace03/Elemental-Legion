@@ -22,7 +22,8 @@ public sealed class M3GameplayTests
         setup.Units.Add(new UnitSpawn(1, "earth", new Vector2(47, 40), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
         Assert.False(world.GetView(1).IsRallying);
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(1)));
+        // 대장도 집결 대상이므로 일반 원소 1기만 보내 대장을 대기 병력으로 남긴다.
+        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(1, SimCommand.Rally(1, 1, 1)));
         Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.Rally(1)));
         world.Step();
         Assert.True(world.GetView(1).IsRallying);
@@ -59,7 +60,8 @@ public sealed class M3GameplayTests
         var world = new SimulationWorld(rules, setup, 1);
         var view = world.GetView(1);
         Assert.Equal(0, view.GarrisonArrivals);
-        world.TryEnqueue(1, SimCommand.Rally(1));
+        // 대장도 집결 대상이므로 마지막 예비 원소 1기만 보낸다.
+        world.TryEnqueue(1, SimCommand.Rally(1, 1, 1));
         world.Step();
         Assert.True(view.IsRallying);
         for (int tick = 0; tick < 300 && view.GarrisonCount > 1; tick++) world.Step();

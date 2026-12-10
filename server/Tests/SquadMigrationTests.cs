@@ -27,7 +27,7 @@ namespace ElementalLegion.Tests
             var rules = GameRulesTests.Rules();
             var setup = new WorldSetup();
             setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100), new Vector2(100, 180)));
-            // 1번·4번 분대 대장은 남고, 그 뒤의 일반 원소(2번)만 4번 분대로 옮겨 간다.
+            // 1번 분대의 일반 원소(2번)와 대장(1번, 일반 원소로 바뀜)이 4번 분대로 옮겨 간다.
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 180)));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(101.5f, 180), health: 18));
             setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 110), garrison: true));
@@ -43,7 +43,7 @@ namespace ElementalLegion.Tests
             }
             world.Step(); resumed.Step();
             Assert.Equal(JsonConvert.SerializeObject(world.CaptureMigrationState()), JsonConvert.SerializeObject(resumed.CaptureMigrationState()));
-            Assert.Equal(1, resumed.GetView(1).Squads[3].ReinforcingCount);
+            Assert.Equal(2, resumed.GetView(1).Squads[3].ReinforcingCount);
             var original = Assert.Single(resumed.GetView(1).Units, unit => unit.Id == 2);
             string checkpoint = JsonConvert.SerializeObject(resumed.CaptureCheckpoint());
             var disk = SimulationWorld.RestoreCheckpoint(rules, JsonConvert.DeserializeObject<WorldCheckpoint>(checkpoint)!);
@@ -57,7 +57,7 @@ namespace ElementalLegion.Tests
             Assert.True(disk.TryResumeGhost(1));
             var view = disk.GetView(1);
             for (int tick = 0; tick < 600 && view.Squads[3].ReinforcingCount > 0; tick++) disk.Step();
-            Assert.Equal(2, view.Squads[3].JoinedCount);
+            Assert.Equal(3, view.Squads[3].JoinedCount);
             Assert.Equal(3, view.Population);
         }
 
