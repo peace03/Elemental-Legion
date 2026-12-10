@@ -29,7 +29,7 @@ public static class PlayerHostedServer
     private sealed record StartRequest(Uri Origin, string RoomId, byte[] Key, bool Standby, ulong Generation);
     private sealed record ControlMessage(string? Kind, string? Title, int? MinimumPlayers, int? Capacity,
         string? CreatorId, string? CreatorNickname, int? Version, string? DataHash,
-        string? BridgeKey, string? AccountId, string? Nickname, int? StartElement,
+        string? BridgeKey, string? AccountId, string? Nickname, int? StartElement, ulong? AllowedElements,
         ulong? Generation, bool? Standby, string? LeavingAccountId, ulong? SnapshotGeneration,
         string[]? Accounts, ulong? BackupNumber, long? Tick);
 
@@ -247,7 +247,7 @@ public static class PlayerHostedServer
                                 if (peers[index].IsCompleted) { await peers[index]; peers.RemoveAt(index); }
                             if (!active || peers.Count >= capacity) throw new InvalidDataException("참가 연결을 받을 수 없습니다.");
                             peers.Add(RunBridge(Rooms, request.RoomId, SocketUri(request.Origin, request.RoomId, "bridge"), ReadKey(message.BridgeKey),
-                                account, message.StartElement, Math.Max(12, rules.CommandRateLimit * 2), factory, connections.Token));
+                                account, message.StartElement, message.AllowedElements, Math.Max(12, rules.CommandRateLimit * 2), factory, connections.Token));
                             break;
                         case "backup":
                             if (active) Rooms.RequestHostedBackup();
@@ -348,7 +348,7 @@ public static class PlayerHostedServer
     }
 
     private static async Task RunBridge(OnlineRooms rooms, string roomId, Uri bridge, byte[] key, AccountIdentity account,
-        int? startElement, int maxMessages, Func<ClientWebSocket>? connectSocketFactory, CancellationToken stop)
+        int? startElement, ulong? allowedElements, int maxMessages, Func<ClientWebSocket>? connectSocketFactory, CancellationToken stop)
     {
         using ClientWebSocket socket = connectSocketFactory?.Invoke() ?? new ClientWebSocket();
         using var authentication = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -358,7 +358,7 @@ public static class PlayerHostedServer
             await Authenticate(socket, bridge, key, connectSocketFactory == null, authentication.Token);
             authentication.CancelAfter(Timeout.InfiniteTimeSpan);
             stop.ThrowIfCancellationRequested();
-            string? denied = rooms.AttachHosted(roomId, account, startElement, out OnlinePeer? peer);
+            string? denied = rooms.AttachHosted(roomId, account, startElement, out OnlinePeer? peer, allowedElements);
             if (denied != null) { await OnlineGameServer.RejectSocket(socket, denied); return; }
             await peer!.Run(socket, maxMessages, stop);
         }

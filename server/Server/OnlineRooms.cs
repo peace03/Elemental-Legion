@@ -382,16 +382,21 @@ internal sealed class OnlineRooms : BackgroundService
     }
 
     /// <summary>중계에서 인증한 참가자의 현재 대기실 및 기존 플레이어 복귀 자격을 확인한다.</summary>
-    public string? AttachHosted(string roomId, AccountIdentity account, int? startElement, out OnlinePeer? peer)
+    /// <param name="allowedElements">중계가 확인한 계정 해금 원소 비트다. 있으면 대기실 원소 변경을 이 범위로 제한한다.</param>
+    public string? AttachHosted(string roomId, AccountIdentity account, int? startElement, out OnlinePeer? peer, ulong? allowedElements = null)
     {
         peer = null;
         if (startElement.HasValue && !rules.StartingElements.Contains(startElement.Value)) return "invalidElement";
+        if (startElement.HasValue && allowedElements.HasValue && (allowedElements.Value & (1UL << startElement.Value)) == 0)
+            return "lockedElement";
         lock (gate)
         {
             if (stopping || store != null) return "unavailable";
             string? error = CanEnter(roomId, account.Id, out Room? room);
             if (error != null) return error;
             peer = AttachPeer(room!, account, startElement ?? rules.StartingElements[0], joinFresh: false);
+            // 승계로 이어 받은 원소는 이미 그 방에서 쓰던 것이므로 함께 허용한다.
+            if (allowedElements.HasValue) peer.AllowedElements = allowedElements.Value | (1UL << peer.Element);
             if (peer.Owner > 0) BeginGame(room!, peer, peer.Owner, resumed: true);
             return null;
         }

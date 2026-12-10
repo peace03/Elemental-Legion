@@ -345,8 +345,9 @@ internal sealed partial class HostedRelay
             slot.Key = null;
         }
         if (active == null || key == null) return;
+        // 방장 PC의 방 서버가 대기실 원소 변경도 계정 해금 범위 안으로 제한하도록 해금 비트를 함께 보낸다.
         await Control(active, new { kind = "peer", bridgeKey = key, accountId = slot.Account.Id,
-            nickname = slot.Account.Nickname, startElement = slot.Element }, cancellation);
+            nickname = slot.Account.Nickname, startElement = slot.Element, allowedElements = AllowedElements(slot) }, cancellation);
     }
 
     private async Task ConnectBridge(string id, WebSocket socket, byte[] proof, CancellationToken cancellation)
