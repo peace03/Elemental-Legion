@@ -89,6 +89,53 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
+        [Test]
+        public void LockedStartingChoicesShowALockThatDisappearsOnceUnlocked()
+        {
+            var document = new GameDataDocument(AssetDatabase.LoadAssetAtPath<TextAsset>(
+                "Packages/com.elementallegion.shared/Data/gamedata.json").text);
+            var rules = new GameRules(document);
+            string[] names = rules.Elements.Select((_, index) => (string)document.Root["elements"][index]["displayName"]).ToArray();
+            string[] starting = rules.StartingElements.Select(index => names[index]).ToArray();
+            Assembly client = typeof(ClientFlow).Assembly;
+            Type screenType = client.GetType("ElementalLegion.Client.UI.ClientScreen", true);
+            Type skinType = client.GetType("ElementalLegion.Client.UI.ObservatoryUi", true);
+            TMP_FontAsset font = TMP_FontAsset.CreateFontAsset(AssetDatabase.LoadAssetAtPath<Font>(
+                "Assets/ThirdParty/NotoSansKR/NotoSansKR-Regular.otf"), 40, 5,
+                UnityEngine.TextCore.LowLevel.GlyphRenderMode.SDFAA, 1024, 1024, AtlasPopulationMode.Dynamic, true);
+            var root = new GameObject("Starting element lock test");
+            try
+            {
+                Component screen = root.AddComponent(screenType);
+                object skin = Activator.CreateInstance(skinType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { font }, null);
+                Call(screen, "Initialize", skin, 0, true);
+                Call(screen, "BuildLobby", starting, rules, 0, rules.MaxPlayers, (Action<int, bool>)((_, __) => { }),
+                    (Action<int>)(_ => { }), (Action<int, AiDifficulty>)((_, __) => { }), (Action)(() => { }), (Action)(() => { }), (Action<int>)(_ => { }));
+                var locked = new bool[starting.Length];
+                for (int index = 1; index < locked.Length; index += 2) locked[index] = true;
+                Call(screen, "SetLobbyLockedElements", locked, null, null);
+                var choices = root.GetComponentsInChildren<UnityEngine.UI.Button>(true);
+                for (int index = 0; index < starting.Length; index++)
+                {
+                    var choice = choices.Single(button => button.name == starting[index]);
+                    Transform icon = choice.transform.Find("Element lock");
+                    Assert.That(icon, Is.Not.Null, starting[index]);
+                    Assert.That(icon.gameObject.activeSelf, Is.EqualTo(locked[index]), starting[index]);
+                    // 자물쇠는 버튼(해금 요청) 클릭을 막지 않는다.
+                    Assert.That(icon.GetComponentsInChildren<UnityEngine.UI.Graphic>(true).All(graphic => !graphic.raycastTarget), Is.True);
+                }
+
+                Call(screen, "SetLobbyLockedElements", new bool[starting.Length], null, null);
+                Assert.That(choices.Where(button => starting.Contains(button.name))
+                    .All(button => !button.transform.Find("Element lock").gameObject.activeSelf), Is.True);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(font);
+            }
+        }
+
         private static void Call(Component screen, string name, params object[] args) =>
             screen.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(screen, args);
     }

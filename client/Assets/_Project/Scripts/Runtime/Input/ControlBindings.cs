@@ -8,12 +8,15 @@ namespace ElementalLegion.Client.Input
     public sealed class ControlBindings
     {
         private const string Preference = "ElementalLegion.Controls";
+        /// <summary>저장된 키 배치의 기본값 판. 2부터 분열 기본 키가 F에서 스페이스바로 바뀌었다.</summary>
+        private const string VersionPreference = "ElementalLegion.Controls.Version";
+        private const int CurrentVersion = 2;
         private static readonly Key[] Defaults =
         {
             Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow,
             Key.LeftArrow, Key.RightArrow, Key.G, Key.Escape, Key.Tab,
             Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-            Key.Q, Key.E, Key.F
+            Key.Q, Key.E, Key.Space
         };
         private readonly Key[] keys = (Key[])Defaults.Clone();
         public const int Rally = 8, Menu = 9, Dashboard = 10;
@@ -30,8 +33,20 @@ namespace ElementalLegion.Client.Input
         public static ControlBindings Load()
         {
             var result = new ControlBindings();
-            result.Restore(PlayerPrefs.GetString(Preference));
+            if (result.Restore(PlayerPrefs.GetString(Preference)) && PlayerPrefs.GetInt(VersionPreference, 1) < CurrentVersion)
+                result.MigrateSplitDefault();
             return result;
+        }
+
+        /// <summary>
+        /// 판 1 저장은 분열에 옛 기본 키 F를 그대로 담고 있다. 스페이스바가 비어 있으면 새 기본 키로 옮긴다.
+        /// 사용자가 판 2 이후에 F를 직접 고르고 저장했다면 판 표시가 있어 다시 옮기지 않는다.
+        /// </summary>
+        internal void MigrateSplitDefault()
+        {
+            if (keys[Split] != Key.F || Array.IndexOf(keys, Key.Space) >= 0) return;
+            keys[Split] = Key.Space;
+            Revision++;
         }
 
         public bool TrySet(int slot, Key key, out int conflict)
@@ -83,6 +98,7 @@ namespace ElementalLegion.Client.Input
         public void Save()
         {
             PlayerPrefs.SetString(Preference, string.Join(",", keys));
+            PlayerPrefs.SetInt(VersionPreference, CurrentVersion);
             PlayerPrefs.Save();
         }
 

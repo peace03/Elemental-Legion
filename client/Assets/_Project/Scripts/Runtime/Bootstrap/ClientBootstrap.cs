@@ -52,6 +52,8 @@ namespace ElementalLegion.Client.Bootstrap
         private CombatCursorIcon appliedCursor;
         private readonly LegionPose?[] squadPoses = new LegionPose?[4];
         private bool baseFocus;
+        private FormationMode preferredFormation;
+        private FormationMode? sentFormation;
         private ulong sequence;
         private double accumulator, serverReceipt, latestServerTick;
         private ConnectionState displayedState;
@@ -160,6 +162,7 @@ namespace ElementalLegion.Client.Bootstrap
         {
             input.Apply(controls);
             legionCamera.EdgeScrollScale = preferences.EdgeScroll;
+            preferredFormation = preferences.Formation;
             preferences.ApplyAudio(audioPool);
             ApplyBattleMusicPreferences(preferences);
             hud.ApplyPreferences(controls, preferences.Display.UiPercent);
@@ -316,7 +319,7 @@ namespace ElementalLegion.Client.Bootstrap
             chat?.Attach(connection);
             cheats?.Bind(connection);
             tutorialGuide?.Bind(connection, input.Controls);
-            sequence = 0; accumulator = 0; latestServerTick = -1;
+            sequence = 0; accumulator = 0; latestServerTick = -1; sentFormation = null;
             squadControl = new SquadControlState(); baseFocus = false; Array.Clear(squadPoses, 0, squadPoses.Length);
             ResetMovementDispatch();
             CancelInputGestures();
@@ -393,6 +396,7 @@ namespace ElementalLegion.Client.Bootstrap
                 }
                 return;
             }
+            SyncFormation();
             bool acceptsInput = AcceptsGameplayInput(Application.isFocused);
             SquadShortcutResult shortcut = input.ReadSquadShortcut(acceptsInput);
             var direction = input.Read(acceptsInput);
@@ -489,13 +493,24 @@ namespace ElementalLegion.Client.Bootstrap
             if (mask == 2 || mask == 4) ReportTutorial(TutorialObjective.SelectFieldSquad);
             else if (mask == 8) ReportTutorial(TutorialObjective.SelectGarrison);
             else if (mask == 7) ReportTutorial(TutorialObjective.SelectAllField);
-            if (squadControl.Representative == 4)
+            if (CameraOnBase)
             {
                 var position = connection.Gameplay.State.BasePosition;
                 legionCamera.SnapFollow(position, position);
             }
             else if (pose.HasValue) legionCamera.SnapFollow(prediction.Position, prediction.ConfirmedPosition);
             else legionCamera.CenterOnLegion();
+        }
+
+        /// <summary>
+        /// 설정에서 고른 진형 방식을 서버에 맞춘다. 전장 조작이 열린 뒤 처음 한 번, 그리고 설정을 바꿀 때마다 보낸다.
+        /// 서버 저장·승계 값과 달라도 이 PC의 설정이 이긴다.
+        /// </summary>
+        private void SyncFormation()
+        {
+            if (connection?.State != ConnectionState.Connected || connection.IsMigrating || sentFormation == preferredFormation) return;
+            connection.SendFormation(++sequence, preferredFormation);
+            sentFormation = preferredFormation;
         }
 
         private void FocusBase()
@@ -508,9 +523,16 @@ namespace ElementalLegion.Client.Bootstrap
             legionCamera.SnapFollow(position, position);
         }
 
+        /// <summary>
+        /// 화면이 기지에 고정되는지. B(기지 보기)일 때와, 수비 분대(4)를 골랐지만 아직 위치를 받지 못했을 때만 기지를 본다.
+        /// 그 밖에는 고른 분대(대장 중심)를 따라간다. 수비대도 이제 기지 주변을 움직이는 분대라서 대장을 따라간다(2026-12-10 플레이테스트).
+        /// 따라가기는 가장자리 스크롤·미니맵 이동으로 풀리고, 분대를 다시 고르거나 중심 키로 되돌린다.
+        /// </summary>
+        private bool CameraOnBase => baseFocus || squadControl.Representative == 4 && !squadPoses[3].HasValue;
+
         private void FollowCamera(System.Numerics.Vector2 predicted)
         {
-            if (baseFocus || squadControl.Representative == 4)
+            if (CameraOnBase)
             {
                 var position = connection.Gameplay.State.BasePosition;
                 legionCamera.Follow(position, position);
@@ -1109,7 +1131,7 @@ namespace ElementalLegion.Client.Bootstrap
                     hud.ShowRuleAlert(data.Amount > 0 ? $"{data.Detail}분대 대장이 쓰러졌습니다 · {data.Amount:N0}기 전향 가능"
                         : $"{data.Detail}분대 대장이 쓰러졌습니다");
                 else if (data.OwnerId == connection.PlayerId && data.Kind == SimEventKind.SplitUnlocked)
-                    hud.ShowRuleAlert("분열 해금 · 양성한 원소를 분대에 넣으면 F로 사용");
+                    hud.ShowRuleAlert($"분열 해금 · 양성한 원소를 분대에 넣으면 {input.Controls.Label(ControlBindings.Split)}(으)로 사용");
                 if(data.Kind==SimEventKind.CommandRejected)
                 {
                     if (PresentRejectedQuickTransfer(data)) continue;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using ElementalLegion.Client.Input;
+using ElementalLegion.Shared.Sim;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -228,9 +229,10 @@ namespace ElementalLegion.Client.UI
                 keyLabels[index] = ui.Button(bindings, "", x + 195, y, 218, 32,
                     () => Capture(slot)).GetComponentInChildren<TMP_Text>();
             }
-            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, 412, 874, 27, ObservatoryUi.Gold);
-            ui.Button(bindings, "입력 취소", 22, 443, 154, 42, EndCapture);
-            ui.Button(bindings, "기본값 복원", 185, 443, 173, 42, () =>
+            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, 412, 430, 27, ObservatoryUi.Gold);
+            BuildFormation();
+            ui.Button(bindings, "입력 취소", 22, 451, 154, 42, EndCapture);
+            ui.Button(bindings, "기본값 복원", 185, 451, 173, 42, () =>
             {
                 EndCapture();
                 controls.Reset();
@@ -239,15 +241,37 @@ namespace ElementalLegion.Client.UI
             BuildEdgeScroll();
         }
 
+        /// <summary>분대 진형 방식 선택. 바꾸면 바로 저장하고 전장에 적용한다.</summary>
+        internal static readonly string[] FormationNames = { "앞뒤 배치 · 전열 앞, 지원 뒤", "바깥안 배치 · 전열 바깥, 지원 안쪽" };
+
+        private void BuildFormation()
+        {
+            ui.Label(bindings, "Formation label", "분대 진형", 17, 467, 412, 120, 39);
+            var dropdown = ui.Dropdown(bindings, FormationNames, (int)preferences.Formation, 590, 412, 306);
+            dropdown.name = "Formation mode";
+            if (Menu && dropdown.targetGraphic is LegionUiFrame frame)
+            {
+                frame.color = MenuUiArt.Raised;
+                frame.Style(7, 1, MenuUiArt.Rule);
+                dropdown.captionText.color = MenuUiArt.Text;
+            }
+            dropdown.onValueChanged.AddListener(value =>
+            {
+                preferences.Formation = value == (int)FormationMode.OuterInner ? FormationMode.OuterInner : FormationMode.FrontBack;
+                applyPreferences();
+                preferences.Save();
+            });
+        }
+
         private void BuildEdgeScroll()
         {
-            ui.Label(bindings, "Edge scroll label", "가장자리 이동 속도", 17, 384, 443, 180, 42);
-            var slider = ui.Slider(bindings, 0, 570, Menu ? 453 : 452, 240);
+            ui.Label(bindings, "Edge scroll label", "가장자리 이동 속도", 17, 384, 451, 180, 42);
+            var slider = ui.Slider(bindings, 0, 570, Menu ? 461 : 460, 240);
             slider.name = "Edge scroll speed";
             slider.maxValue = ClientPreferences.MaxEdgeScroll;
             slider.SetValueWithoutNotify(preferences.EdgeScroll);
             if (Menu) StyleVolumeSlider(slider);
-            var level = ui.Label(bindings, "Edge scroll value", "", 17, 822, 443, 74, 42);
+            var level = ui.Label(bindings, "Edge scroll value", "", 17, 822, 451, 74, 42);
             level.alignment = TextAlignmentOptions.Center;
             void ShowLevel(float value) => level.text = value <= 0 ? "끔" : $"{value:0.0}×";
             ShowLevel(preferences.EdgeScroll);
