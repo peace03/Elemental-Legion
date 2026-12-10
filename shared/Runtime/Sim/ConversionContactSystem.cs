@@ -6,12 +6,14 @@ namespace ElementalLegion.Shared.Sim
 {
     /// <summary>
     /// 전향 가능 원소의 접촉 전향과 중립화를 처리한다. 한 틱에 가장 가까운 플레이어 원소(대장·일반·증원 모두, 동률은 플레이어·원소 ID 오름차순)가
-    /// 가져가며, 원래 주인도 회수할 수 있다. 인구 상한에 찬 플레이어도 가져간다(상한 초과 인구는 양성만 막는다).
-    /// 제한 시간이 지나면 고정 중립이 된다.
+    /// 가져가며, 원래 주인도 회수할 수 있다. 먼저 닿은 플레이어의 인구가 상한(양성 예약 포함)에 차 있으면 그 원소는 사라지고
+    /// 처치 핵 드롭과 같은 양(<see cref="GameRules.DropAmount"/>)의 원소핵이 그 플레이어에게 바로 들어간다(2026-12-10 오너 결정).
+    /// 인구는 상한을 넘지 않는다. 제한 시간이 지나면 고정 중립이 된다.
     /// </summary>
     internal sealed class ConversionContactSystem
     {
         private readonly List<UnitState> nearby = new List<UnitState>();
+        private readonly List<UnitState> absorbed = new List<UnitState>();
         internal void Reserve(int count) { nearby.Capacity = Math.Max(nearby.Capacity, count); }
 
         /// <summary>격자는 이번 틱의 최종 위치로 다시 만든 뒤 호출한다.</summary>
@@ -37,8 +39,8 @@ namespace ElementalLegion.Shared.Sim
                 {
                     if (candidate.OwnerId < 0 || candidate.Health <= 0) continue;
                     PlayerState owner = world.PlayerById[candidate.OwnerId];
-                    // 먼저 닿은 쪽이 가져간다. 인구 상한은 넘겨도 되고(양성만 막힘), 복제 형식의 플레이어당 최대 인구만 지킨다.
-                    if (owner.GhostEndTick != 0 || owner.BaseDestroyed || owner.Population >= world.Rules.MaxPopulation) continue;
+                    // 인구가 상한에 찬 플레이어도 먼저 닿으면 그 원소를 차지한다(원소 대신 핵을 받는다).
+                    if (owner.GhostEndTick != 0 || owner.BaseDestroyed) continue;
                     if (SquadSystem.DamageSquad(candidate) == 0) continue;
                     float distance = Vector2.DistanceSquared(candidate.Position, unit.Position);
                     if (distance > radiusSquared) continue;
@@ -49,10 +51,36 @@ namespace ElementalLegion.Shared.Sim
                     }
                 }
                 if (toucher == null) continue;
-                Take(world, unit, taker, toucher);
+                if (taker.PopulationCap - taker.Population - taker.ReservedPopulation > 0) Take(world, unit, taker, toucher);
+                else Absorb(world, unit, taker);
                 changed = true;
             }
+            if (absorbed.Count > 0)
+            {
+                // 순회가 끝난 뒤 한 번에 뺀다. 목록의 ID 오름차순은 그대로 유지된다.
+                foreach (UnitState unit in absorbed) world.UnitById.Remove(unit.Id);
+                world.Units.RemoveAll(unit => unit.Health <= 0 && absorbed.Contains(unit));
+                absorbed.Clear();
+            }
             return changed;
+        }
+
+        /// <summary>
+        /// 인구 상한에 찬 플레이어가 먼저 닿은 전향 가능 원소를 원소핵으로 바꾼다. 원소는 사라지고(사망·핵 드롭 사건 없음)
+        /// 처치 핵 드롭과 같은 양이 닿은 플레이어의 잔고에 바로 들어간다. 소유자에게만 CorePickedUp(entity 0)을 보낸다.
+        /// </summary>
+        private void Absorb(WorldState world, UnitState unit, PlayerState taker)
+        {
+            int amount = world.Rules.DropAmount(unit.Element);
+            unit.Dormant = false;
+            unit.DormantEndTick = 0;
+            unit.DormantFrom = -1;
+            unit.Health = 0;
+            absorbed.Add(unit);
+            if (amount <= 0) return;
+            taker.GainCores(amount);
+            world.Events.Add(new SimEvent(SimEventKind.CorePickedUp, taker.Id, 0, 0, Vector2.Zero, amount,
+                entityKind: ObservedEntityKind.Core));
         }
 
         private static void Take(WorldState world, UnitState unit, PlayerState taker, UnitState toucher)

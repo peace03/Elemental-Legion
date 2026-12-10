@@ -221,7 +221,7 @@ public sealed class SingleplayerSessionTests
     }
 
     [Fact]
-    public void OverCapFramesAreAcceptedBecauseContactConversionMayExceedTheCap()
+    public void OverCapFramesAreRejectedUnlessTheReplicaIsSingleplayer()
     {
         var rules = GameRulesTests.Rules();
         var setup = WorldCoreTests.Setup(level: 1);
@@ -243,10 +243,13 @@ public sealed class SingleplayerSessionTests
         var chunks = new List<byte[]>();
         for (int part = 0; part < sender.ChunkCount; part++) { sender.WriteChunk(writer, part); chunks.Add(writer.CopyData()); }
 
-        // 접촉 전향은 인구 상한을 넘겨 가져갈 수 있어(2026-12-10) 모든 모드의 복제본이 상한 초과 프레임을 받는다.
-        using var replica = new GameplayReplica(rules);
-        foreach (byte[] chunk in chunks) replica.TryAccept(new LiteNetLib.Utils.NetDataReader(chunk), 0);
-        Assert.Equal(string.Empty, replica.FailureReason);
+        using var strict = new GameplayReplica(rules);
+        foreach (byte[] chunk in chunks) strict.TryAccept(new LiteNetLib.Utils.NetDataReader(chunk), 0);
+        Assert.NotEqual(string.Empty, strict.FailureReason);
+
+        using var relaxed = new GameplayReplica(rules, allowOverPopulationCap: true);
+        foreach (byte[] chunk in chunks) relaxed.TryAccept(new LiteNetLib.Utils.NetDataReader(chunk), 0);
+        Assert.Equal(string.Empty, relaxed.FailureReason);
     }
 
     [Fact]
