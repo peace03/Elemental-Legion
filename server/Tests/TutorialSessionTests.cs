@@ -377,6 +377,10 @@ public sealed class TutorialSessionTests
         Assert.True(warned, "공성 예고를 거치지 않았습니다.");
         stageTicks[TutorialStages.Siege] = driver.Ticks - stageStart;
         Assert.True(driver.Client.Victorious);
+        // 튜토리얼 승리로 끝난 전장도 머문 시간을 경험치용으로 한 번만 내준다.
+        TimeSpan played = driver.Client.ClaimLocalPlayed();
+        Assert.True(played > TimeSpan.Zero);
+        Assert.Equal(TimeSpan.Zero, driver.Client.ClaimLocalPlayed());
         Assert.Equal(ConnectionState.Disconnected, driver.Client.State);
 
         for (int stage = 0; stage < TutorialStages.Count; stage++)

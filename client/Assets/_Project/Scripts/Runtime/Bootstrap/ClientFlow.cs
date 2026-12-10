@@ -159,8 +159,6 @@ namespace ElementalLegion.Client.Bootstrap
             Scene previous = primary;
             if (game != null)
             {
-                // 로컬 전장(싱글플레이·튜토리얼)을 떠날 때 머문 시간을 로컬 진행 경험치로 바꾼다.
-                if (singleplayerSession) AwardLocalSession(game.LocalPlayed);
                 game.EndSession();
                 StopMenuOneShots();
             }

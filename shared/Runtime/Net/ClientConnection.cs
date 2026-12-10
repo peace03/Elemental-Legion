@@ -238,6 +238,20 @@ namespace ElementalLegion.Shared.Net
         /// <summary>로컬 전장(싱글플레이·튜토리얼)이 시작된 뒤 흐른 시간이다. 로컬 진행 경험치 계산에 쓴다.</summary>
         public TimeSpan LocalPlayed => local?.Played ?? lastLocalPlayed;
         private TimeSpan lastLocalPlayed;
+        private bool localPlayedClaimed;
+
+        /// <summary>
+        /// 끝난(또는 끝내는) 로컬 전장의 시간을 경험치 지급용으로 꺼낸다. 시작한 로컬 전장마다 한 번만 0보다 큰 값을 돌려주고,
+        /// 그 뒤와 대기실만 거친 세션·온라인 연결에서는 0이다. 승리·패배·중도 이탈 어느 경로로 끝나도 중복 지급이 없게 한다.
+        /// </summary>
+        public TimeSpan ClaimLocalPlayed()
+        {
+            if (localPlayedClaimed) return TimeSpan.Zero;
+            TimeSpan played = LocalPlayed;
+            if (played <= TimeSpan.Zero) return TimeSpan.Zero;
+            localPlayedClaimed = true;
+            return played;
+        }
 
         /// <summary>로컬 세션이 실제로 쓴 주력 원소다. 튜토리얼 대체 원소 확인에 쓴다. 로컬이 아니면 -1이다.</summary>
         public int LocalElement => local?.Element ?? -1;
@@ -306,6 +320,7 @@ namespace ElementalLegion.Shared.Net
         {
             Disconnect();
             lastLocalPlayed = TimeSpan.Zero;
+            localPlayedClaimed = false;
             gameplay.AllowOverPopulationCap = false;
             JoinFailure = JoinFailure.None;
             Defeated = Victorious = Resumed = false;
