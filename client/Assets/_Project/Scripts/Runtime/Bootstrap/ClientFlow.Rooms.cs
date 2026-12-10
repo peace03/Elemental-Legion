@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ElementalLegion.Client.UI;
+using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Net;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -31,6 +32,12 @@ namespace ElementalLegion.Client.Bootstrap
         /// <summary>마지막으로 받은 인터넷 계정 진행. 서버 검증 결과를 보여 주기만 하고 판단은 서버가 한다.</summary>
         private OnlineRoomService.Progression onlineProgression;
         private string progressionServiceUrl;
+        /// <summary>오프라인(싱글플레이·튜토리얼) 진행. 처음 쓸 때 이 PC 사용자 폴더에서 읽는다.</summary>
+        private LocalProgression localProgression;
+        /// <summary>현재 로컬 전장 시간을 이미 경험치로 바꿨으면 true다. 한 판에 한 번만 준다.</summary>
+        private bool localAwarded;
+
+        private LocalProgression Local => localProgression ??= LocalProgressionStore.Load(rules);
 
         private static string ReadRelayTestUrl()
         {
@@ -334,19 +341,74 @@ namespace ElementalLegion.Client.Bootstrap
         private void StartSingleplayer()
         {
             if (busy) return;
+            // 오프라인에서도 로컬 진행에서 해금한 주력 원소만 고를 수 있다. 잠긴 원소를 고른 상태면 해금한 첫 원소로 바꾼다.
+            element = LocalUnlockedIndex(element);
+            localAwarded = false;
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
             transport.ConnectSingleplayer(rules.StartingElements[element], preferences.Nickname,
-                startImmediately: false, initialAiCount: 1, openingEnabled: true);
+                startImmediately: false, initialAiCount: 1, openingEnabled: true, allowedElements: Local.UnlockedMask);
             StartCoroutine(ConnectToRoom(null, transport));
         }
 
-        /// <summary>타이틀의 튜토리얼: 대기실 없이 튜토리얼 전용 로컬 전장에 바로 들어간다.</summary>
+        /// <summary>
+        /// 타이틀의 튜토리얼: 대기실 없이 튜토리얼 전용 로컬 전장에 바로 들어간다.
+        /// 고른 원소가 아직 잠겨 있으면 튜토리얼이 막히지 않도록 기본 해금 원소로 진행한다(로컬 세션이 대신 고른다).
+        /// </summary>
         private void StartTutorial()
         {
             if (busy) return;
+            localAwarded = false;
             var transport = new ClientConnection(rules, network) { DeferGameplay = true };
-            transport.ConnectTutorial(rules.StartingElements[element], preferences.Nickname);
+            transport.ConnectTutorial(rules.StartingElements[element], preferences.Nickname, Local.UnlockedMask);
             StartCoroutine(ConnectToRoom(null, transport));
+        }
+
+        private bool IsLocallyUnlocked(int index) => Local.IsUnlocked(rules.StartingElements[index]);
+
+        /// <summary>시작 원소 목록 순번이 로컬 해금 범위 밖이면 해금한 첫 원소로 바꾼다.</summary>
+        private int LocalUnlockedIndex(int index)
+        {
+            if (IsLocallyUnlocked(index)) return index;
+            for (int option = 0; option < rules.StartingElements.Count; option++)
+                if (IsLocallyUnlocked(option)) return option;
+            return index;
+        }
+
+        private bool[] LocalLockedElements()
+        {
+            var locked = new bool[rules.StartingElements.Count];
+            for (int index = 0; index < locked.Length; index++) locked[index] = !IsLocallyUnlocked(index);
+            return locked;
+        }
+
+        private string LocalProgressionSummary(string notice = null) =>
+            (notice == null ? "" : notice + "\n") +
+            $"오프라인 경험치 {Local.Xp} · 잠긴 원소를 누르면 {rules.ProgressionUnlockCost}로 해금";
+
+        /// <summary>싱글플레이 대기실에서 잠긴 원소를 눌렀을 때 로컬 경험치로 해금하고 세션의 허용 범위를 넓힌다.</summary>
+        private void UnlockLocalElement(ClientConnection transport, int index)
+        {
+            string failure = Local.Unlock(rules.StartingElements[index]);
+            string notice = failure switch
+            {
+                null => $"{startingNames[index]} 원소를 해금했습니다.",
+                "insufficientXp" => $"경험치가 부족합니다. 해금에 {rules.ProgressionUnlockCost}이(가) 필요합니다.",
+                _ => "해금할 수 없는 원소입니다."
+            };
+            if (failure == null)
+            {
+                if (!LocalProgressionStore.Save(Local)) notice += " (저장 실패: 이번 실행에만 유지됩니다)";
+                transport.UpdateLocalAllowedElements(Local.UnlockedMask);
+            }
+            screen.SetLobbyLockedElements(LocalLockedElements(), option => UnlockLocalElement(transport, option), LocalProgressionSummary(notice));
+        }
+
+        /// <summary>끝난 로컬 전장의 시간을 온라인과 같은 규칙으로 경험치로 바꾼다. 같은 판은 한 번만 준다.</summary>
+        private void AwardLocalSession(TimeSpan played)
+        {
+            if (localAwarded) return;
+            localAwarded = true;
+            if (Local.Award(played) > 0) LocalProgressionStore.Save(Local);
         }
 
         /// <summary>target이 null이고 local이 있으면 싱글플레이 연결이다.</summary>
@@ -400,7 +462,13 @@ namespace ElementalLegion.Client.Bootstrap
                                 transport.SetLobbyReady(rules.StartingElements[chosen], ready);
                             },
                                 transport.SetLobbyAiCount, transport.SetLobbyAiDifficulty, transport.StartRoom, ServerBack, transport.SetLobbyColor);
-                            if (singleplayerSession) screen.ConfigureLobbySingleplayer();
+                            if (singleplayerSession)
+                            {
+                                screen.ConfigureLobbySingleplayer();
+                                ClientConnection lobbyTransport = transport;
+                                screen.SetLobbyLockedElements(LocalLockedElements(), option => UnlockLocalElement(lobbyTransport, option),
+                                    LocalProgressionSummary());
+                            }
                             else if (target?.ServiceUrl != null) screen.SetLobbyLockedElements(LockedStartingElements());
                             else screen.ConfigureLobbyChat(network.ChatMaxLength, transport.SendLobbyChat);
                             screen.Focus();
