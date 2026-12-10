@@ -11,6 +11,13 @@ const profile = {
     GAME_DATA_HASH: 'a'.repeat(64),
     START_ELEMENTS: '4,2,5,3,1,0,6',
     MAX_ROOM_PLAYERS: '15',
+    ELEMENT_IDS: 'earth,ice,fire,smoke,water,wind,lightning,dark_matter,magnetism,crystal,gravity,light,decay,life',
+    PROGRESSION_DEFAULT: '4',
+    PROGRESSION_UNLOCK_COST: '100',
+    PROGRESSION_XP_PER_MINUTE: '10',
+    PROGRESSION_XP_PER_MATCH_CAP: '150',
+    PROGRESSION_MATCH_BONUS: '20',
+    PROGRESSION_MINIMUM_MINUTES: '3',
 };
 const version = Number(profile.PROTOCOL_VERSION);
 const dataHash = profile.GAME_DATA_HASH;
@@ -67,6 +74,7 @@ function createRelay(options = {}) {
         reload() { directory = new DirectoryState(storage, env, () => now); },
         advance(ms) { now += ms; },
         publish: (...args) => directory.publish(...args),
+        award: (...args) => directory.award(...args),
         endRoom: (...args) => directory.endRoom(...args),
         create: (token, fields = {}) => post('/hosted-rooms', {
             title: '우리 방', minimumPlayers: 2, capacity: 15, version, dataHash, ...fields,
@@ -156,8 +164,76 @@ test('returns tickets only for a published room and forwards the authenticated i
     assert.deepEqual(await response.json(), { ticket: 'd'.repeat(64) });
     assert.deepEqual(tickets.at(-1), { roomId: room.id, data: {
         account: { id: tickets.at(-1).data.account.id, nickname: '참가자' },
-        ip: '192.0.2.22', startElement: 4, password: '0211',
+        ip: '192.0.2.22', startElement: 4, allowedElements: 1 << 4, password: '0211',
     } });
+});
+
+test('stores account progression on the relay and only spends server-observed xp', async () => {
+    const relay = createRelay();
+    const token = await relay.account('진행');
+    const accountId = relay.db.get('account:' + digest(Buffer.from(token, 'hex'))).id;
+    const get = () => relay.request('/progression', { headers: { Authorization: 'Bearer ' + token } });
+    await rejects(await relay.request('/progression'), 401, 'invalidAccount');
+    const fresh = await get();
+    assert.equal(fresh.status, 200);
+    const choices = ['water', 'fire', 'wind', 'smoke', 'ice', 'earth', 'lightning'];
+    assert.deepEqual(await fresh.json(), { xp: 0, unlocked: ['water'], choices, unlockCost: 100 });
+
+    // 클라이언트는 경험치나 해금 비트를 보낼 수 없다. 해금 요청은 원소 ID 하나뿐이다.
+    await rejects(await relay.post('/progression/unlock', { element: 'fire', xp: 999 }, token), 400, 'invalidRequest');
+    await rejects(await relay.post('/progression/unlock', { element: 'fire' }, token), 409, 'insufficientXp');
+    await rejects(await relay.post('/progression/unlock', { element: 'life' }, token), 400, 'invalidElement');
+
+    // 경험치는 방 객체의 내부 호출로만 들어온다. 최소 시간 미만은 0, 같은 방은 판 상한까지다.
+    const roomA = 'a'.repeat(32), roomB = 'b'.repeat(32);
+    assert.equal(relay.award(accountId, roomA, 2 * 60_000 + 59_999), 0);
+    assert.equal(relay.award(accountId, roomA, 10 * 60_000), 120);
+    assert.equal(relay.award(accountId, roomA, 600 * 60_000), 30);
+    assert.equal(relay.award(accountId, roomA, 600 * 60_000), 0);
+    assert.equal(relay.award(accountId, 'not-a-room', 600 * 60_000), 0);
+    assert.equal(relay.award(accountId, roomB, 4 * 60_000), 60);
+
+    const unlocked = await relay.post('/progression/unlock', { element: 'fire' }, token);
+    assert.equal(unlocked.status, 200, await unlocked.clone().text());
+    assert.deepEqual(await unlocked.json(), { xp: 110, unlocked: ['water', 'fire'], choices, unlockCost: 100 });
+    await rejects(await relay.post('/progression/unlock', { element: 'fire' }, token), 409, 'alreadyUnlocked');
+    relay.reload();
+    assert.deepEqual((await (await get()).json()).unlocked, ['water', 'fire']);
+
+    // 저장소를 고친 손상 기록은 믿지 않고 공개 응답에서 세부 내용을 숨긴다.
+    relay.db.set('progress:' + accountId, { version: 1, xp: -5, unlocked: '16', lastRoom: null, roomXp: 0 });
+    await rejects(await get(), 503, 'unavailable');
+});
+
+test('issues tickets only for unlocked starting elements and defaults to the first unlock', async () => {
+    const tickets = [];
+    const relay = createRelay({ issueTicket: (roomId, data) => {
+        tickets.push(data);
+        return { ticket: 'e'.repeat(64) };
+    } });
+    const hostToken = await relay.account('방장');
+    const guestToken = await relay.account('참가자');
+    const guestId = relay.db.get('account:' + digest(Buffer.from(guestToken, 'hex'))).id;
+    const { room } = await (await relay.create(hostToken)).json();
+    relay.publish({ ...room, count: 1 }, relay.reservations.get(room.id).creator.id);
+    const path = `/rooms/${room.id}/tickets`;
+    await rejects(await relay.post(path, { version, dataHash, startElement: 2 }, guestToken), 409, 'lockedElement');
+    assert.equal((await relay.post(path, { version, dataHash }, guestToken)).status, 200);
+    assert.equal(tickets.at(-1).startElement, 4);
+    assert.equal(tickets.at(-1).allowedElements, 1 << 4);
+
+    relay.db.set('progress:' + guestId, { version: 1, xp: 0, unlocked: String((1 << 4) | (1 << 2)), lastRoom: null, roomXp: 0 });
+    assert.equal((await relay.post(path, { version, dataHash, startElement: 2 }, guestToken)).status, 200);
+    assert.equal(tickets.at(-1).startElement, 2);
+    assert.equal(tickets.at(-1).allowedElements, (1 << 4) | (1 << 2));
+});
+
+test('refuses to start without valid progression settings', () => {
+    const storage = { kv: { get: () => undefined, put() {}, delete() {} }, transactionSync: action => action() };
+    for (const broken of [{ PROGRESSION_DEFAULT: '2,9' }, { PROGRESSION_DEFAULT: '13' }, { PROGRESSION_UNLOCK_COST: '0' },
+        { ELEMENT_IDS: 'water' }, { PROGRESSION_MINIMUM_MINUTES: '1441' }]) {
+        assert.throws(() => new DirectoryState(storage, { ...profile, ...broken }));
+    }
 });
 
 test('keeps competing registrations within one owner reservation and the four-room ceiling', async () => {

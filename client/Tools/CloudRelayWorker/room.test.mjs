@@ -48,9 +48,11 @@ async function startRoom(t, password = null) {
     let time = 1_000_000;
     const listing = [];
     const ended = [];
+    const awards = [];
     const directory = {
         async publish(info, owner) { listing.push({ info, owner }); return true; },
         async endRoom(id) { ended.push(id); },
+        async award(account, room, played) { awards.push({ account, room, played }); return 0; },
     };
     const relay = new RoomRelay({ DIRECTORY: { getByName: () => directory } }, Migration, () => time);
     t.after(() => relay.closeRoom('roomClosed'));
@@ -79,11 +81,11 @@ async function startRoom(t, password = null) {
     assert.equal(JSON.parse(host.sent[1]).kind, 'listed');
     assert.equal(listing[0].info.id, roomId);
 
-    const ticket = (account, value = null, ip = '127.0.0.1') =>
-        relay.issueTicket({ account, password: value, startElement: 1, ip });
+    const ticket = (account, value = null, ip = '127.0.0.1', allowedElements = undefined) =>
+        relay.issueTicket({ account, password: value, startElement: 1, allowedElements, ip });
 
-    async function join(account, value = null) {
-        const issued = await ticket(account, value);
+    async function join(account, value = null, allowedElements = undefined) {
+        const issued = await ticket(account, value, '127.0.0.1', allowedElements);
         assert.match(issued.ticket, /^[a-f0-9]{64}$/);
         const player = socket('play');
         await player.receive(keyBytes(issued.ticket));
@@ -92,10 +94,10 @@ async function startRoom(t, password = null) {
         assert.equal(peer.accountId, account.id);
         const bridge = socket('bridge');
         await bridge.receive(keyBytes(peer.bridgeKey));
-        return { player, bridge, ticket: issued.ticket, bridgeKey: peer.bridgeKey };
+        return { player, bridge, ticket: issued.ticket, bridgeKey: peer.bridgeKey, peer };
     }
 
-    return { relay, host, socket, ticket, join, listing, ended, advance: (delta) => { time += delta; return time; } };
+    return { relay, host, socket, ticket, join, listing, ended, awards, advance: (delta) => { time += delta; return time; } };
 }
 
 test('host pairing permits guest admission and routes only current generation game frames', async (t) => {
@@ -187,4 +189,27 @@ test('the same network can open player and bridge connections in separate groups
     assert.equal(relay.hasSocketCapacity('203.0.113.5', 'standby'), false);
     assert.equal(relay.hasSocketCapacity('203.0.113.5', 'bridge'), true);
     assert.equal(relay.hasSocketCapacity('203.0.113.6', 'play'), true);
+});
+
+test('only time in a started room reaches the account progression and the host learns each unlock range', async (t) => {
+    const { host, join, awards, advance } = await startRoom(t);
+    const owner = await join(creator, null, 0b10010);
+    assert.equal(owner.peer.allowedElements, 0b10010);
+    await host.receive(listState(1));
+    advance(10 * 60_000);
+    await host.receive(listState(1));
+    const friend = await join(guest);
+    assert.equal(Object.hasOwn(friend.peer, 'allowedElements'), false);
+    // 대기실에서 보낸 시간은 경험치가 아니다. 방이 시작된 뒤부터 센다.
+    await host.receive(listState(2, true, 1));
+    advance(4 * 60_000);
+    friend.player.close(1000, '');
+    advance(60_000);
+    await host.receive(listState(1, true, 2));
+    owner.player.close(1000, '');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(awards, [
+        { account: guest.id, room: roomId, played: 4 * 60_000 },
+        { account: creator.id, room: roomId, played: 5 * 60_000 },
+    ]);
 });

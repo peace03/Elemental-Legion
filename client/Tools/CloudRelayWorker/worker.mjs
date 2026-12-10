@@ -16,6 +16,8 @@ export class RelayDirectory extends DurableObject {
     publish(roomInfo, creatorId, generation) { return this.#directory.publish(roomInfo, creatorId, generation); }
 
     endRoom(roomId) { return this.#directory.endRoom(roomId); }
+
+    award(accountId, roomId, playedMs) { return this.#directory.award(accountId, roomId, playedMs); }
 }
 
 export default { fetch: routeRequest };
