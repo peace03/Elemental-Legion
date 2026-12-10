@@ -46,7 +46,7 @@ namespace ElementalLegion.Shared.Sim
                 int available = hasKiller ? killer.PopulationCap - killer.Population - killer.ReservedPopulation : 0;
                 bool neutralVictim = unit.OwnerId < 0;
                 byte squad = unit.KillerSquad;
-                bool converts = ConversionRules.ShouldConvert(world.Rules, unit.Converted, unit.KillerTower, neutralVictim, available, world.Random.NextDouble());
+                bool converts = ConversionRules.ShouldConvert(world.Rules, unit.KillerTower, neutralVictim, available, world.Random.NextDouble());
                 bool validPvpSource = unit.KillerOwner != unit.OwnerId && unit.KillerSource > 0 && squad >= 1 && squad <= 4;
                 if (hasKiller && converts && (neutralVictim || validPvpSource) && world.AvailableUnitSlots > 0 && ConversionRecoverySystem.CanAccept(world, killer, squad))
                 {

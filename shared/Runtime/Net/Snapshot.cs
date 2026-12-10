@@ -17,7 +17,7 @@ namespace ElementalLegion.Shared.Net
         Evacuate = 44, Demolish = 45, CancelEvacuation = 46,
         LobbyOpening = 47, OpeningReady = 48, OpeningState = 49,
         LobbyChatSend = 50, LobbyChatMessage = 51, LobbyChatHistory = 52,
-        Ping = 53, Pong = 54, Split = 55
+        Ping = 53, Pong = 54, Split = 55, Formation = 56
     }
     public enum JoinFailure : byte { None, Malformed, VersionMismatch, DataMismatch, InvalidElement, WorldFull, InvalidNickname, InvalidResumeKey, AlreadyConnected, RoomStarted, StorageUnavailable }
     public enum SessionEndReason : byte { BaseDestroyed = 1, Victory = 2 }

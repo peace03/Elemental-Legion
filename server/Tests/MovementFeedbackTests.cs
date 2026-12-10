@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Sim;
 using Newtonsoft.Json;
 using Xunit;
@@ -179,7 +181,7 @@ public sealed class MovementFeedbackTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public void SquadSurvivorsWalkIntoACompactFormationAfterDeaths(int losses)
+    public void SquadSurvivorsWalkIntoACompactCircleAfterDeaths(int losses)
     {
         var rules = GameRulesTests.Rules();
         var center = new Vector2(200);
@@ -210,7 +212,7 @@ public sealed class MovementFeedbackTests
         Assert.DoesNotContain(front, state.Units);
         UnitState[] survivors = state.Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
         Assert.Equal(center, state.Players[0].Squads[0].Position);
-        Assert.Equal(ExpectedSlots(survivors, rules.SlotSpacing).Select(slot => center + slot), survivors.Select(unit => unit.Position));
+        AssertNear(ExpectedSlots(survivors, rules).Select(slot => center + slot), survivors.Select(unit => unit.Position));
     }
 
     [Fact]
@@ -236,7 +238,7 @@ public sealed class MovementFeedbackTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void RecallKeepsArrivalSlotsUntilMovementThenRestoresRoleFormation(bool moveTo)
+    public void RecallKeepsArrivalSlotsUntilMovementThenRestoresTheCircleFormation(bool moveTo)
     {
         var world = World(new Vector2(200), new Vector2(100), 8);
         world.TryEnqueue(1, SimCommand.Recall(1, 1));
@@ -248,35 +250,41 @@ public sealed class MovementFeedbackTests
         world.TryEnqueue(1, moveTo ? SimCommand.MoveTo(2, 1, new Vector2(150, 130)) : SimCommand.Move(2, 1, Vector2.UnitX));
         world.Step();
         var members = state.Players[0].Squads[0].Units.OrderBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
-        Assert.Equal(ExpectedSlots(members, state.Rules.SlotSpacing), members.Select(unit => unit.Slot));
+        AssertNear(ExpectedSlots(members, state.Rules), members.Select(unit => unit.Slot));
     }
 
     /// <summary>
-    /// 역할·ID 순으로 정렬한 분대 원소의 진형 칸. 대장은 원점, 나머지는 (원소 수 + 1)칸 격자에서 원점에 가장 가까운 칸을
-    /// 비우고 그 칸이 원점에 오도록 옮긴 자리를 차례로 받는다.
+    /// 기본(앞뒤) 원형 진형의 기대 칸. 대장은 원점이다. 나머지는 전열 점수 내림차순(같으면 역할·ID)으로 줄 세우고,
+    /// 고리 k에 floor(2πk)칸을 진행 방향 정면부터 같은 각도로 놓은 칸을 앞쪽(Y 큰 순)·가운데(|X| 작은 순)·왼쪽 순으로 받는다.
+    /// 결과는 입력 순서(<paramref name="units"/>)에 맞춘다.
     /// </summary>
-    private static Vector2[] ExpectedSlots(UnitState[] ordered, float spacing)
+    private static Vector2[] ExpectedSlots(UnitState[] units, GameRules rules)
     {
-        int cells = ordered.Count(unit => !unit.Captain) + 1;
-        int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(cells)));
-        int rows = (cells + columns - 1) / columns;
-        Vector2 Cell(int index)
+        static float Snap(double value) => (float)(Math.Round(value * 1024) / 1024);
+        UnitState[] members = units.Where(unit => !unit.Captain)
+            .OrderByDescending(unit => rules.FormationScore(unit.Element)).ThenBy(unit => unit.Role).ThenBy(unit => unit.Id).ToArray();
+        var slots = new List<Vector2>();
+        for (int ring = 1, left = members.Length; left > 0; ring++)
         {
-            int row = index / columns;
-            int width = Math.Min(columns, cells - row * columns);
-            return new Vector2(index % columns - (width - 1) * 0.5f, (rows - 1) * 0.5f - row);
+            int placed = Math.Min((int)Math.Floor(2 * Math.PI * ring), left);
+            for (int index = 0; index < placed; index++)
+            {
+                double angle = 2 * Math.PI * index / placed, radius = ring * (double)rules.SlotSpacing;
+                slots.Add(new Vector2(Snap(Math.Sin(angle) * radius), Snap(Math.Cos(angle) * radius)));
+            }
+            left -= placed;
         }
-        int center = Enumerable.Range(0, cells).OrderBy(index => Cell(index).LengthSquared()).ThenBy(index => index).First();
-        var result = new Vector2[ordered.Length];
-        int next = 0;
-        for (int index = 0; index < ordered.Length; index++)
-        {
-            if (ordered[index].Captain) continue;
-            int cell = next < center ? next : next + 1;
-            result[index] = (Cell(cell) - Cell(center)) * spacing;
-            next++;
-        }
-        return result;
+        Vector2[] ordered = slots.OrderByDescending(slot => slot.Y).ThenBy(slot => Math.Abs(slot.X)).ThenBy(slot => slot.X).ToArray();
+        var byUnit = members.Select((unit, index) => (unit, slot: ordered[index])).ToDictionary(pair => pair.unit, pair => pair.slot);
+        return units.Select(unit => unit.Captain ? Vector2.Zero : byUnit[unit]).ToArray();
+    }
+
+    private static void AssertNear(IEnumerable<Vector2> expected, IEnumerable<Vector2> actual)
+    {
+        Vector2[] left = expected.ToArray(), right = actual.ToArray();
+        Assert.Equal(left.Length, right.Length);
+        for (int index = 0; index < left.Length; index++)
+            Assert.True(Vector2.Distance(left[index], right[index]) < .001f, $"{index}: {left[index]} != {right[index]}");
     }
 
     private static void AdvanceSafely(SimulationWorld world, int ticks, bool continuous = false)

@@ -134,8 +134,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     if (squad.FormationDirty)
                     {
-                        squad.Units.Sort(CompareSlots);
-                        AssignSlots(world, squad);
+                        FormationPlanner.Assign(world, squad, player.Formation);
                         squad.FormationDirty = false;
                     }
                     Vector2 right = new Vector2(squad.Heading.Y, -squad.Heading.X);
@@ -370,47 +369,6 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
-        /// <summary>
-        /// 대장을 뺀 원소를 격자 진형에 놓는다. 대장이 서는 중심 칸(원점에 가장 가까운 칸)은 비운다.
-        /// </summary>
-        private static void AssignSlots(WorldState world, SquadState squad)
-        {
-            int count = 0;
-            foreach (UnitState unit in squad.Units) if (!unit.Captain) count++;
-            int cells = count + 1;
-            int columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(cells)));
-            int rows = (cells + columns - 1) / columns;
-            int center = 0;
-            float nearest = float.PositiveInfinity;
-            for (int i = 0; i < cells; i++)
-            {
-                float length = CellSlot(i, cells, columns, rows).LengthSquared();
-                if (length < nearest) { nearest = length; center = i; }
-            }
-            // 열 수가 짝수면 가장 가까운 칸도 원점에서 반 칸 벗어나므로, 대장 칸이 원점에 오도록 격자 전체를 옮긴다.
-            Vector2 origin = CellSlot(center, cells, columns, rows);
-            int index = 0;
-            foreach (UnitState unit in squad.Units)
-            {
-                if (unit.Captain) { unit.Slot = Vector2.Zero; continue; }
-                int cell = index < center ? index : index + 1;
-                unit.Slot = (CellSlot(cell, cells, columns, rows) - origin) * world.Rules.SlotSpacing;
-                index++;
-            }
-        }
-
-        private static Vector2 CellSlot(int index, int count, int columns, int rows)
-        {
-            int row = index / columns;
-            int rowWidth = Math.Min(columns, count - row * columns);
-            return new Vector2(index % columns - (rowWidth - 1) * 0.5f, (rows - 1) * 0.5f - row);
-        }
-
-        private static int CompareSlots(UnitState left, UnitState right)
-        {
-            int role = ((int)left.Role).CompareTo((int)right.Role);
-            return role != 0 ? role : left.Id.CompareTo(right.Id);
-        }
         private static void MoveTowards(WorldState world, UnitState unit, Vector2 destination)
         {
             Vector2 start = unit.Position;

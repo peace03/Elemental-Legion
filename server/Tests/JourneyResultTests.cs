@@ -89,7 +89,11 @@ public sealed class JourneyResultTests
         Assert.True(world.TryAddPlayer(new PlayerSpawn(1, "water", new Vector2(200), new Vector2(80))));
         world.Step();
         Assert.True(world.GetView(1).Journey.Total.Lost > 0);
-        Assert.Equal(0, world.GetView(2).Journey.Total.Converted);
+        // 전향률 0이라 처치 전향은 없다. 관통 공격에 대장이 죽으면 남은 원소가 전향 가능이 되어 접촉 전향될 수는 있다.
+        WorldView observer = world.GetView(2);
+        Assert.DoesNotContain(observer.Events, item => item.Kind == SimEventKind.Converted && item.Detail == (int)ConversionCause.Kill);
+        Assert.Equal(observer.Events.Count(item => item.Kind == SimEventKind.Converted && item.Detail == (int)ConversionCause.Contact),
+            observer.Journey.Total.Converted);
         Assert.Equal(0, world.GetView(2).Journey.Total.CoresIn);
         Assert.True(world.Metrics.Drops > 0);
     }

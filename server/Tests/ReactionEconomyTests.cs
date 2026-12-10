@@ -227,24 +227,24 @@ public sealed class ReactionEconomyTests
     }
 
     [Theory]
-    [InlineData(false, false, false, 1, 0.599999, true)]
-    [InlineData(false, false, false, 1, 0.6, false)]
-    [InlineData(false, false, true, 1, 0.799999, true)]
-    [InlineData(false, false, true, 1, 0.8, false)]
-    [InlineData(true, false, false, 1, 0, false)]
-    [InlineData(false, true, false, 1, 0, false)]
-    [InlineData(false, false, false, 0, 0, false)]
-    public void ConversionBoundaryAndForbiddenCases(bool converted, bool tower, bool neutral, int space, double roll, bool expected)
+    [InlineData(false, false, 1, 0.599999, true)]
+    [InlineData(false, false, 1, 0.6, false)]
+    [InlineData(false, true, 1, 0.799999, true)]
+    [InlineData(false, true, 1, 0.8, false)]
+    [InlineData(true, false, 1, 0, false)]
+    [InlineData(false, false, 0, 0, false)]
+    public void ConversionBoundaryAndForbiddenCases(bool tower, bool neutral, int space, double roll, bool expected)
     {
-        Assert.Equal(expected, ConversionRules.ShouldConvert(GameRulesTests.Rules(), converted, tower, neutral, space, roll));
+        Assert.Equal(expected, ConversionRules.ShouldConvert(GameRulesTests.Rules(), tower, neutral, space, roll));
     }
 
     [Fact]
     public void ConversionRestoresHealthKeepsElementAndActsOnNextTick()
     {
         // 2번 진영 대장은 물의 사거리(6) 밖에 둔다. 사거리 안 적 대장이 있으면 그쪽을 먼저 노리기 때문이다.
+        // 2번 진영 생명은 원형 진형 칸으로 물러나므로, 한 틱 물러나도 전향한 흙의 사거리(1.5) 안에 남도록 가깝게 둔다.
         var world = new SimulationWorld(CertainConversion(), CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(-1, "earth", 51, hp: 1),
-            CombatTests.Unit(2, "life", 57.5f), CombatTests.Unit(2, "life", 52)), 1);
+            CombatTests.Unit(2, "life", 57.5f), CombatTests.Unit(2, "life", 51.6f)), 1);
         world.Step();
         var converted = CombatTests.Find(world, 2);
         Assert.Equal(1, converted.OwnerId);
@@ -257,9 +257,13 @@ public sealed class ReactionEconomyTests
     }
 
     [Fact]
-    public void ConvertedVictimDropsUndiscountedFlooredCoresOnlyOnce()
+    public void FailedConversionDropsUndiscountedFlooredCoresOnlyOnce()
     {
-        var world = new SimulationWorld(CertainConversion(), CombatTests.Battle(CombatTests.Unit(1, "water", 100), CombatTests.Unit(2, "decay", 101, hp: 1, converted: true)), 1);
+        // 이미 전향한 원소도 다시 추첨하므로(2026-12-10) 드롭은 추첨 실패(확률 0)로 만든다.
+        var root = GameRulesTests.Data().Root;
+        root["economy"]!["conversionChance"] = 0;
+        var world = new SimulationWorld(new GameRules(new GameDataDocument(root.ToString())),
+            CombatTests.Battle(CombatTests.Unit(1, "water", 100), CombatTests.Unit(2, "decay", 101, hp: 1, converted: true)), 1);
         WorldView winner = world.GetView(1);
         long initialCores = winner.CoreBalance;
         world.Step();
@@ -315,7 +319,11 @@ public sealed class ReactionEconomyTests
     [Fact]
     public void OwnedDotDoesNotRevealADeathOutsideCurrentVision()
     {
-        var world = new SimulationWorld(GameRulesTests.Rules(), CombatTests.Battle(CombatTests.Unit(1, "fire", 50, hp: 1, garrison: false), CombatTests.Unit(2, "earth", 51, hp: 4, converted: true)), 1);
+        // 이미 전향한 원소도 다시 추첨하므로(2026-12-10) 사망을 확정하려고 처치 전향 확률을 0으로 둔다.
+        var root = GameRulesTests.Data().Root;
+        root["economy"]!["conversionChance"] = 0;
+        var world = new SimulationWorld(new GameRules(new GameDataDocument(root.ToString())),
+            CombatTests.Battle(CombatTests.Unit(1, "fire", 50, hp: 1, garrison: false), CombatTests.Unit(2, "earth", 51, hp: 4, converted: true)), 1);
         // 대장 체력은 배율만큼 커지므로(4→8) 첫 타격과 불꽃 지속 피해로 40틱 안에 쓰러진다.
         for (int tick = 0; tick < 40; tick++)
         {

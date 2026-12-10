@@ -25,6 +25,8 @@ namespace ElementalLegion.Shared.Sim
         internal readonly List<QueuedCommand> Commands = new List<QueuedCommand>();
         internal readonly List<AreaState> Areas = new List<AreaState>();
         internal readonly List<UnitState> Query = new List<UnitState>();
+        // 진형을 다시 짤 때 쓰는 임시 칸 목록이다.
+        internal readonly List<FormationSlot> FormationSlots = new List<FormationSlot>();
         internal readonly List<PlayerStanding> Standings = new List<PlayerStanding>();
         internal readonly Dictionary<int, ulong> PreviousObservedUnits = new Dictionary<int, ulong>();
         internal readonly Dictionary<int, ulong> PreviousObservedBuildings = new Dictionary<int, ulong>();
@@ -183,6 +185,8 @@ namespace ElementalLegion.Shared.Sim
         internal ulong Roster;
         // 분열 스킬: 큰 분대를 대장까지 잃으면 해금, 해금 뒤 양성 원소가 분대에 배치되면 무장, 사용 후 재사용 틱까지 대기.
         internal bool SplitUnlocked, SplitArmed;
+        // 원형 진형에서 원소를 놓는 방식이다. 플레이어가 고르며 네 분대에 함께 적용한다.
+        internal FormationMode Formation;
         internal long SplitReadyTick;
         internal bool BaseDestroyed;
         internal int BuildingCount, BattleWins;

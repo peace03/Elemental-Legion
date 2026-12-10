@@ -45,7 +45,7 @@ public sealed class SquadProtocolTests
         var rules = GameRulesTests.Rules();
         var setup = WorldCoreTests.Setup();
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(50), new Vector2(60)));
-        // 4번 분대 대장(첫 원소)은 분대를 떠나지 않으므로 옮겨 갈 원소를 하나 더 둔다.
+        // 4번 분대의 일반 원소와 대장(일반 원소로 바뀜)이 함께 옮겨 간다.
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(205, 200), garrison: true));
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(215, 200), garrison: true));
         var world = new SimulationWorld(rules, setup, 1);
@@ -82,7 +82,7 @@ public sealed class SquadProtocolTests
             Assert.Equal(SimEventKind.CommandApplied, result.Kind);
             Assert.Equal((int)CommandKind.QuickTransfer, result.Detail);
             Assert.Equal(7UL, result.Sequence);
-            Assert.Equal(1, result.Amount);
+            Assert.Equal(2, result.Amount);
             Assert.Equal(Vector2.Zero, result.Position);
         }
     }
@@ -251,7 +251,8 @@ public sealed class SquadProtocolTests
         var owner = new UnitSnapshotAssembler(rules);
         byte[] packet = writer.CopyData();
         Assert.True(owner.TryAccept(new NetDataReader(packet)));
-        int id = Assert.Single(owner.Units.Take(owner.Count), unit => unit.IsSquadTransfer).Id;
+        // 4번 분대의 두 원소(대장 포함)가 모두 옮겨 간다. 그중 하나로 관측자 패킷을 확인한다.
+        int id = owner.Units.Take(owner.Count).First(unit => unit.IsSquadTransfer).Id;
 
         Protocol.WriteUnits(writer, world.GetView(2), rules.MapSize, 0, 1);
         var observer = new UnitSnapshotAssembler(rules);

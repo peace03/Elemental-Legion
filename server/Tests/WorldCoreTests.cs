@@ -261,7 +261,8 @@ public sealed class WorldCoreTests
         setup.Units.Add(new UnitSpawn(1, "water", previous, garrison: garrison));
         int walker = garrison ? 3 : 2;
         var world = new SimulationWorld(rules, setup, 1);
-        if (garrison) world.TryEnqueue(1, SimCommand.Rally(1));
+        // 4번 분대 대장도 집결 대상이므로 걸어올 원소 1기만 보낸다.
+        if (garrison) world.TryEnqueue(1, SimCommand.Rally(1, 1, 1));
 
         float step = rules.LegionSpeed * (garrison ? rules.RallySpeedMultiplier : rules.CatchUpSpeedMultiplier) * (float)rules.DeltaTime;
         for (int tick = 0; tick < rules.TickRate * 8; tick++)

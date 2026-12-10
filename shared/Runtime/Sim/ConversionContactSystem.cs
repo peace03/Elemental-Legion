@@ -5,8 +5,9 @@ using System.Numerics;
 namespace ElementalLegion.Shared.Sim
 {
     /// <summary>
-    /// 전향 가능 원소의 접촉 전향과 중립화를 처리한다. 한 틱에 가장 가까운 플레이어 원소(동률은 플레이어·원소 ID 오름차순)가
-    /// 가져가며, 원래 주인도 회수할 수 있다. 제한 시간이 지나면 고정 중립이 된다.
+    /// 전향 가능 원소의 접촉 전향과 중립화를 처리한다. 한 틱에 가장 가까운 플레이어 원소(대장·일반·증원 모두, 동률은 플레이어·원소 ID 오름차순)가
+    /// 가져가며, 원래 주인도 회수할 수 있다. 인구 상한에 찬 플레이어도 가져간다(상한 초과 인구는 양성만 막는다).
+    /// 제한 시간이 지나면 고정 중립이 된다.
     /// </summary>
     internal sealed class ConversionContactSystem
     {
@@ -36,7 +37,8 @@ namespace ElementalLegion.Shared.Sim
                 {
                     if (candidate.OwnerId < 0 || candidate.Health <= 0) continue;
                     PlayerState owner = world.PlayerById[candidate.OwnerId];
-                    if (owner.GhostEndTick != 0 || owner.BaseDestroyed || owner.PopulationCap - owner.Population - owner.ReservedPopulation <= 0) continue;
+                    // 먼저 닿은 쪽이 가져간다. 인구 상한은 넘겨도 되고(양성만 막힘), 복제 형식의 플레이어당 최대 인구만 지킨다.
+                    if (owner.GhostEndTick != 0 || owner.BaseDestroyed || owner.Population >= world.Rules.MaxPopulation) continue;
                     if (SquadSystem.DamageSquad(candidate) == 0) continue;
                     float distance = Vector2.DistanceSquared(candidate.Position, unit.Position);
                     if (distance > radiusSquared) continue;

@@ -120,7 +120,7 @@ namespace ElementalLegion.Shared.Sim
         public CommandAdmission TryEnqueue(int playerId, SimCommand command)
         {
             if (!state.PlayerById.TryGetValue(playerId, out PlayerState player) || player.GhostEndTick != 0) return CommandAdmission.UnknownPlayer;
-            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.Split || !SquadSystem.ValidIntent(state, command) ||
+            if (command.Sequence == 0 || command.Kind < CommandKind.MoveDir || command.Kind > CommandKind.Formation || !SquadSystem.ValidIntent(state, command) ||
                 command.Kind == CommandKind.MoveDir && (!Finite(command.Direction.X) || !Finite(command.Direction.Y)) ||
                 command.Kind == CommandKind.Build && !ConstructionSystem.ValidIntent(state.Rules, command) ||
                 command.Kind == CommandKind.UpgradeFacility && !ConstructionSystem.ValidUpgradeIntent(command) ||
@@ -128,7 +128,8 @@ namespace ElementalLegion.Shared.Sim
                 command.Kind == CommandKind.Demolish && !ConstructionSystem.ValidDemolitionIntent(command) ||
                 command.Kind == CommandKind.Train && (!state.Rules.TryElementIndex(command.Element, out _) || !TrainingForgeChoice.ValidTarget(command.BuildingId)) ||
                 command.Kind == CommandKind.CancelTraining && command.TrainingOrderId == 0 ||
-                command.Kind == CommandKind.Split && !SplitSystem.ValidIntent(state, command))
+                command.Kind == CommandKind.Split && !SplitSystem.ValidIntent(state, command) ||
+                command.Kind == CommandKind.Formation && !FormationPlanner.ValidIntent(command))
                 return CommandAdmission.InvalidInput;
             if (command.Sequence <= player.LastSequence) return CommandAdmission.StaleSequence;
             long window = state.Tick / state.Rules.TickRate;
@@ -449,6 +450,7 @@ namespace ElementalLegion.Shared.Sim
                         CommandKind.Evacuate => EvacuationSystem.Start(state, player, command),
                         CommandKind.CancelEvacuation => EvacuationSystem.CancelRequestedCast(player),
                         CommandKind.Split => SplitSystem.Apply(state, player, command),
+                        CommandKind.Formation => FormationPlanner.Apply(player, command),
                         _ => TrainingSystem.Start(state, player, state.Rules.ElementIndex(command.Element), command.Count, command.TargetSquad, command.BuildingId)
                     };
                     if (failure != CommandFailure.None) Reject(player, command, failure);

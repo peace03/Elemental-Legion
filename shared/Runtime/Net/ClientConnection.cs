@@ -199,7 +199,6 @@ namespace ElementalLegion.Shared.Net
             if (!rules.StartingElements.Contains(element) || !ElementAllowed(allowedElements, element))
             { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
             if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
-            gameplay.AllowOverPopulationCap = true;
             local = new LocalSingleplayerSession(rules, settings, element, nickname, startImmediately ? Math.Max(1, initialAiCount) : initialAiCount, openingEnabled,
                 allowedElements: allowedElements);
             if (startImmediately)
@@ -221,7 +220,6 @@ namespace ElementalLegion.Shared.Net
             if (!rules.StartingElements.Contains(element)) { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
             if (!ElementAllowed(allowedElements, element)) element = rules.ProgressionDefaultUnlocked[0];
             if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
-            gameplay.AllowOverPopulationCap = true;
             local = new LocalSingleplayerSession(rules, settings, element, nickname, 0, openingEnabled: false, tutorialMode: true);
             if (!local.StartImmediately()) { JoinFailure = JoinFailure.WorldFull; Disconnect(); return; }
             PumpLocal();
@@ -321,7 +319,6 @@ namespace ElementalLegion.Shared.Net
             Disconnect();
             lastLocalPlayed = TimeSpan.Zero;
             localPlayedClaimed = false;
-            gameplay.AllowOverPopulationCap = false;
             JoinFailure = JoinFailure.None;
             Defeated = Victorious = Resumed = false;
             FinalJourney=default;
@@ -510,6 +507,12 @@ namespace ElementalLegion.Shared.Net
             Protocol.WriteRecall(writer,sequence,squad);Send();
         }
 
+        public void SendFormation(ulong sequence, FormationMode mode)
+        {
+            if (State != ConnectionState.Connected || IsMigrating) return;
+            Protocol.WriteFormation(writer, sequence, mode); Send();
+        }
+
         public void SendSplit(ulong sequence, byte squad, Vector2 target)
         {
             if (State != ConnectionState.Connected || IsMigrating) return;
@@ -683,7 +686,7 @@ namespace ElementalLegion.Shared.Net
             units = new UnitSnapshotAssembler(worldRules);
             visibilityFrames = new VisibilityFrameBuffer(worldRules);
             fog = new FogStateReplica(worldRules);
-            gameplay = new GameplayReplica(worldRules, local != null);
+            gameplay = new GameplayReplica(worldRules);
         }
 
         private void ResetSession(string error)

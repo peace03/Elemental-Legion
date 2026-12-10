@@ -121,6 +121,51 @@ namespace ElementalLegion.Shared.Sim
             }
         }
 
+        /// <summary>
+        /// 대장이 다른 분대로 떠난 뒤 호출한다. 대장 사망과 달리 전향 가능 상태를 만들지 않는다.
+        /// 남은 합류 원소 중 분대 중심에 가장 가까운 원소(동률은 ID 최소)가 그 자리에서 대장을 잇고 분대 명령은 유지한다.
+        /// 남은 원소가 없으면 분대가 사라진다(중심점·명령 초기화, 사건 없음).
+        /// </summary>
+        internal static void HandOver(WorldState world, PlayerState player, SquadState squad)
+        {
+            UnitState successor = null;
+            float nearest = float.PositiveInfinity;
+            foreach (UnitState unit in world.Units)
+            {
+                if (unit.OwnerId != player.Id || unit.Health <= 0 || unit.IsReinforcing || unit.SquadId != squad.Id) continue;
+                float distance = Vector2.DistanceSquared(unit.Position, squad.Position);
+                if (distance < nearest) { nearest = distance; successor = unit; }
+            }
+            if (successor == null)
+            {
+                Dissolve(world, player, squad);
+                return;
+            }
+            successor.CatchingUp = false; successor.Detour = null; successor.DetourSide = 0;
+            SetCaptainHealth(world, successor, true);
+            squad.CaptainId = successor.Id;
+            Vector2 center = squad.Id == 4 ? SquadSystem.ClampGuardPosition(world, player, successor.Position) : successor.Position;
+            successor.Position = successor.Home = center;
+            squad.Position = center;
+            if (squad.Order == SquadOrderKind.Hold) squad.Destination = center;
+            squad.MovementRevision = unchecked(squad.MovementRevision + 1);
+            squad.FormationDirty = true;
+            player.FormationDirty = true;
+        }
+
+        /// <summary>마지막 원소(대장)가 떠난 분대를 없앤다. 대장 사망이 아니므로 전향 가능·분열 해금·사건이 없다.</summary>
+        private static void Dissolve(WorldState world, PlayerState player, SquadState squad)
+        {
+            squad.CaptainId = 0;
+            squad.PeakMembers = 0;
+            squad.Order = SquadOrderKind.Hold; squad.Direction = Vector2.Zero; squad.Waypoints.Clear(); squad.FollowFormation = false;
+            squad.MovementRevision = unchecked(squad.MovementRevision + 1);
+            squad.FormationDirty = true;
+            if (player.RecallSquad == squad.Id) RecallSystem.Cancel(world, player);
+            if (squad.Id == 4) squad.Position = SquadSystem.Departure(world, player);
+            squad.Destination = squad.Position;
+        }
+
         private static void MakeDormant(WorldState world, PlayerState player, UnitState unit)
         {
             player.Population--;

@@ -245,7 +245,8 @@ public sealed class MainWorldLoadScenarioTests
         var pursue = SimulationWorld.RestoreMigrationState(rules, snapshot);
         Assert.Equal(secure.Metrics.PlayerUnits, pursue.Metrics.PlayerUnits);
         Assert.Equal(CommandAdmission.Accepted, secure.TryEnqueue(securingOwner, SimCommand.Move(1, Vector2.Zero)));
-        Vector2 destination = common.GetView(securingOwner == 1 ? 2 : 1).BasePosition;
+        // 추격은 상대 군단(대장 중심) 쪽으로 보낸다. 상대 본진은 전장 반대편일 수 있어 그쪽으로 가면 교전에서 벗어나기만 한다.
+        Vector2 destination = RuleTestSupport.State(common).PlayerById[securingOwner == 1 ? 2 : 1].Squads[0].Position;
         Assert.Equal(CommandAdmission.Accepted, pursue.TryEnqueue(securingOwner, SimCommand.MoveTo(1, 1, destination)));
         int secureCandidates = 0, pursuitCandidates = 0;
         for (int tick = 0; tick < 400; tick++)

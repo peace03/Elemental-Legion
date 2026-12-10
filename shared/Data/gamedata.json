@@ -6,6 +6,7 @@
     "_comment": "기획서에서 확정·제안된 수치를 옮겼다. placeholderPaths에 있는 값은 기획서에 없던 임시값이므로 플레이테스트로 정한다. _로 시작하는 키는 로더가 무시한다.",
     "placeholderPaths": [
       "ai",
+      "legion.formation.traits",
       "start.fieldUnitCount",
       "start.garrisonUnitCount",
       "baseLevels[].garrisonCap",
@@ -146,7 +147,15 @@
       "slotSpacing": 1.5,
       "minimumSeparation": 1.35,
       "catchUpDistance": 8.0,
-      "catchUpSpeedMultiplier": 1.6
+      "catchUpSpeedMultiplier": 1.6,
+      "traits": {
+        "durability": 1.0,
+        "range": 1.0,
+        "healer": 0.5,
+        "allyAura": 0.25,
+        "enemyAura": 0.25,
+        "lifesteal": 0.1
+      }
     },
     "rally": {
       "speedMultiplier": 1.3,

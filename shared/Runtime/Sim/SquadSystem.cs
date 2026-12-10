@@ -49,10 +49,10 @@ namespace ElementalLegion.Shared.Sim
                 int joined = 0;
                 int reinforcing = 0;
                 float radiusSquared = world.Rules.GarrisonRadius * world.Rules.GarrisonRadius;
+                // 대장도 전송 대상이다. 일반 원소를 먼저 보내고, 인원이 모자랄 때만 대장이 일반 원소로 바뀌어 떠난다.
                 foreach (UnitState unit in world.Units)
                 {
                     if (unit.OwnerId != player.Id || unit.Health <= 0) continue;
-                    if (unit.Captain) continue; // 대장은 분대를 떠나지 않는다.
                     if (unit.IsReinforcing)
                     {
                         if (quick && unit.DestinationSquadId == from) reinforcing++;
@@ -75,20 +75,30 @@ namespace ElementalLegion.Shared.Sim
                         dispatched++;
                         if (--reinforcing == 0) break;
                     }
-                foreach (UnitState unit in world.Units)
-                {
-                    if (dispatched == count) break;
-                    if (unit.OwnerId != player.Id || unit.Health <= 0 || unit.IsReinforcing || unit.SquadId != from || unit.Captain ||
-                        (!canLeaveFromAnywhere && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)) continue;
-                    dispatched++;
-                    if (quick || command.Kind == CommandKind.Rally || returning && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)
-                        SendToSquad(unit, from, to);
-                    else
+                UnitState leavingCaptain = null;
+                for (int pass = 0; pass < 2 && dispatched < count; pass++)
+                    foreach (UnitState unit in world.Units)
                     {
-                        unit.SquadId = to; unit.DestinationSquadId = 0; unit.Garrison = to == 4;
-                        unit.CatchingUp = false; unit.Target = null; unit.BuildingTarget = null;
+                        if (dispatched == count) break;
+                        // 첫 바퀴는 일반 원소, 둘째 바퀴는 대장만 본다.
+                        if (unit.OwnerId != player.Id || unit.Health <= 0 || unit.IsReinforcing || unit.SquadId != from || unit.Captain != (pass == 1) ||
+                            (!canLeaveFromAnywhere && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)) continue;
+                        dispatched++;
+                        if (unit.Captain)
+                        {
+                            leavingCaptain = unit;
+                            CaptainSystem.SetCaptainHealth(world, unit, false);
+                        }
+                        if (quick || command.Kind == CommandKind.Rally || returning && Vector2.DistanceSquared(unit.Position, player.BasePosition) > radiusSquared)
+                            SendToSquad(unit, from, to);
+                        else
+                        {
+                            unit.SquadId = to; unit.DestinationSquadId = 0; unit.Garrison = to == 4;
+                            unit.CatchingUp = false; unit.Target = null; unit.BuildingTarget = null;
+                        }
                     }
-                }
+                // 떠난 대장의 분대는 무너지지 않는다. 남은 원소가 대장을 잇고, 아무도 없으면 분대가 사라진다.
+                if (leavingCaptain != null) CaptainSystem.HandOver(world, player, player.Squads[from - 1]);
                 if (quick) player.Squads[from - 1].FormationDirty = true;
                 else player.FormationDirty = true;
                 return CommandFailure.None;

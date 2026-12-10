@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using ElementalLegion.Shared.Data;
 using ElementalLegion.Shared.Sim;
@@ -139,9 +140,11 @@ public static class ScenarioFactory
         var setup = CreateMainWorld(rules, 2, ScenarioKind.MainWorldRecovery, ScenarioKind.Continuous);
         setup.Units.Clear();
         Vector2 center = new(rules.MapSize * 0.5f);
-        // 대장(첫 원소)은 분대 중심에 고정되고 사거리 안 적 대장을 먼저 노린다. 두 진형을 대장 중심 격자로 세우고,
+        // 대장(첫 원소)은 분대 중심에 고정되고 사거리 안 적 대장을 먼저 노린다. 두 진형을 대장 중심 원형 진형 그대로 세우고,
         // 대장 사이 거리를 (최대 사거리 + 칸 간격) × 2로 두어 앞줄끼리는 추격 거리 안에서 맞붙되 대장은 첫 교전에서 벗어나게 한다.
+        // 같은 원소끼리는 ID 순으로 칸을 받으므로 생성 순서대로 기본(앞뒤) 배치 칸에 세운다. 분대 기본 진행 방향은 +Z다.
         float reach = rules.Elements.Max(element => element.Range) + rules.SlotSpacing;
+        var slots = new List<FormationSlot>();
         for (int player = 0; player < 2; player++)
         {
             PlayerSpawn spawn = setup.Players[player];
@@ -149,16 +152,9 @@ public static class ScenarioFactory
             Vector2 captain = center + new Vector2(player == 0 ? -reach : reach, 0);
             setup.Players[player] = new PlayerSpawn(spawn.Id, spawn.MainElement, spawn.BasePosition, captain, rules.MaxBaseLevel);
             setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, captain));
-            int columns = (int)Math.Ceiling(Math.Sqrt(count + 1));
-            if (columns % 2 == 0) columns++;
-            int half = columns / 2, placed = 1;
-            for (int cell = 0; placed < count; cell++)
-            {
-                int x = cell % columns - half, y = cell / columns - half;
-                if (x == 0 && y == 0) continue;
-                setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, captain + new Vector2(x, y) * rules.SlotSpacing));
-                placed++;
-            }
+            FormationPlanner.OrderedSlots(slots, count - 1, rules.SlotSpacing, FormationMode.FrontBack);
+            foreach (FormationSlot slot in slots)
+                setup.Units.Add(new UnitSpawn(player + 1, spawn.MainElement, captain + slot.Offset));
         }
         return setup;
     }

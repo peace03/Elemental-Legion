@@ -177,7 +177,7 @@ namespace ElementalLegion.Shared.Sim
                 PlayerState player = state.PlayerById[saved.Player];
                 previous.TryGetValue(saved.Player, out ulong last);
                 WorldCheckpoint.Check(player.GhostEndTick == 0 && saved.Sequence > last && saved.Sequence <= player.LastSequence &&
-                    saved.Kind >= CommandKind.MoveDir && saved.Kind <= CommandKind.CancelEvacuation, "승계 명령 순번");
+                    saved.Kind >= CommandKind.MoveDir && saved.Kind <= CommandKind.Formation, "승계 명령 순번");
                 SimCommand command = saved.Command();
                 WorldCheckpoint.Check(SquadSystem.ValidIntent(state, command), "승계 분대 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.MoveDir || Finite(saved.Direction), "승계 이동 명령");
@@ -201,6 +201,8 @@ namespace ElementalLegion.Shared.Sim
                     saved.TrainingOrderId > 0, "승계 취소 명령");
                 WorldCheckpoint.Check(saved.Kind != CommandKind.QuickTransfer || saved.Count == 0, "승계 빠른 전송 수량");
                 WorldCheckpoint.Check(saved.Kind == CommandKind.MoveTo || saved.Route == RouteMode.Replace, "승계 경로 방식");
+                WorldCheckpoint.Check(saved.Kind != CommandKind.Split || SplitSystem.ValidIntent(state, command), "승계 분열 명령");
+                WorldCheckpoint.Check(saved.Kind != CommandKind.Formation || FormationPlanner.ValidIntent(command), "승계 진형 명령");
                 state.Commands.Add(new QueuedCommand(saved.Player, command));
                 previous[saved.Player] = saved.Sequence;
             }
@@ -275,6 +277,8 @@ namespace ElementalLegion.Shared.Sim
                     case CommandKind.UpgradeFacility: return SimCommand.UpgradeFacility(Sequence, BuildingId, UpgradeBranch, TargetRank);
                     case CommandKind.Demolish: return SimCommand.Demolish(Sequence, BuildingId);
                     case CommandKind.CancelTraining: return SimCommand.CancelTraining(Sequence, TrainingOrderId);
+                    case CommandKind.Split: return SimCommand.Split(Sequence, TargetSquad, Direction);
+                    case CommandKind.Formation: return SimCommand.Formation(Sequence, (FormationMode)Count);
                     default: throw new ArgumentException("승계 명령 종류가 잘못됐습니다.");
                 }
             }

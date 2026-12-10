@@ -102,6 +102,8 @@ public sealed class M5PersistenceTests
         var json = GameRulesTests.Data().Root;
         var decay = json["elements"]!.Single(element => (string?)element["id"] == "decay");
         decay["effect"]!["damagePerSecond"] = 100;
+        // 이미 전향한 원소도 다시 추첨하므로(2026-12-10) 사망 귀속을 보려고 처치 전향 확률을 0으로 둔다.
+        json["economy"]!["conversionChance"] = 0;
         var rules = new GameRules(new GameDataDocument(json.ToString()));
         var setup = CombatTests.Battle(
             CombatTests.Unit(1, "decay", 50, hp: 1, converted: true),

@@ -25,17 +25,19 @@ public sealed class M3UdpTests
         Assert.All(first.Gameplay.State.Buildings.ToArray(),building=>Assert.Equal(first.PlayerId,building.OwnerId));
         Assert.Equal(fire, first.Gameplay.State.MainElement);
         long initialCores = first.Gameplay.State.CoreBalance;
-        first.SendTrain(1,target);first.SendRally(2);
+        // 4번 분대 대장도 집결 대상이지만 일반 원소를 먼저 보내므로, 대장을 뺀 대기 원소만 집결시킨다.
+        int reserves = first.Gameplay.State.WaitingGarrisonCount - 1;
+        first.SendTrain(1,target);if(reserves>0)first.SendRally(2,1,reserves);
         Pump(()=>first.Gameplay.State.TrainingLanes[(int)rules.Elements[target].Group].Element==target,host,first,second);
         // 주력 원소(불)는 반값이다.
         Assert.Equal(initialCores - rules.TrainingCost(target, fire), first.Gameplay.State.CoreBalance);
         Assert.False(second.Gameplay.State.IsTraining);
         Pump(()=>first.Gameplay.State.TrainedCount==1,host,first,second);
         Assert.Equal(0,second.Gameplay.State.TrainedCount);Assert.Equal(1,host.GetGameplayReport(first.PlayerId).Trained);
-        // 4번 분대 대장(시작 수비 원소)은 분대를 떠나지 않으므로 대기 수에 늘 남는다.
+        // 4번 분대 대장(시작 수비 원소)은 집결시키지 않았으므로 대기 수에 남는다.
         Assert.Equal(2, first.Gameplay.State.WaitingGarrisonCount);
         Assert.Equal(0, first.Gameplay.State.RallyingCount);
-        first.SendRally(3);
+        first.SendRally(3,1,1);
         Pump(() => first.Gameplay.State.RallyingCount == 1, host, first, second);
         Assert.Equal(1, first.Gameplay.State.WaitingGarrisonCount);
         Assert.Equal(0, second.Gameplay.State.RallyingCount);

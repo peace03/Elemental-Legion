@@ -10,7 +10,7 @@ namespace ElementalLegion.Shared.Net
     /// <summary>길이·범위 검증이 끝난 바이너리 게임 메시지만 호출자에게 반환한다.</summary>
     public static class Protocol
     {
-        public const ushort Version = 40;
+        public const ushort Version = 41;
         public const string OnlineUserAgent = "ElementalLegion-Online/1.0";
         public const int AccountKeyBytes = 32;
         public const int MaxUnits = 7168;
@@ -188,6 +188,9 @@ namespace ElementalLegion.Shared.Net
         /// <summary>분열: 분대 절반을 목표 지점 방향으로 돌진시킨다. 사용 가능 여부는 서버가 판정한다.</summary>
         public static void WriteSplit(NetDataWriter writer, ulong sequence, byte squad, Vector2 target)
         { writer.Reset(); writer.Put((byte)PacketKind.Split); writer.Put(sequence); writer.Put(squad); PutVector(writer, target); }
+        /// <summary>원형 진형에서 원소를 놓는 방식(앞뒤·바깥안)을 바꾼다. 네 분대에 함께 적용한다.</summary>
+        public static void WriteFormation(NetDataWriter writer, ulong sequence, FormationMode mode)
+        { writer.Reset(); writer.Put((byte)PacketKind.Formation); writer.Put(sequence); writer.Put((byte)mode); }
         public static void WriteCancelEvacuation(NetDataWriter writer, ulong sequence)
         { writer.Reset(); writer.Put((byte)PacketKind.CancelEvacuation); writer.Put(sequence); }
         public static void WriteAcknowledgeJourney(NetDataWriter writer,ulong sequence)
@@ -327,6 +330,11 @@ namespace ElementalLegion.Shared.Net
                 byte squad=reader.GetByte();Vector2 target=GetVector(reader);
                 if(squad<1||squad>4||!InWorld(target,rules.MapSize))return false;
                 command=SimCommand.Split(sequence,squad,target);return true;
+            }
+            if(kind==PacketKind.Formation&&reader.AvailableBytes==1)
+            {
+                byte mode=reader.GetByte();if(mode>(byte)FormationMode.OuterInner)return false;
+                command=SimCommand.Formation(sequence,(FormationMode)mode);return true;
             }
             if(kind==PacketKind.Recall&&reader.AvailableBytes==1)
             {
