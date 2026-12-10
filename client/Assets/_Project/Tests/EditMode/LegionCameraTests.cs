@@ -108,7 +108,7 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
-        public void BaseFocusPreservesSelectionAndGuardCameraIgnoresItsMovingCenter()
+        public void BaseFocusPreservesSelectionAndGuardCameraFollowsItsCaptainOnceItsPoseArrives()
         {
             var root = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(ClientSceneBuilder.PrefabPath));
             var bootstrap = root.GetComponent<ClientBootstrap>();
@@ -140,10 +140,21 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(selection.SelectedMask, Is.EqualTo(2));
                 apply.Invoke(bootstrap, new object[] { shortcuts.Update(0, 0, 8, true) });
                 Assert.That(selection.SelectedMask, Is.EqualTo(8));
+                // 수비 분대 위치를 아직 받지 못했으면 기지를 본다.
                 typeof(ClientBootstrap).GetMethod("FollowCamera", flags).Invoke(bootstrap, new object[] { new WorldPoint(120, 100) });
                 typeof(LegionCamera).GetMethod("LateUpdate", flags).Invoke(camera, null);
                 AssertCenter(camera, new WorldPoint(100, 100));
                 Assert.That(selection.SelectedMask, Is.EqualTo(8));
+
+                // 수비 분대도 움직이는 분대다. 위치를 받은 뒤에는 대장 중심을 따라간다.
+                var poses = (LegionPose?[])typeof(ClientBootstrap).GetField("squadPoses", flags).GetValue(bootstrap);
+                poses[3] = new LegionPose(1, 0, 0, new WorldPoint(120, 100), WorldPoint.Zero, 4, 0);
+                var onBase = typeof(ClientBootstrap).GetProperty("CameraOnBase", flags);
+                Assert.That(onBase.GetValue(bootstrap), Is.False);
+                // B는 여전히 수비대 선택과 상관없이 기지를 본다.
+                typeof(ClientBootstrap).GetMethod("FocusBase", flags).Invoke(bootstrap, null);
+                Assert.That(onBase.GetValue(bootstrap), Is.True);
+                AssertCenter(camera, new WorldPoint(100, 100));
             }
             finally
             {

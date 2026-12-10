@@ -6,7 +6,7 @@ namespace ElementalLegion.Client.Legion
 {
     /// <summary>
     /// 대장(분대 중심점)과 전향 가능 원소의 표시다. 서버가 보낸 대장·전향 가능 플래그만 그리며 판정은 하지 않는다.
-    /// 대장은 몸체를 키우고 바닥 외곽 링과 머리 위 후광 링을 소유 색으로 그린다.
+    /// 대장은 몸체와 일반 소유 링을 키워 구분한다(2026-12-10 피드백으로 바닥 외곽 링·머리 위 후광 링은 없앴다).
     /// 전향 가능 원소는 깜박이며 접촉 반경을 중립 색 링으로 보여 준다.
     /// </summary>
     public sealed partial class ElementalVisuals
@@ -14,14 +14,6 @@ namespace ElementalLegion.Client.Legion
         [Header("대장·전향 가능")]
         [SerializeField, Range(1, 3), Tooltip("대장 몸체의 표시 배율입니다. 서버 대장 크기 규칙(2배)과 맞춥니다.")]
         private float captainScale = 2f;
-        [SerializeField, Range(1, 3), Tooltip("대장 바닥 외곽 링의 반경 배율(대장 몸체 반경 대비)입니다.")]
-        private float captainRingScale = 1.35f;
-        [SerializeField, Range(.2f, 3), Tooltip("대장 머리 위 후광 링의 높이(몸체 반경 대비)입니다.")]
-        private float captainHaloHeight = 1.5f;
-        [SerializeField, Range(.1f, 2), Tooltip("대장 머리 위 후광 링의 반경(몸체 반경 대비)입니다.")]
-        private float captainHaloSize = .6f;
-        [SerializeField, Range(0, 10), Tooltip("대장 후광 링이 위아래로 흔들리는 속도(rad/s)입니다.")]
-        private float captainHaloBob = 2.2f;
         [SerializeField, Range(0, .5f), Tooltip("전향 가능 원소 몸체가 깜박이며 커졌다 작아지는 폭(비율)입니다.")]
         private float dormantPulse = .18f;
         [SerializeField, Range(0, 20), Tooltip("전향 가능 원소의 깜박임 속도(rad/s)입니다.")]
@@ -80,21 +72,10 @@ namespace ElementalLegion.Client.Legion
 
         private float MaxHealthOf(NetworkUnit unit) => maxHealth[unit.Element] * (unit.Captain ? captainHealthMultiplier : 1);
 
-        /// <summary>대장 외곽·후광 링, 전향 가능 접촉 반경 링을 소유 색 링 배치에 더한다.</summary>
+        /// <summary>전향 가능 원소의 접촉 반경 링을 소유 색 링 배치에 더한다. 대장은 추가 링 없이 몸체·소유 링 크기로만 구분한다.</summary>
         private void AddRoleMarks(NetworkUnit unit, Vector3 ground, Quaternion groundRotation, float footprint, QuantumTransform warp, float seconds)
         {
-            if (unit.Captain)
-            {
-                Matrix4x4 outer = Matrix4x4.TRS(ground + Vector3.up * .1f, groundRotation, Vector3.one * (footprint * captainRingScale));
-                AddOwnership(unit.OwnerId, OwnerRing, warp.TransformPose(outer));
-                float bob = Mathf.Sin(seconds * captainHaloBob + UnitPhase(unit.Id) * 6.28f) * footprint * .08f;
-                Vector3 halo = ground + Vector3.up * (bodyHeight + footprint * captainHaloHeight + bob);
-                Matrix4x4 crown = Matrix4x4.TRS(halo, Quaternion.identity, Vector3.one * (footprint * captainHaloSize));
-                AddOwnership(unit.OwnerId, OwnerRing, warp.TransformPose(crown));
-                AddOwnership(unit.OwnerId, OwnerRing, warp.TransformPose(Matrix4x4.TRS(halo + Vector3.up * .06f, Quaternion.identity,
-                    Vector3.one * (footprint * captainHaloSize * .8f))));
-            }
-            else if (unit.Dormant && unit.OwnerId < 0)
+            if (unit.Dormant && unit.OwnerId < 0)
             {
                 float breath = 1 + dormantRingBreath * Mathf.Sin(seconds * dormantPulseSpeed * .5f);
                 Matrix4x4 reach = Matrix4x4.TRS(ground + Vector3.up * .08f, groundRotation, Vector3.one * (contactRadius * breath));

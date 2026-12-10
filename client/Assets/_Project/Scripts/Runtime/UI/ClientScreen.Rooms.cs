@@ -422,6 +422,7 @@ namespace ElementalLegion.Client.UI
                     setReady(option, false);
                 }, cue: "menu_selection_changed");
                 ui.Icon(choice.transform, "Element icon", lobbyMedallions[rules.StartingElements[index]], 14, 2, 45, 45);
+                BuildLobbyElementLock(choice.transform);
                 TMP_Text caption = choice.GetComponentInChildren<TMP_Text>();
                 caption.fontSize = 12;
                 ObservatoryUi.Place(caption.rectTransform, Vector2.up, new Vector2(1, -47), new Vector2(71, 20));
@@ -513,7 +514,41 @@ namespace ElementalLegion.Client.UI
                 elementChoices[index].interactable = !selfReady && (!isLocked || unlock != null);
                 elementChoices[index].GetComponentInChildren<TMP_Text>().text =
                     lobbyStartingNames[index] + (!isLocked ? "" : unlock != null ? " · 해금" : " · 잠김");
+                ShowLobbyElementLock(elementChoices[index], isLocked);
             }
+        }
+
+        /// <summary>
+        /// 원소 메달 오른쪽 위에 붙는 자물쇠. 잠긴 원소만 켜서 글자를 읽지 않아도 한눈에 구분되게 한다.
+        /// 버튼 클릭을 가로채지 않도록 레이캐스트는 끈다.
+        /// </summary>
+        private static void BuildLobbyElementLock(Transform choice)
+        {
+            RectTransform icon = ObservatoryUi.Rect(choice, "Element lock", 47, 2, 18, 22);
+            var plate = ObservatoryUi.Rect(icon, "Lock plate", 0, 0, 18, 22).gameObject.AddComponent<LegionUiFrame>();
+            plate.color = new Color32(18, 16, 14, 215);
+            plate.raycastTarget = false;
+            plate.Style(3, 1, MenuUiArt.Gold);
+            var shackle = ObservatoryUi.Rect(icon, "Lock shackle", 5, 3, 8, 9).gameObject.AddComponent<LegionUiFrame>();
+            shackle.color = Color.clear;
+            shackle.raycastTarget = false;
+            shackle.Style(3, 1.6f, MenuUiArt.Gold);
+            var body = ObservatoryUi.Rect(icon, "Lock body", 3, 9, 12, 10).gameObject.AddComponent<LegionUiFrame>();
+            body.color = MenuUiArt.Gold;
+            body.raycastTarget = false;
+            body.Style(1, 1, MenuUiArt.Gold);
+            var keyhole = ObservatoryUi.Panel(body.rectTransform, "Keyhole", 5, 3, 2, 4, MenuUiArt.Surface).GetComponent<Graphic>();
+            keyhole.raycastTarget = false;
+            icon.gameObject.SetActive(false);
+        }
+
+        private static void ShowLobbyElementLock(Button choice, bool locked)
+        {
+            Transform icon = choice.transform.Find("Element lock");
+            if (icon != null) icon.gameObject.SetActive(locked);
+            // 잠긴 원소 메달은 흐리게 해 자물쇠와 함께 쓸 수 없는 상태임을 보여 준다.
+            Image medallion = choice.transform.Find("Element icon")?.GetComponent<Image>();
+            if (medallion != null) medallion.color = locked ? new Color(.55f, .55f, .55f, .8f) : Color.white;
         }
 
         private bool LobbyElementLocked(int index) =>

@@ -467,6 +467,47 @@ namespace ElementalLegion.Client.Tests
         }
 
         [Test]
+        public void FormationModeIsChosenInControlSettingsDefaultsToFrontBackAndIsSaved()
+        {
+            const string saved = "ElementalLegion.Formation";
+            bool existed = PlayerPrefs.HasKey(saved);
+            int original = PlayerPrefs.GetInt(saved);
+            try
+            {
+                PlayerPrefs.DeleteKey(saved);
+                Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.FrontBack));
+                var holder = new GameObject("Formation settings");
+                holder.transform.SetParent(root.transform, false);
+                holder.SetActive(false);
+                var screen = holder.AddComponent<ClientSettingsScreen>();
+                var preferences = new ClientPreferences();
+                int applied = 0;
+                var ui = new ObservatoryUi(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset"));
+                screen.Build(ui, preferences, new ControlBindings(), () => applied++, () => { }, _ => { });
+                var dropdown = holder.GetComponentsInChildren<TMP_Dropdown>(true).Single(item => item.name == "Formation mode");
+                Assert.That(dropdown.value, Is.EqualTo((int)FormationMode.FrontBack));
+                Assert.That(dropdown.options.Select(option => option.text), Is.EqualTo(ClientSettingsScreen.FormationNames));
+                dropdown.value = (int)FormationMode.OuterInner;
+                Assert.That(preferences.Formation, Is.EqualTo(FormationMode.OuterInner));
+                Assert.That(applied, Is.EqualTo(1));
+                Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.OuterInner));
+                // 알 수 없는 값은 기본값으로 읽는다.
+                PlayerPrefs.SetInt(saved, 7);
+                Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.FrontBack));
+                // 진형 줄이 키 목록·하단 버튼과 겹치지 않는다.
+                var row = (RectTransform)dropdown.transform;
+                Assert.That(-row.anchoredPosition.y, Is.GreaterThanOrEqualTo(48 + 10 * 33 + 32));
+                Assert.That(-row.anchoredPosition.y + row.sizeDelta.y, Is.LessThanOrEqualTo(451));
+            }
+            finally
+            {
+                if (existed) PlayerPrefs.SetInt(saved, original);
+                else PlayerPrefs.DeleteKey(saved);
+                PlayerPrefs.Save();
+            }
+        }
+
+        [Test]
         public void DenseHudTextDoesNotTruncateCountsHealthOrOverlapTrainingLines()
         {
             Set("BaseLevel", 4); Set("CoreBalance", 10000L);

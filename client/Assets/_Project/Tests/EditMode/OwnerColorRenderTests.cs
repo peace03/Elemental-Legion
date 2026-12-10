@@ -52,6 +52,33 @@ namespace ElementalLegion.Client.Tests
             finally { Object.DestroyImmediate(root); }
         }
 
+        /// <summary>2026-12-10 피드백: 대장은 일반 소유 링만 크게 그리고, 바닥 외곽 링과 머리 위 후광 링은 그리지 않는다.</summary>
+        [Test]
+        public void CaptainDrawsNoOuterOrHaloRings()
+        {
+            GameObject root = Prefab();
+            try
+            {
+                var visuals = root.GetComponent<ElementalVisuals>();
+                visuals.Initialize();
+                GameplayFrame frame = Frame(Rules(), out SnapshotTimeline timeline, out _);
+                visuals.Observe(frame);
+                visuals.Render(timeline, 21, new Point(110, 100), frame.Tick);
+                // 이 장면의 원소는 각 진영의 첫 원소라 대장이다. 대장 자리의 일반 소유 링은 그대로 있다.
+                AssertBatchContains(visuals, 2, "OwnerUnitRing", new Vector3(110, .12f, 100));
+                int group = Constant("OwnershipStart") + 2 * Constant("OwnershipKinds") + Constant("OwnerRing");
+                var matrices = (Matrix4x4[][])typeof(ElementalVisuals).GetField("matrices", Private).GetValue(visuals);
+                var counts = (int[])typeof(ElementalVisuals).GetField("counts", Private).GetValue(visuals);
+                for (int index = 0; index < counts[group]; index++)
+                {
+                    Vector3 position = matrices[group][index].GetColumn(3);
+                    Assert.That(new Vector2(position.x - 110, position.z - 100).magnitude, Is.GreaterThan(1f),
+                        "대장 위치에 외곽·후광 링이 남아 있습니다.");
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
         [Test]
         public void ColorBatchGrowthRetainsRingsBeyondItsWarmCapacity()
         {

@@ -16,6 +16,11 @@ namespace ElementalLegion.Client.UI
         internal const float MaxEdgeScroll = 2f;
         /// <summary>화면 가장자리 스크롤 속도 배율. 0은 끔.</summary>
         internal float EdgeScroll = 1f;
+        /// <summary>
+        /// 대장 중심 원형 진형에서 원소를 놓는 방식. 기본은 앞뒤(전열 앞·지원 뒤)다.
+        /// 조작 설정에서 바꾸면 즉시 저장하고, 전장에 들어갈 때와 바꿀 때 서버에 보낸다.
+        /// </summary>
+        internal FormationMode Formation = FormationMode.FrontBack;
         internal DisplayOptions Display;
         internal string Nickname { get; private set; } = LoadNickname();
 
@@ -64,6 +69,8 @@ namespace ElementalLegion.Client.UI
             }
             float edgeScroll = PlayerPrefs.GetFloat(Prefix + "EdgeScroll", EdgeScroll);
             if (!float.IsNaN(edgeScroll)) EdgeScroll = Mathf.Clamp(edgeScroll, 0, MaxEdgeScroll);
+            int formation = PlayerPrefs.GetInt(Prefix + "Formation", (int)FormationMode.FrontBack);
+            Formation = formation == (int)FormationMode.OuterInner ? FormationMode.OuterInner : FormationMode.FrontBack;
             Vector2Int resolution = new Vector2Int(PlayerPrefs.GetInt(Prefix + "Width"), PlayerPrefs.GetInt(Prefix + "Height"));
             if (!Resolutions().Contains(resolution)) resolution = new Vector2Int(Screen.width, Screen.height);
             Display = new DisplayOptions
@@ -111,6 +118,7 @@ namespace ElementalLegion.Client.UI
                 PlayerPrefs.SetInt(Prefix + "Muted" + index, Muted[index] ? 1 : 0);
             }
             PlayerPrefs.SetFloat(Prefix + "EdgeScroll", EdgeScroll);
+            PlayerPrefs.SetInt(Prefix + "Formation", (int)Formation);
             PlayerPrefs.SetInt(Prefix + "Width", Display.Resolution.x);
             PlayerPrefs.SetInt(Prefix + "Height", Display.Resolution.y);
             PlayerPrefs.SetInt(Prefix + "Fullscreen", Display.Fullscreen ? 1 : 0);

@@ -212,8 +212,28 @@ namespace ElementalLegion.Client.Tests
             {
                 Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow,
                 Key.G, Key.Escape, Key.Tab, Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-                Key.Q, Key.E, Key.F
+                Key.Q, Key.E, Key.Space
             }));
+        }
+
+        [Test]
+        public void PreviousSplitDefaultFMovesToSpaceOnlyWhenSpaceIsFree()
+        {
+            var controls = new ControlBindings();
+            string old = string.Join(",", Enumerable.Range(0, ControlBindings.Count)
+                .Select(slot => slot == ControlBindings.Split ? Key.F : controls[slot]));
+            Assert.That(controls.Restore(old), Is.True);
+            Assert.That(controls[ControlBindings.Split], Is.EqualTo(Key.F));
+            controls.MigrateSplitDefault();
+            Assert.That(controls[ControlBindings.Split], Is.EqualTo(Key.Space));
+
+            // 스페이스바를 다른 조작에 쓰고 있으면 F를 유지한다.
+            string taken = string.Join(",", Enumerable.Range(0, ControlBindings.Count)
+                .Select(slot => slot == ControlBindings.Split ? Key.F : slot == ControlBindings.BaseFocus ? Key.Space : controls[slot]));
+            var other = new ControlBindings();
+            Assert.That(other.Restore(taken), Is.True);
+            other.MigrateSplitDefault();
+            Assert.That(other[ControlBindings.Split], Is.EqualTo(Key.F));
         }
 
         [TestCase(false)]
