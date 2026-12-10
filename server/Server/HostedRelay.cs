@@ -77,6 +77,18 @@ internal sealed partial class HostedRelay(GameRules rules, IAccountStore account
         public Dictionary<string, int> IpFailures { get; } = new(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// 계정 해금 원소와 입장권 원소의 비트다. 진행 저장이 없는 중계는 서버 소유 방과 같게 제한하지 않고(null),
+    /// 진행을 읽지 못하면 입장권 원소 하나만 허용한다.
+    /// </summary>
+    private ulong? AllowedElements(Slot slot)
+    {
+        ulong ticket = slot.Element is int element ? 1UL << element : 0;
+        if (Progression == null) return null;
+        try { return Progression.UnlockedMask(slot.Account.Id) | ticket; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { return ticket; }
+    }
+
     private sealed class Slot(AccountIdentity account, int? element, string key, byte[] proof, DateTimeOffset deadline)
     {
         public AccountIdentity Account { get; } = account;

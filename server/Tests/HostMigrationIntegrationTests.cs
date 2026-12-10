@@ -41,6 +41,9 @@ public sealed class HostMigrationIntegrationTests
         await using Player host = await fixture.Join(fixture.Creator, "방장");
         JsonElement invite;
         do { invite = await ControlMessage(); } while (invite.GetProperty("kind").GetString() != "peer");
+        // 방장 PC 방 서버가 대기실 원소 변경을 제한하도록 중계가 계정 해금 비트를 함께 보낸다.
+        ulong unlocked = fixture.Rules.ProgressionDefaultUnlocked.Aggregate(0UL, (mask, element) => mask | (1UL << element)) | (1UL << fixture.Element);
+        Assert.Equal(unlocked, invite.GetProperty("allowedElements").GetUInt64());
         using var bridge = fixture.Socket();
         await bridge.ConnectAsync(fixture.Endpoint("bridge"), fixture.Stop);
         await bridge.SendAsync(Convert.FromHexString(invite.GetProperty("bridgeKey").GetString()!).AsMemory(), WebSocketMessageType.Binary, true, fixture.Stop);
