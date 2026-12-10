@@ -190,15 +190,18 @@ namespace ElementalLegion.Shared.Net
         /// <summary>
         /// 별도 서버 프로세스 없이 인프로세스 싱글플레이를 시작한다.
         /// startImmediately가 false면 대기실(Lobby)로 들어가고, true면 대기실 없이 메인 전장에 바로 들어간다.
+        /// allowedElements는 로컬 진행에서 해금한 원소 비트다. 0이면 제한하지 않고, 있으면 시작·대기실 원소를 이 범위로 제한한다.
         /// </summary>
         public void ConnectSingleplayer(int element, string nickname = PlayerNickname.Default, bool startImmediately = false,
-            int initialAiCount = 1, bool openingEnabled = true)
+            int initialAiCount = 1, bool openingEnabled = true, ulong allowedElements = 0)
         {
             BeginConnection();
-            if (!rules.StartingElements.Contains(element)) { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
+            if (!rules.StartingElements.Contains(element) || !ElementAllowed(allowedElements, element))
+            { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
             if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
             gameplay.AllowOverPopulationCap = true;
-            local = new LocalSingleplayerSession(rules, settings, element, nickname, startImmediately ? Math.Max(1, initialAiCount) : initialAiCount, openingEnabled);
+            local = new LocalSingleplayerSession(rules, settings, element, nickname, startImmediately ? Math.Max(1, initialAiCount) : initialAiCount, openingEnabled,
+                allowedElements: allowedElements);
             if (startImmediately)
             {
                 if (!local.StartImmediately()) { JoinFailure = JoinFailure.WorldFull; Disconnect(); return; }
@@ -210,17 +213,34 @@ namespace ElementalLegion.Shared.Net
         /// <summary>
         /// 대기실·AI 없이 튜토리얼 전장에 바로 들어간다. 판정과 안전장치는 인프로세스 로컬 세션이 맡고,
         /// 진행 상태·조작 보고·건너뛰기는 아래 메서드로만 주고받는다(패킷 경로 없음).
+        /// allowedElements가 있고 고른 원소가 잠겨 있으면 튜토리얼이 막히지 않도록 기본 해금 원소로 대신 진행한다.
         /// </summary>
-        public void ConnectTutorial(int element, string nickname = PlayerNickname.Default)
+        public void ConnectTutorial(int element, string nickname = PlayerNickname.Default, ulong allowedElements = 0)
         {
             BeginConnection();
             if (!rules.StartingElements.Contains(element)) { JoinFailure = JoinFailure.InvalidElement; State = ConnectionState.Disconnected; return; }
+            if (!ElementAllowed(allowedElements, element)) element = rules.ProgressionDefaultUnlocked[0];
             if (!PlayerNickname.IsValid(nickname)) { JoinFailure = JoinFailure.InvalidNickname; State = ConnectionState.Disconnected; return; }
             gameplay.AllowOverPopulationCap = true;
             local = new LocalSingleplayerSession(rules, settings, element, nickname, 0, openingEnabled: false, tutorialMode: true);
             if (!local.StartImmediately()) { JoinFailure = JoinFailure.WorldFull; Disconnect(); return; }
             PumpLocal();
         }
+
+        /// <summary>
+        /// 로컬 대기실에서 새로 해금한 원소를 세션 허용 범위에 더한다. 넓히기만 하며 대기실 단계의 로컬 세션에서만 효과가 있다.
+        /// </summary>
+        public void UpdateLocalAllowedElements(ulong allowedElements) => local?.AllowElements(allowedElements);
+
+        private static bool ElementAllowed(ulong allowedElements, int element) =>
+            allowedElements == 0 || (allowedElements & (1UL << element)) != 0;
+
+        /// <summary>로컬 전장(싱글플레이·튜토리얼)이 시작된 뒤 흐른 시간이다. 로컬 진행 경험치 계산에 쓴다.</summary>
+        public TimeSpan LocalPlayed => local?.Played ?? lastLocalPlayed;
+        private TimeSpan lastLocalPlayed;
+
+        /// <summary>로컬 세션이 실제로 쓴 주력 원소다. 튜토리얼 대체 원소 확인에 쓴다. 로컬이 아니면 -1이다.</summary>
+        public int LocalElement => local?.Element ?? -1;
 
         /// <summary>튜토리얼 로컬 세션에 연결된 경우에만 true다.</summary>
         public bool IsTutorial => local?.IsTutorial == true;
@@ -285,6 +305,7 @@ namespace ElementalLegion.Shared.Net
         private void BeginConnection()
         {
             Disconnect();
+            lastLocalPlayed = TimeSpan.Zero;
             gameplay.AllowOverPopulationCap = false;
             JoinFailure = JoinFailure.None;
             Defeated = Victorious = Resumed = false;
@@ -630,6 +651,7 @@ namespace ElementalLegion.Shared.Net
         public void Disconnect()
         {
             local?.Dispose();
+            if (local != null) lastLocalPlayed = local.Played;
             local = null;
             webSocket?.Dispose();
             webSocket = null;

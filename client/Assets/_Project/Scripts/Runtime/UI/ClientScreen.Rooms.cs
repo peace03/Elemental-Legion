@@ -31,8 +31,12 @@ namespace ElementalLegion.Client.UI
         private LobbyState visibleLobby;
         private UnityEngine.UI.Image[] memberIcons;
         private Button[] elementChoices;
-        /// <summary>인터넷 대기실에서 계정이 해금하지 않은 시작 원소. null이면 제한이 없다.</summary>
+        /// <summary>계정(인터넷) 또는 로컬 진행(싱글플레이)에서 해금하지 않은 시작 원소. null이면 제한이 없다.</summary>
         private bool[] lobbyLockedElements;
+        /// <summary>싱글플레이 대기실에서 잠긴 원소를 누르면 부르는 로컬 해금 요청이다. null이면 잠긴 원소는 누를 수 없다.</summary>
+        private Action<int> lobbyUnlock;
+        private RectTransform lobbyPage;
+        private TMP_Text lobbyProgress;
         private Sprite[] lobbyMedallions;
         private UnityEngine.UI.Image elementPreview;
         private TMP_Text elementPreviewName;
@@ -330,7 +334,10 @@ namespace ElementalLegion.Client.UI
         {
             setLobbyAiDifficulty = setAiDifficulty;
             lobbyLockedElements = null;
+            lobbyUnlock = null;
+            lobbyProgress = null;
             RectTransform page = Center("Lobby", 1120, 650);
+            lobbyPage = page;
             Header(page, "DEPLOYMENT", "대기실", leave);
             lobbyCount = ui.Label(page, "Lobby player count", $"0 / {capacity}", 22, 725, 32, 164, 42, MenuUiArt.Gold);
             lobbyCount.alignment = TextAlignmentOptions.MidlineRight;
@@ -408,6 +415,8 @@ namespace ElementalLegion.Client.UI
                 int option = index;
                 Button choice = ui.Button(options, names[index], 23 + index % 4 * 92 + (index / 4) * 34, 50 + index / 4 * 75, 73, 69, () =>
                 {
+                    // 싱글플레이에서 잠긴 원소를 누르면 고르는 대신 로컬 경험치로 해금을 요청한다.
+                    if (LobbyElementLocked(option)) { lobbyUnlock?.Invoke(option); return; }
                     lobbyElement.SetValueWithoutNotify(option);
                     RefreshLobbyElement();
                     setReady(option, false);
@@ -478,17 +487,32 @@ namespace ElementalLegion.Client.UI
         internal void SetLobbyChat(IReadOnlyList<LobbyChatMessage> messages) => lobbyChat.SetHistory(messages);
 
         /// <summary>
-        /// 인터넷 대기실에서 계정이 해금하지 않은 원소 버튼을 잠근다. 서버도 잠긴 원소 변경을 거절하므로 표시용이다.
+        /// 해금하지 않은 원소 버튼을 잠근다. 서버(인터넷)·로컬 세션(싱글플레이)도 잠긴 원소 변경을 거절하므로 표시용이다.
+        /// unlock이 있으면(싱글플레이) 잠긴 버튼을 누를 때 해금을 요청하고, summary는 준비 버튼 자리에 진행 상태로 보여 준다.
+        /// 해금 뒤 다시 불러 표시를 갱신한다.
         /// </summary>
-        internal void SetLobbyLockedElements(bool[] locked)
+        internal void SetLobbyLockedElements(bool[] locked, Action<int> unlock = null, string summary = null)
         {
             lobbyLockedElements = locked;
-            if (locked == null || elementChoices == null) return;
-            for (int index = 0; index < elementChoices.Length && index < locked.Length; index++)
+            lobbyUnlock = unlock;
+            if (summary != null && lobbyPage != null)
             {
-                if (!locked[index]) continue;
-                elementChoices[index].interactable = false;
-                elementChoices[index].GetComponentInChildren<TMP_Text>().text += " · 잠김";
+                if (lobbyProgress == null)
+                {
+                    lobbyProgress = ui.Label(lobbyPage, "Local progression", "", 13, 389, 548, 307, 50, MenuUiArt.Gold);
+                    lobbyProgress.alignment = TextAlignmentOptions.MidlineLeft;
+                }
+                lobbyProgress.text = summary;
+            }
+            if (elementChoices == null || lobbyStartingNames == null) return;
+            bool selfReady = visibleLobby.Members != null && visibleLobby.Members.Length > visibleLobby.SelfIndex &&
+                             visibleLobby.Members[visibleLobby.SelfIndex].Ready;
+            for (int index = 0; index < elementChoices.Length && index < lobbyStartingNames.Length; index++)
+            {
+                bool isLocked = LobbyElementLocked(index);
+                elementChoices[index].interactable = !selfReady && (!isLocked || unlock != null);
+                elementChoices[index].GetComponentInChildren<TMP_Text>().text =
+                    lobbyStartingNames[index] + (!isLocked ? "" : unlock != null ? " · 해금" : " · 잠김");
             }
         }
 
@@ -599,7 +623,7 @@ namespace ElementalLegion.Client.UI
                     if (starting[index] == self.Element) lobbyElement.SetValueWithoutNotify(index);
             lobbyElement.interactable = !self.Ready && !recovering;
             for (int index = 0; index < elementChoices.Length; index++)
-                elementChoices[index].interactable = !self.Ready && !recovering && !LobbyElementLocked(index);
+                elementChoices[index].interactable = !self.Ready && !recovering && (!LobbyElementLocked(index) || lobbyUnlock != null);
             RefreshLobbyElement();
             readyButton.interactable = !recovering;
             readyButton.GetComponentInChildren<TMP_Text>().text = self.Ready ? "준비 취소" : "준비";

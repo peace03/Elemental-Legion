@@ -74,10 +74,9 @@ public sealed class FileProgressionStore
     /// </summary>
     public long Award(string accountId, string roomId, TimeSpan played)
     {
-        if (played <= TimeSpan.Zero) return 0;
-        long minutes = (long)Math.Floor(played.TotalMinutes);
-        if (minutes < rules.ProgressionMinimumMinutes) return 0;
-        long earned = minutes * rules.ProgressionXpPerMinute + rules.ProgressionMatchBonus;
+        // 로컬 진행과 같은 한 판 규칙을 쓴다.
+        long earned = LocalProgression.SessionXp(rules, played);
+        if (earned == 0) return 0;
         lock (gate)
         {
             ProgressRecord record = Load(accountId);

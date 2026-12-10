@@ -51,6 +51,9 @@ namespace ElementalLegion.Shared.Net
         /// <summary>튜토리얼 세션일 때만 있다. 단계 판정·안전장치·승리 시점을 맡는다.</summary>
         private TutorialDirector tutorial;
         private readonly bool tutorialMode;
+        /// <summary>로컬 진행에서 해금한 원소 비트다. 0이면 제한하지 않는다.</summary>
+        private ulong allowedElements;
+        private double startedAt = -1, endedAt = -1;
 
         /// <summary>대기실 단계가 끝나고 월드가 만들어졌는지 나타낸다.</summary>
         internal bool Started => network != null;
@@ -60,13 +63,18 @@ namespace ElementalLegion.Shared.Net
         internal NetworkWorld Network => network;
         internal int Capacity => Math.Min(rules.MaxPlayers, PlayerPalette.Count);
         internal bool IsTutorial => tutorialMode;
+        internal int Element => element;
+        /// <summary>전장이 만들어진 뒤 끝날 때까지(또는 지금까지) 흐른 시간이다. 시작 전이면 0이다.</summary>
+        internal TimeSpan Played => startedAt < 0 ? TimeSpan.Zero
+            : TimeSpan.FromSeconds(Math.Max(0, (endedAt >= 0 ? endedAt : clock.Elapsed.TotalSeconds) - startedAt));
         /// <summary>튜토리얼 진행 상태다. 튜토리얼이 아니거나 아직 시작하지 않았으면 기본값이다.</summary>
         internal TutorialStatus TutorialStatus => tutorial?.Status ?? default;
 
         internal LocalSingleplayerSession(GameRules rules, NetworkSettings settings, int element, string nickname, int aiCount, bool openingEnabled,
-            bool tutorialMode = false)
+            bool tutorialMode = false, ulong allowedElements = 0)
         {
             this.tutorialMode = tutorialMode;
+            this.allowedElements = allowedElements;
             this.rules = rules ?? throw new ArgumentNullException(nameof(rules));
             this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
             this.element = element;
@@ -75,6 +83,12 @@ namespace ElementalLegion.Shared.Net
             hostColor = LobbyColors.FirstAvailable(Array.Empty<int>(), aiColors);
             aiCount = Math.Max(0, Math.Min(aiCount, Capacity - 1));
             for (int index = 0; index < aiCount; index++) AddAi();
+        }
+
+        /// <summary>대기실에서 새로 해금한 원소를 허용한다. 제한이 없던 세션(0)은 그대로 둔다.</summary>
+        internal void AllowElements(ulong unlocked)
+        {
+            if (allowedElements != 0 && !Started) allowedElements |= unlocked;
         }
 
         internal bool TryDequeue(out Packet packet)
@@ -150,6 +164,8 @@ namespace ElementalLegion.Shared.Net
             }
             else if (kind == PacketKind.LobbyReady && M5Protocol.TryReadLobbyReady(reader, rules, out int chosen, out bool isReady))
             {
+                // 대기실에서 바꾸는 원소도 로컬 진행에서 해금한 범위 안이어야 한다.
+                if (allowedElements != 0 && (allowedElements & (1UL << chosen)) == 0) { LobbyFailure(LobbyError.InvalidState); return; }
                 element = chosen; ready = isReady;
                 PublishLobby();
             }
@@ -234,6 +250,7 @@ namespace ElementalLegion.Shared.Net
 
         private void Begin()
         {
+            startedAt = clock.Elapsed.TotalSeconds;
             if (openingEnabled) opening.Begin(new[] { owner }, MatchOpeningProtocol.NowMilliseconds);
             if (opening.Id != 0) PublishOpening(MatchOpeningProtocol.NowMilliseconds);
             Protocol.WriteWelcome(writer, owner, network.Rules.MapSize, false, null, network.Rules.RoomPlayers,
@@ -327,6 +344,7 @@ namespace ElementalLegion.Shared.Net
         private void End(SessionEndReason reason)
         {
             ended = true;
+            MarkEnded();
             Protocol.WriteSessionEnded(writer, reason, journey);
             Enqueue(0, DeliveryMethod.ReliableOrdered);
         }
@@ -334,6 +352,7 @@ namespace ElementalLegion.Shared.Net
         private void Fail(string reason)
         {
             ended = true;
+            MarkEnded();
             Failure = reason;
         }
 
@@ -405,10 +424,16 @@ namespace ElementalLegion.Shared.Net
             accumulator = Math.Max(accumulator, rules.DeltaTime);
         }
 
+        private void MarkEnded()
+        {
+            if (startedAt >= 0 && endedAt < 0) endedAt = clock.Elapsed.TotalSeconds;
+        }
+
         public void Dispose()
         {
             outbox.Clear();
             ended = true;
+            MarkEnded();
             network = null;
         }
     }
