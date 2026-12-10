@@ -113,6 +113,12 @@ namespace ElementalLegion.Shared.Net
                     }
                     continue;
                 }
+                // 위치 없는 핵 획득은 소유자에게만 보낸다.
+                if (data.Kind == SimEventKind.CorePickedUp && data.EntityId == 0)
+                {
+                    if (data.OwnerId == view.PlayerId) outgoing[count++] = new NetworkEvent(item.Serial, item.Tick, data);
+                    continue;
+                }
                 bool alert=data.Kind==SimEventKind.BaseUnderAttack;
                 // 분열 해금은 명령 결과처럼 본인에게만 보낸다(본진이 보이는 다른 관측자에게 새지 않게).
                 bool command=data.Kind==SimEventKind.CommandRejected||data.Kind==SimEventKind.CommandApplied||data.Kind==SimEventKind.SplitUnlocked;

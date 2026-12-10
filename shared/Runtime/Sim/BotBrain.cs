@@ -151,7 +151,7 @@ namespace ElementalLegion.Shared.Sim
             if (available > guards) return SimCommand.Rally(++sequence, 1, available - guards);
             if (Build(view, BuildingKind.Collector) is SimCommand collector) return collector;
             if (Build(view, BuildingKind.NatureForge) is SimCommand forge) return forge;
-            if (view.Population >= view.PopulationCap && view.BaseLevel < rules.MaxBaseLevel &&
+            if (view.Population == view.PopulationCap && view.BaseLevel < rules.MaxBaseLevel &&
                 view.CoreBalance >= rules.UpgradeCost(view.BaseLevel + 1))
                 return SimCommand.UpgradeBase(++sequence);
             if (view.TrainedCount > 0 && UpgradeFacility(view) is SimCommand upgrade) return upgrade;

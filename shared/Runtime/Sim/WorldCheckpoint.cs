@@ -545,9 +545,7 @@ namespace ElementalLegion.Shared.Sim
                     unit.NeutralReturning = true;
             }
             foreach (PlayerState player in world.Players)
-                // 접촉 전향은 인구 상한을 넘길 수 있다. 상한 초과 중에는 새 양성 예약이 없으므로 양성 예약은 상한 안, 인구는 최대 인구 안을 본다.
-                Check(player.Population + player.TrainingCount <= player.PopulationCap ||
-                    player.Population <= world.Rules.MaxPopulation && player.TrainingCount <= player.PopulationCap, "예약 인구");
+                Check(player.Population + player.TrainingCount <= player.PopulationCap, "예약 인구");
             RestoreCaptains(world);
         }
 
@@ -598,8 +596,7 @@ namespace ElementalLegion.Shared.Sim
                 previous = item.Id;
             }
             foreach (PlayerState player in world.Players)
-                Check(player.Population + player.ReservedPopulation <= player.PopulationCap ||
-                    player.Population <= world.Rules.MaxPopulation && player.ReservedPopulation <= player.PopulationCap, "후보 예약 인구");
+                Check(player.Population + player.ReservedPopulation <= player.PopulationCap, "후보 예약 인구");
         }
 
         internal static void Check(bool valid, string field)

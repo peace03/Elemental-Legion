@@ -228,6 +228,12 @@ namespace ElementalLegion.Shared.Sim
         {
             foreach (SimEvent item in world.Events)
             {
+                // 위치 없는 핵 획득(접촉 전향이 인구 상한에 막혀 핵으로 바뀐 경우)은 소유자에게만 수량을 알린다.
+                if (item.Kind == SimEventKind.CorePickedUp && item.EntityId == 0)
+                {
+                    if (world.PlayerById.TryGetValue(item.OwnerId, out PlayerState receiver)) receiver.View.EventBuffer.Add(item);
+                    continue;
+                }
                 if (item.Kind == SimEventKind.CoresProduced || item.Kind == SimEventKind.BaseUnderAttack)
                 {
                     if (!world.PlayerById.TryGetValue(item.OwnerId, out PlayerState owner)) continue;

@@ -146,6 +146,38 @@ public sealed class PlaytestFeedbackTests
         Assert.Empty(state.Cores);
     }
 
+    /// <summary>2026-12-10 오너 결정: 이미 전향된 원소의 처치 전향 확률·체력은 처음 전향과 똑같다(같은 씨앗이면 결과가 같다).</summary>
+    [Fact]
+    public void APreviouslyConvertedVictimConvertsAtTheSameRateAsAFreshOne()
+    {
+        var rules = Rules(0.5);
+        int converted = 0, dropped = 0;
+        for (int seed = 1; seed <= 24; seed++)
+        {
+            (int Owner, int Health, int Cores) fresh = KillOnce(rules, seed, false);
+            (int Owner, int Health, int Cores) again = KillOnce(rules, seed, true);
+            Assert.Equal(fresh, again);
+            if (fresh.Owner == 1) converted++; else dropped++;
+        }
+        Assert.True(converted > 0 && dropped > 0, $"전향 {converted}, 드롭 {dropped}");
+    }
+
+    private static (int Owner, int Health, int Cores) KillOnce(GameRules rules, int seed, bool previouslyConverted)
+    {
+        var setup = new WorldSetup();
+        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(300), new Vector2(100)));
+        setup.Players.Add(new PlayerSpawn(2, "earth", new Vector2(600), new Vector2(130, 100)));
+        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100)));
+        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(130, 100)));
+        setup.Units.Add(new UnitSpawn(2, "fire", new Vector2(104, 100), health: 1, converted: previouslyConverted));
+        var world = new SimulationWorld(rules, setup, seed);
+        WorldState state = RuleTestSupport.State(world);
+        UnitState victim = state.UnitById[3];
+        for (int tick = 0; tick < 5 * rules.TickRate && victim.OwnerId == 2 && state.UnitById.ContainsKey(3); tick++) world.Step();
+        Assert.True(victim.OwnerId == 1 || !state.UnitById.ContainsKey(3));
+        return (victim.OwnerId, (int)victim.Health, state.Cores.Sum(core => core.Amount));
+    }
+
     /// <summary>캠페인 세션(AI 상대)에서 입장 보호가 끝난 뒤 실제 전투로 AI 일반 원소를 처치하면 전향한다.</summary>
     [Fact]
     public void CampaignKillOfAnAiMemberConverts()
@@ -215,31 +247,78 @@ public sealed class PlaytestFeedbackTests
     /// 재현: 처치한 쪽이 인구 상한에 차 있으면 접촉해도 가져가지 못했고, 인구가 줄어 여유가 생긴 원래 주인이 대신 회수했다.
     /// 규칙은 "먼저 닿은 쪽이 가져간다"이므로 상한에 찬 쪽도 가져간다(상한 초과 인구는 양성만 막는다).
     /// </summary>
+    /// <summary>접촉 전향을 두 틱 돌리며 닿은 플레이어에게 간 위치 없는 핵 획득 사건을 모은다.</summary>
+    private static int TouchAndCollectCoreReceipts(SimulationWorld world, WorldState state, int observer)
+    {
+        Kill(world, 1);
+        world.Step();
+        Assert.True(state.UnitById[2].Dormant && state.UnitById[3].Dormant);
+        // 두 전향 가능 원소 사이(각각 1m 안)에 닿는다.
+        state.UnitById[5].Position = (state.UnitById[2].Position + state.UnitById[3].Position) / 2 + new Vector2(0, 0.5f);
+        int received = 0, cores = state.Cores.Count;
+        for (int step = 0; step < 2; step++)
+        {
+            world.Step();
+            foreach (SimEvent item in world.GetView(observer).Events)
+                if (item.Kind == SimEventKind.CorePickedUp && item.EntityId == 0) received += (int)item.Amount;
+        }
+        // 접촉으로는 바닥에 핵이 떨어지지 않는다(대장 처치 드롭은 닿은 원소가 주울 수 있다).
+        Assert.True(state.Cores.Count <= cores);
+        return received;
+    }
+
+    /// <summary>2026-12-10 오너 결정: 인구 상한에 찬 플레이어가 먼저 닿으면 원소는 사라지고 처치 핵 드롭과 같은 양의 핵을 받는다.</summary>
     [Fact]
-    public void AKillerAtThePopulationCapStillTakesTheUnitItTouchesFirst()
+    public void AKillerAtThePopulationCapTurnsTheUnitItTouchesIntoCores()
     {
         var rules = GameRulesTests.Rules();
         int cap = rules.PopulationCap(1);
         var (world, state) = DormantCluster(cap - 2);
         PlayerState killer = state.PlayerById[2];
         Assert.Equal(killer.PopulationCap, killer.Population);
-        Kill(world, 1);
-        world.Step();
-        state.UnitById[5].Position = state.UnitById[3].Position + new Vector2(0.5f, 0);
-        world.Step(); world.Step();
-        Assert.Equal(2, state.UnitById[3].OwnerId);
-        Assert.Equal(2, state.UnitById[2].OwnerId);
-        Assert.Equal(cap + 2, killer.Population);
-        WorldView view = world.GetView(2);
-        Assert.True(view.Population > view.PopulationCap);
-        // 상한을 넘긴 동안 양성은 거절된다.
-        killer.Cores = 1000;
-        Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(2, SimCommand.Train(1, "earth")));
-        world.Step();
-        Assert.Contains(view.Events, item => item.Kind == SimEventKind.CommandRejected && item.Sequence == 1);
-        // 상한 초과 인구도 저장·복원과 관측 복제를 통과한다.
+        int expected = rules.DropAmount(state.UnitById[2].Element) + rules.DropAmount(state.UnitById[3].Element);
+        Assert.True(expected > 0);
+        long coresIn = killer.JourneyTotal.CoresIn;
+        int received = TouchAndCollectCoreReceipts(world, state, 2);
+        // 전향 가능 원소는 사라지고(사망·핵 드롭 없음) 인구는 상한을 넘지 않는다.
+        Assert.False(state.UnitById.ContainsKey(2));
+        Assert.False(state.UnitById.ContainsKey(3));
+        Assert.DoesNotContain(state.Units, unit => unit.Id == 2 || unit.Id == 3);
+        Assert.Equal(cap, killer.Population);
+        Assert.True(world.GetView(2).Population <= world.GetView(2).PopulationCap);
+        // 지급량은 처치 핵 드롭과 같은 기준(DropAmount)이고, 소유자에게만 위치 없이 알린다.
+        Assert.Equal(expected, received);
+        Assert.Equal(expected, killer.JourneyTotal.CoresIn - coresIn);
+        Assert.DoesNotContain(state.Units, unit => unit.OwnerId == 1);
+        // 상한을 지킨 상태로 저장·복원된다.
         SimulationWorld restored = SimulationWorld.RestoreCheckpoint(rules, world.CaptureCheckpoint());
-        Assert.Equal(cap + 2, restored.GetView(2).Population);
+        Assert.Equal(cap, restored.GetView(2).Population);
+    }
+
+    [Fact]
+    public void ACoreReceiptFromContactIsDeliveredOnlyToTheToucher()
+    {
+        var rules = GameRulesTests.Rules();
+        var (world, state) = DormantCluster(rules.PopulationCap(1) - 2);
+        // 원래 주인(1번)의 시야에 사건이 보이지 않아야 한다(관측 코덱은 남의 위치 없는 핵 획득을 거부한다).
+        Assert.Equal(0, TouchAndCollectCoreReceipts(world, state, 1));
+    }
+
+    /// <summary>상한까지 빈자리가 하나뿐이면 먼저 처리된 원소(ID 오름차순) 하나만 가져가고 나머지는 핵이 된다.</summary>
+    [Fact]
+    public void AKillerOneBelowTheCapTakesOneUnitAndTurnsTheRestIntoCores()
+    {
+        var rules = GameRulesTests.Rules();
+        int cap = rules.PopulationCap(1);
+        var (world, state) = DormantCluster(cap - 3);
+        PlayerState killer = state.PlayerById[2];
+        Assert.Equal(1, killer.PopulationCap - killer.Population - killer.ReservedPopulation);
+        int ice = rules.DropAmount(state.UnitById[3].Element);
+        int received = TouchAndCollectCoreReceipts(world, state, 2);
+        Assert.True(state.UnitById[2].OwnerId == 2 && state.UnitById[2].Converted);
+        Assert.False(state.UnitById.ContainsKey(3));
+        Assert.Equal(ice, received);
+        Assert.Equal(cap, killer.Population);
     }
 
     [Fact]
