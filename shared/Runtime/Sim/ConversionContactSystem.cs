@@ -13,7 +13,7 @@ namespace ElementalLegion.Shared.Sim
     internal sealed class ConversionContactSystem
     {
         private readonly List<UnitState> nearby = new List<UnitState>();
-        private readonly List<UnitState> absorbed = new List<UnitState>();
+        private readonly HashSet<UnitState> absorbed = new HashSet<UnitState>();
         internal void Reserve(int count) { nearby.Capacity = Math.Max(nearby.Capacity, count); }
 
         /// <summary>격자는 이번 틱의 최종 위치로 다시 만든 뒤 호출한다.</summary>
@@ -57,9 +57,9 @@ namespace ElementalLegion.Shared.Sim
             }
             if (absorbed.Count > 0)
             {
-                // 순회가 끝난 뒤 한 번에 뺀다. 목록의 ID 오름차순은 그대로 유지된다.
+                // 순회가 끝난 뒤 한 번에 뺀다(집합 조회라 유닛 수에 선형). 목록의 ID 오름차순은 그대로 유지된다.
                 foreach (UnitState unit in absorbed) world.UnitById.Remove(unit.Id);
-                world.Units.RemoveAll(unit => unit.Health <= 0 && absorbed.Contains(unit));
+                world.Units.RemoveAll(absorbed.Contains);
                 absorbed.Clear();
             }
             return changed;
