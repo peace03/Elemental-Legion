@@ -44,6 +44,7 @@ public sealed class WorldCoreTests
     }
 
     [Theory]
+    [InlineData(2.5f, 1)]
     [InlineData(7, 1)]
     [InlineData(8, 1.6)]
     public void FormationReturnSpeedsUpAtTheCatchUpDistance(float gap, float multiplier)
@@ -61,14 +62,19 @@ public sealed class WorldCoreTests
         Vector2 start = world.GetView(1).LegionPosition - Vector2.UnitX * gap;
         member.Position = start;
 
+        float remaining = Vector2.Distance(start, member.Home);
         world.Step();
 
-        // 2026-12-11 피드백: 진형 칸은 거리에 비례해 빠르게 따라가고(상한 follow.speedMultiplier, 원소마다 ±speedVariance),
-        // 따라잡기 거리 밖에서는 적어도 따라잡기 속도를 낸다.
+        // 2026-12-11 피드백: 서 있는 분대의 진형 칸은 남은 거리 × follow.response로 따라가고, 최소 settleMinimum배,
+        // 최대 speedMultiplier배(원소마다 고정 편차 FollowFactor)다. 따라잡기 거리 밖에서는 적어도 따라잡기 속도를 낸다.
         float moved = Vector2.Distance(start, member.Position);
         float unitStep = rules.LegionSpeed * (float)rules.DeltaTime;
-        Assert.InRange(moved, unitStep * multiplier - 0.0001f, unitStep * rules.FollowSpeedMultiplier * (1 + rules.FollowSpeedVariance) + 0.0001f);
-        Assert.True(moved > unitStep, "멀리 떨어진 원소는 분대 속도보다 빨리 칸으로 돌아온다.");
+        float factor = MovementSystem.FollowFactor(rules, member);
+        float follow = Math.Min(unitStep * rules.FollowSpeedMultiplier * factor,
+            Math.Max(unitStep * rules.FollowSettleMinimum, remaining * rules.FollowResponse * (float)rules.DeltaTime * factor));
+        // multiplier가 1이면 따라잡기 거리 안이라 따라잡기 최소 속도가 없다.
+        float catchUp = multiplier > 1 ? unitStep * multiplier : 0;
+        Assert.Equal(Math.Max(catchUp, follow), moved, 4);
     }
 
     [Fact]
@@ -269,17 +275,21 @@ public sealed class WorldCoreTests
         // 4번 분대 대장도 집결 대상이므로 걸어올 원소 1기만 보낸다.
         if (garrison) world.TryEnqueue(1, SimCommand.Rally(1, 1, 1));
 
-        // 일반 원소는 진형 칸 추종 상한(원소마다 ±speedVariance)까지 빨라질 수 있다.
-        float step = rules.LegionSpeed * (garrison ? rules.RallySpeedMultiplier
-            : Math.Max(rules.CatchUpSpeedMultiplier, rules.FollowSpeedMultiplier * (1 + rules.FollowSpeedVariance))) * (float)rules.DeltaTime;
+        // 집결 중(증원)에는 집결 속도, 분대에 합류한 뒤에는 그 원소의 진형 칸 추종 상한(따라잡기 이상)까지 빨라질 수 있다.
+        float unitStep = rules.LegionSpeed * (float)rules.DeltaTime;
+        float rallyStep = unitStep * rules.RallySpeedMultiplier;
+        float followStep = unitStep * Math.Max(rules.CatchUpSpeedMultiplier,
+            rules.FollowSpeedMultiplier * MovementSystem.FollowFactor(rules, RuleTestSupport.State(world).UnitById[walker]));
         for (int tick = 0; tick < rules.TickRate * 8; tick++)
         {
+            bool rallying = RuleTestSupport.State(world).UnitById[walker].IsReinforcing;
             world.Step();
-            Vector2 position = CombatTests.Find(world, walker).Position;
+            UnitState walking = RuleTestSupport.State(world).UnitById[walker];
+            Vector2 position = walking.Position;
             Vector2 delta = position - previous;
             float fraction = delta == Vector2.Zero ? 0 : Math.Clamp(Vector2.Dot(building - previous, delta) / delta.LengthSquared(), 0, 1);
             Assert.True(Vector2.Distance(previous + delta * fraction, building) >= rules.BaseRadius - 0.001f);
-            Assert.InRange(delta.Length(), 0, step + 0.001f);
+            Assert.InRange(delta.Length(), 0, (rallying && walking.IsReinforcing ? rallyStep : Math.Max(rallyStep, followStep)) + 0.001f);
             previous = position;
         }
         var unit = CombatTests.Find(world, walker);

@@ -76,6 +76,9 @@ namespace ElementalLegion.Shared.Sim
                     unit.Home = unit.Position;
                     unit.Detour = unit.BuildingTarget = null;
                     unit.DetourSide = 0;
+                    unit.ClearRoute();
+                    // 처치로 주인이 바뀌면 이전 접촉 전향 묶음 기록은 새 주인의 접촉을 막지 않는다.
+                    unit.ClearContactBatch();
                     // 대장은 일반 원소로 전향된다. 최대 체력도 기본값으로 돌아간다.
                     unit.Captain = false; unit.MaxHealth = world.Rules.Elements[unit.Element].Hp;
                     unit.DashEndTick = unit.EngageEndTick = 0; unit.FromForge = false;

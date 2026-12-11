@@ -129,7 +129,8 @@ public sealed class MovementFeedbackTests
             {
                 UnitState unit = state.Units[i];
                 Vector2 delta = unit.Position - previous[i];
-                Assert.InRange(delta.Length(), 0, unit.MoveStep + .001f);
+                // 간격 보정은 정지 중 늦춘 추종 걸음이 아니라 적어도 기본 걸음으로 벌어진다(교차검토 권고 4).
+                Assert.InRange(delta.Length(), 0, Math.Max(unit.MoveStep, rules.LegionSpeed * (float)rules.DeltaTime) + .001f);
                 foreach (BuildingState obstacle in state.Buildings)
                 {
                     float along = delta == Vector2.Zero ? 0 : Math.Clamp(Vector2.Dot(obstacle.Position - previous[i], delta) / delta.LengthSquared(), 0, 1);

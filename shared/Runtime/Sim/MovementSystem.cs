@@ -15,6 +15,11 @@ namespace ElementalLegion.Shared.Sim
         // 원소 우회 경로가 살펴보는 범위: 시작·목표 선분에서 이만큼(m) 안의 건물만 쓴다.
         private const float RouteMargin = 8;
         internal const int GuideTicks = 20;
+        // 경로 탐색이 경유점을 못 찾은 원소(목표가 건물 안·길 없음)는 이 틱 수 동안 다시 찾지 않는다.
+        // 분대가 움직이면 목표 칸도 움직여 실패가 곧 풀리므로 짧게 둔다(0.2초).
+        internal const int RouteRetryTicks = 4;
+        // 경로 요청을 원소 ID 순으로 정렬한다(할당 없는 고정 비교자).
+        private static readonly Comparison<(UnitState Unit, Vector2 Goal)> ByUnitId = (left, right) => left.Unit.Id.CompareTo(right.Unit.Id);
         internal static void MoveLegions(WorldState world)
         {
             float baseDistance = world.Rules.LegionSpeed * (float)world.Rules.DeltaTime;
@@ -118,7 +123,7 @@ namespace ElementalLegion.Shared.Sim
             float slotSpacingSquared = Square(world.Rules.SlotSpacing);
             float stepSquared = Square(step);
             float followResponse = world.Rules.FollowResponse * deltaTime;
-            world.UnitRouteBudget = UnitRoutesPerTick;
+            world.RouteRequests.Clear();
             foreach (PlayerState player in world.Players)
             {
                 foreach (SquadState squad in player.Squads) squad.Units.Clear();
@@ -258,6 +263,7 @@ namespace ElementalLegion.Shared.Sim
                 unit.MoveStep = rallyStep * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
                 MoveTowards(world, unit, Route(world, unit, player.Squads[unit.DestinationSquadId - 1].Position));
             }
+            ServeRoutes(world);
             foreach (PlayerState player in world.Players)
                 if (player.GhostEndTick == 0)
                 {
@@ -275,10 +281,11 @@ namespace ElementalLegion.Shared.Sim
 
         /// <summary>
         /// 분대를 따라가는 원소의 이번 틱 이동 목표다. 직선이 건물에 막혀 있으면(직전 틱에 건물에 걸림) 건물 둘레를 잇는
-        /// 경로 탐색(<see cref="BuildingNavigation.Next"/>)으로 첫 경유점을 구해 그쪽으로 간다. 좁은 틈도 경로에 들어가므로
-        /// 벽을 따라 엉뚱한 쪽으로 미끄러지지 않고 틈을 지나 분대를 따라온다. 경유점은 닿거나 목표가 바로 보이거나
-        /// <see cref="GuideTicks"/>가 지나면 버린다. 탐색은 막혔고 목표가 슬롯 간격보다 먼 원소만, 틱당
-        /// <see cref="UnitRoutesPerTick"/>번까지 한다(넘치면 이번 틱은 기존 접선 우회).
+        /// 경로 탐색(<see cref="BuildingNavigation.NextNearby"/>)을 요청한다. 요청은 이동이 끝난 뒤 <see cref="ServeRoutes"/>가
+        /// 나눠 처리하고, 찾은 경유점은 다음 틱부터 따른다(이번 틱은 기존 접선 우회). 좁은 틈도 경로에 들어가므로 벽을 따라
+        /// 엉뚱한 쪽으로 미끄러지지 않고 틈을 지나 분대를 따라온다. 경유점은 닿거나 목표가 바로 보이거나
+        /// <see cref="GuideTicks"/>가 지나면 버린다. 탐색은 막혔고 목표가 슬롯 간격보다 먼 원소만 요청하며,
+        /// 경유점을 못 찾은 원소는 <see cref="RouteRetryTicks"/> 동안 다시 요청하지 않는다.
         /// </summary>
         private static Vector2 Route(WorldState world, UnitState unit, Vector2 destination)
         {
@@ -290,21 +297,62 @@ namespace ElementalLegion.Shared.Sim
                 if (!reached) return unit.Guide;
                 unit.GuideUntilTick = 0;
                 unit.Detour = null;
-                // 경유점에 닿았으면 이번 틱에 다음 경유점을 찾는다(접선 우회로 엇나가지 않게).
+                // 경유점에 닿았으면 이번 틱은 경유점 위에 정확히 서고 다음 경유점을 요청한다.
+                // 목표 쪽 직선은 아직 건물에 막혀 있으므로 경유점에서 벗어나면 같은 경유점이 다시 나온다.
+                if (Vector2.DistanceSquared(unit.Position, destination) > Square(world.Rules.SlotSpacing))
+                    world.RouteRequests.Add((unit, destination));
+                return unit.Guide;
             }
-            else if (unit.Detour == null) return destination;
-            if (Vector2.DistanceSquared(unit.Position, destination) <= Square(world.Rules.SlotSpacing) || world.UnitRouteBudget <= 0) return destination;
-            world.UnitRouteBudget--;
-            bool guard = unit.SquadId == 4 && !unit.IsReinforcing;
-            PlayerState owner = world.PlayerById[unit.OwnerId];
-            Vector2 waypoint = BuildingNavigation.NextNearby(world, world.NavigationObstacles, unit.Position, destination,
-                RouteMargin, owner.BasePosition, guard ? world.Rules.GarrisonRadius : 0);
-            if (waypoint == destination || waypoint == unit.Position) return destination;
-            unit.Guide = waypoint;
-            unit.GuideUntilTick = world.Tick + GuideTicks;
-            unit.GuideRevision = unit.MovementRevision;
-            unit.Detour = null;
-            return waypoint;
+            if (unit.Detour == null || unit.RouteDeferred(world.Tick)) return destination;
+            if (Vector2.DistanceSquared(unit.Position, destination) <= Square(world.Rules.SlotSpacing)) return destination;
+            world.RouteRequests.Add((unit, destination));
+            return destination;
+        }
+
+        /// <summary>
+        /// 이번 틱의 경로 요청을 처리한다. 직선이 열려 있으면 예산을 쓰지 않고, 실제로 탐색할 때만 틱당
+        /// <see cref="UnitRoutesPerTick"/>번까지 쓴다. 요청은 원소 ID 순으로 놓고 시작 위치를 틱마다 돌려(결정적 순환),
+        /// 순회 순서가 앞선 플레이어·분대의 원소가 다른 원소의 탐색을 계속 막지 않게 한다. 경유점을 못 찾은 원소는
+        /// 잠시 다시 요청하지 않는다(저장·승계 포함).
+        /// </summary>
+        internal static void ServeRoutes(WorldState world)
+        {
+            var requests = world.RouteRequests;
+            int count = requests.Count;
+            if (count == 0) return;
+            if (count > 1) requests.Sort(ByUnitId);
+            int start = (int)(world.Tick * UnitRoutesPerTick % count);
+            int budget = UnitRoutesPerTick;
+            for (int offset = 0; offset < count && budget > 0; offset++)
+            {
+                (UnitState unit, Vector2 goal) = requests[(start + offset) % count];
+                bool guard = unit.SquadId == 4 && !unit.IsReinforcing;
+                PlayerState owner = world.PlayerById[unit.OwnerId];
+                float guardRadius = guard ? world.Rules.GarrisonRadius : 0;
+                BuildingNavigation.NearbyRoute need = BuildingNavigation.PrepareNearby(world, world.NavigationObstacles, unit.Position, goal,
+                    RouteMargin, owner.BasePosition, guardRadius);
+                if (need == BuildingNavigation.NearbyRoute.Clear) continue;
+                Vector2 waypoint = goal;
+                if (need == BuildingNavigation.NearbyRoute.Search)
+                {
+                    budget--;
+                    waypoint = BuildingNavigation.NextNearby(world, world.NavigationObstacles, unit.Position, goal, owner.BasePosition, guardRadius);
+                }
+                unit.GuideRevision = unit.MovementRevision;
+                unit.GuideKey = unit.RouteKey;
+                // 목표가 건물 안이면 목표가, 길이 없으면 출발점이 그대로 돌아온다. 둘 다 잠시 다시 찾지 않는다.
+                if (waypoint == goal || waypoint == unit.Position)
+                {
+                    unit.GuideUntilTick = 0;
+                    unit.RouteRetryTick = world.Tick + RouteRetryTicks;
+                    continue;
+                }
+                unit.Guide = waypoint;
+                unit.GuideUntilTick = world.Tick + GuideTicks;
+                unit.RouteRetryTick = 0;
+                unit.Detour = null;
+            }
+            requests.Clear();
         }
 
         private static bool Blocked(WorldState world, Vector2 start, Vector2 end)
@@ -383,16 +431,20 @@ namespace ElementalLegion.Shared.Sim
         {
             var units = player.OwnedUnits;
             if (units.Count > 1) AccumulateSeparation(units, world.Rules.MinimumSeparation);
+            // 간격 보정은 자리 추종이 멈추며 늦춘 걸음(follow.settleMinimum)이 아니라 적어도 기본 걸음으로 한다.
+            // 그래야 정지한 분대에서 겹친 원소가 예전처럼 빨리 벌어진다.
+            float baseStep = world.Rules.LegionSpeed * (float)world.Rules.DeltaTime * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
             foreach (UnitState unit in units)
             {
                 if (unit.Captain) { unit.Separation = Vector2.Zero; continue; }
                 if (unit.Separation == Vector2.Zero) continue;
-                Vector2 destination = StepTowards(unit.MoveStart, unit.Position + unit.Separation, unit.MoveStep);
+                float separationStep = Math.Max(unit.MoveStep, baseStep);
+                Vector2 destination = StepTowards(unit.MoveStart, unit.Position + unit.Separation, separationStep);
                 if (unit.SquadId == 4 && !unit.IsReinforcing) destination = SquadSystem.ClampGuardPosition(world, player, destination);
                 Vector2 separated = MovePoint(world, unit.MoveStart, destination, out BuildingState obstacle);
                 // 자리에 도착하기 전에는 건물 앞에서 간격 보정으로 확보한 진행을 되돌리지 않는다.
                 if ((obstacle == null && unit.Detour == null) ||
-                    (!unit.IsReinforcing && Vector2.DistanceSquared(unit.MoveStart, unit.Home) <= Square(unit.MoveStep)) ||
+                    (!unit.IsReinforcing && Vector2.DistanceSquared(unit.MoveStart, unit.Home) <= Square(separationStep)) ||
                     Vector2.Dot(separated - unit.Position, unit.Position - unit.MoveStart) >= 0)
                     unit.Position = separated;
                 unit.Separation = Vector2.Zero;

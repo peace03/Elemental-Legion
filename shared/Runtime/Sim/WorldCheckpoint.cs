@@ -117,6 +117,7 @@ namespace ElementalLegion.Shared.Sim
                     Detour = unit.Detour?.Id ?? 0, DetourSide = unit.DetourSide,
                     GuideUntilTick = unit.HasGuide(world.Tick) ? unit.GuideUntilTick : 0,
                     Guide = unit.HasGuide(world.Tick) ? unit.Guide : Vector2.Zero,
+                    RouteRetryTick = unit.RouteDeferred(world.Tick) ? unit.RouteRetryTick : 0,
                     Statuses = statuses, LastHitTimes = (double[])unit.LastHitTimes.Clone(),
                     LastHitOwners = (int[])unit.LastHitOwners.Clone(),
                     KillerOwner = unit.KillerOwner, KillerSource = unit.KillerSource, KillerElement = unit.KillerElement,
@@ -482,6 +483,7 @@ namespace ElementalLegion.Shared.Sim
                     (saved.Detour >= 0 || LayoutVersion == 1 && saved.Detour >= -2) && saved.Detour < NextBuildingId && saved.DetourSide >= -1 && saved.DetourSide <= 1 &&
                     (saved.GuideUntilTick == 0 ? saved.Guide == Vector2.Zero
                         : saved.Owner >= 0 && saved.GuideUntilTick > Tick && saved.GuideUntilTick <= Tick + MovementSystem.GuideTicks && Inside(rules, saved.Guide)) &&
+                    (saved.RouteRetryTick == 0 || saved.Owner >= 0 && saved.RouteRetryTick > Tick && saved.RouteRetryTick <= Tick + MovementSystem.RouteRetryTicks) &&
                     saved.KillerOwner >= -1 && saved.KillerSource >= 0 && saved.KillerSource < (saved.KillerTower ? NextBuildingId : NextId) &&
                     Element(rules, saved.KillerElement), "유닛");
                 var unit = new UnitState(saved.Id, saved.Owner, saved.Element, saved.Position, saved.Health, saved.Converted,
@@ -502,8 +504,10 @@ namespace ElementalLegion.Shared.Sim
                     ContactBatchEndTick = saved.ContactBatchEndTick, ContactBatchFrom = saved.ContactBatchFrom ?? -1,
                     FromForge = saved.FromForge, DashEndTick = saved.DashEndTick, EngageEndTick = saved.EngageEndTick,
                     DashDirection = saved.DashDirection, EngageAnchor = saved.EngageAnchor,
-                    Guide = saved.Guide, GuideUntilTick = saved.GuideUntilTick, GuideRevision = saved.MovementRevision
+                    Guide = saved.Guide, GuideUntilTick = saved.GuideUntilTick, RouteRetryTick = saved.RouteRetryTick, GuideRevision = saved.MovementRevision
                 };
+                // 저장한 경유점·재탐색 대기는 저장 시점에 유효했던 것만 남으므로 지금 소속을 그 열쇠로 삼는다.
+                unit.GuideKey = unit.RouteKey;
                 Check(saved.Statuses != null && saved.Statuses.Length == unit.Statuses.Length &&
                     saved.LastHitTimes != null && saved.LastHitTimes.Length == unit.LastHitTimes.Length &&
                     saved.LastHitOwners != null && saved.LastHitOwners.Length == unit.LastHitOwners.Length &&
@@ -861,6 +865,7 @@ namespace ElementalLegion.Shared.Sim
             // 건물 우회 경유점(남아 있을 때만 기록)이다.
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public Vector2 Guide;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long GuideUntilTick;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long RouteRetryTick;
             public uint MovementRevision;
             public byte[] LastHitSquads;
             public StatusData[] Statuses;
