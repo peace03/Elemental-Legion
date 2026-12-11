@@ -15,6 +15,8 @@ namespace ElementalLegion.Client.Legion
             internal ObservedEntityId AttackTarget, HitSource;
             internal float LastTime, AttackAt, HitAt, ConversionAt, FacingYaw;
             internal float ActionTrailAt;
+            // 체력 고스트: 방금 깎인 체력을 잠깐 남겼다가 천천히 줄인다(최대 체력 비율).
+            internal float HealthShown, HealthTrail, HealthTrailHoldUntil;
             internal float FirstSeenAt; // 처음 그린 시각. 상대 양자 도착으로 새로 나타난 유닛을 고른다.
             internal long ShieldSnapshotTick;
             internal uint ActionMovementRevision;
@@ -35,6 +37,11 @@ namespace ElementalLegion.Client.Legion
         private float windLagRecovery = 5;
         [SerializeField, Range(0, 1.5f), Tooltip("바람 윗부분이 뒤처지는 최대 거리(m)입니다. 순수 표현이며 게임 판정에는 쓰지 않습니다.")]
         private float windMaxLag = .5f;
+        [Header("체력 고스트")]
+        [SerializeField, Range(0, 2), Tooltip("체력이 깎인 뒤 고스트 구간이 줄기 시작할 때까지 머무는 시간(초)입니다.")]
+        private float healthTrailHoldSeconds = .35f;
+        [SerializeField, Range(.05f, 5), Tooltip("고스트 구간이 줄어드는 속도(최대 체력 비율/초)입니다.")]
+        private float healthTrailDrainPerSecond = .6f;
         private readonly Dictionary<int, MotionState> motions = new Dictionary<int, MotionState>(Protocol.MaxUnits * 2);
         private readonly List<int> unseenMotion = new List<int>(Protocol.MaxUnits);
         private int motionVersion;
@@ -50,7 +57,8 @@ namespace ElementalLegion.Client.Legion
             sheet.frameOverTime=new ParticleSystem.MinMaxCurve(1,particleFrames);
         }
 
-        private MotionState TrackMotion(NetworkUnit unit, Vector3 position, float seconds, long snapshotTick)
+        /// <param name="health">최대 체력 대비 현재 체력(0~1)이다. 고스트 체력 구간 계산에 쓴다.</param>
+        private MotionState TrackMotion(NetworkUnit unit, Vector3 position, float seconds, long snapshotTick, float health)
         {
             int id = unit.Id;
             motions.TryGetValue(id, out MotionState state);
@@ -66,6 +74,19 @@ namespace ElementalLegion.Client.Legion
             {
                 state.FacingYaw = Mathf.Repeat(id * 137.508f + seconds * spin, 360);
                 state.FirstSeenAt = seconds;
+            }
+            health = Mathf.Clamp01(health);
+            if (!state.HasPosition) state.HealthShown = state.HealthTrail = health;
+            else
+            {
+                // 고스트가 없던 상태에서 깎이면 고스트를 잠깐 붙잡는다. 이미 줄고 있는 고스트는 연속 피해(화상 등)에도
+                // 다시 붙잡지 않아 계속 따라 내려간다. 회복하면 고스트를 바로 체력에 맞춘다.
+                if (health < state.HealthShown && state.HealthTrail <= state.HealthShown)
+                    state.HealthTrailHoldUntil = seconds + healthTrailHoldSeconds;
+                if (health >= state.HealthTrail) state.HealthTrail = health;
+                else if (seconds >= state.HealthTrailHoldUntil)
+                    state.HealthTrail = Mathf.Max(health, state.HealthTrail - healthTrailDrainPerSecond * Mathf.Max(0, elapsed));
+                state.HealthShown = health;
             }
             if (state.HasPosition && elapsed > .0001f)
             {

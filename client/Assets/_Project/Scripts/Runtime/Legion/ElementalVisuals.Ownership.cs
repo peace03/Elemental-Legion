@@ -22,13 +22,22 @@ namespace ElementalLegion.Client.Legion
         private const int OwnerRing = 0, OwnerGhostRing = 1, OwnerBuilding = 2, OwnerGhostBuilding = 3, OwnerDome = 4,
             OwnerUnitRing = 5, OwnerGhostUnitRing = 6, OwnerUnfinished = 7;
         private static readonly int RingLost = Shader.PropertyToID("_RingLost");
+        private static readonly int RingTrail = Shader.PropertyToID("_RingTrail");
         private readonly PlayerColorCache ownerColors = new PlayerColorCache();
         // 그룹별 유닛 링의 잃은 체력 비율. 행렬 배열과 같은 순서·용량을 유지한다.
         private float[][] unitRingLost;
+        // 그룹별 방금 깎인 체력(고스트) 비율. unitRingLost와 같은 순서·용량을 유지한다.
+        private float[][] unitRingTrail;
         private readonly float[] drawRingLost = new float[1023];
+        private readonly float[] drawRingTrail = new float[1023];
         private MaterialPropertyBlock[][] ownershipProperties;
         private Mesh unitOwnershipRing;
         private Mesh constructionRangeFill, constructionRangeOutline;
+        // 지도 경계로 잘라 그리는 건설 범위 전용 메시. 본진·반경·지도 크기가 바뀔 때만 정점을 다시 쓴다.
+        private Mesh clippedRangeFill, clippedRangeOutline;
+        private Vector3[] clippedRangeVertices;
+        private Vector2[] clippedRangeUv;
+        private Vector4 clippedRangeKey = new Vector4(float.NaN, 0, 0, 0);
         private MaterialPropertyBlock constructionFillProperties, constructionOutlineProperties;
 
         private void InitializeOwnership()
@@ -109,14 +118,61 @@ namespace ElementalLegion.Client.Legion
             return mesh;
         }
 
-        internal void RenderConstructionRange(System.Numerics.Vector2 origin, float radius)
+        /// <summary>본진 건설 범위를 그린다. 서버(ConstructionSystem.Build)는 시설이 지도 안([0, mapSize])에
+        /// 들어와야 지을 수 있으므로, 원을 지도 사각형으로 잘라 실제로 지을 수 있는 곳만 보인다.</summary>
+        internal void RenderConstructionRange(System.Numerics.Vector2 origin, float radius, float mapSize)
         {
             if (constructionRangeFill == null || radius <= 0) return;
+            UpdateClippedRange(origin, radius, mapSize);
             var center = new Vector3(origin.X, .07f, origin.Y);
-            DrawOne(constructionRangeFill, reactions[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionFillProperties);
+            DrawOne(clippedRangeFill, reactions[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionFillProperties);
             center.y = .09f;
             constructionOutlineProperties.SetColor(BaseColor, constructionRangeTint);
-            DrawOne(constructionRangeOutline, ownership[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionOutlineProperties);
+            DrawOne(clippedRangeOutline, ownership[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionOutlineProperties);
+        }
+
+        private void UpdateClippedRange(System.Numerics.Vector2 origin, float radius, float mapSize)
+        {
+            var key = new Vector4(origin.X, origin.Y, radius, mapSize);
+            if (clippedRangeFill != null && key == clippedRangeKey) return;
+            clippedRangeKey = key;
+            float inset = Mathf.Clamp(constructionRangeThickness, .005f, .05f);
+            if (clippedRangeFill == null)
+            {
+                clippedRangeFill = CreateGroundRing(0, "Construction range clipped fill runtime");
+                clippedRangeOutline = CreateGroundRing(1 - inset, "Construction range clipped outline runtime");
+                clippedRangeVertices = clippedRangeFill.vertices;
+                clippedRangeUv = new Vector2[clippedRangeVertices.Length];
+            }
+            // 지도 사각형을 범위 원의 단위 좌표(중심 0, 반경 1)로 옮긴다. 지도 밖이면 경계로 당긴다.
+            var min = new Vector2(-origin.X / radius, -origin.Y / radius);
+            var max = new Vector2((mapSize - origin.X) / radius, (mapSize - origin.Y) / radius);
+            WriteClippedRing(clippedRangeFill, 0, min, max, 0);
+            WriteClippedRing(clippedRangeOutline, 1 - inset, min, max, inset);
+        }
+
+        // CreateGroundRing과 같은 정점 순서(바깥, 안쪽 반복)로 원 위 점을 사각형 안으로 당긴다.
+        // 테두리는 안쪽 점을 두께만큼 더 들어간 사각형으로 당겨 지도 경계를 따라서도 같은 두께로 보인다.
+        private void WriteClippedRing(Mesh mesh, float innerRadius, Vector2 min, Vector2 max, float inset)
+        {
+            int segments = clippedRangeVertices.Length / 2 - 1;
+            Vector2 innerMin = Vector2.Min(min + Vector2.one * inset, Vector2.zero);
+            Vector2 innerMax = Vector2.Max(max - Vector2.one * inset, Vector2.zero);
+            innerMin = Vector2.Max(innerMin, min); innerMax = Vector2.Min(innerMax, max);
+            for (int index = 0; index <= segments; index++)
+            {
+                float angle = index * Mathf.PI * 2 / segments;
+                var direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 outer = Vector2.Min(Vector2.Max(direction, min), max);
+                Vector2 inner = Vector2.Min(Vector2.Max(direction * innerRadius, innerMin), innerMax);
+                clippedRangeVertices[index * 2] = new Vector3(outer.x, 0, outer.y);
+                clippedRangeVertices[index * 2 + 1] = new Vector3(inner.x, 0, inner.y);
+            }
+            for (int index = 0; index < clippedRangeVertices.Length; index++)
+                clippedRangeUv[index] = new Vector2(clippedRangeVertices[index].x * .5f + .5f, clippedRangeVertices[index].z * .5f + .5f);
+            mesh.vertices = clippedRangeVertices;
+            mesh.uv = clippedRangeUv;
+            mesh.RecalculateBounds();
         }
 
         private void DrawConstructionOutline(Vector3 center, float radius, Color tint)
@@ -125,15 +181,22 @@ namespace ElementalLegion.Client.Legion
             DrawOne(ring, ownership[0], Matrix4x4.TRS(center, Quaternion.identity, Vector3.one * radius), constructionOutlineProperties);
         }
 
-        private void AddUnitOwnership(int owner, bool ghost, Matrix4x4 matrix, float health)
+        /// <param name="trail">방금 깎여 고스트로 남은 체력 비율(최대 체력 대비)이다. 0이면 고스트가 없다.</param>
+        private void AddUnitOwnership(int owner, bool ghost, Matrix4x4 matrix, float health, float trail = 0)
         {
             int group = AddOwnership(owner, ghost ? OwnerGhostUnitRing : OwnerUnitRing, matrix);
             if (ghost) return;
             unitRingLost ??= new float[matrices.Length][];
+            unitRingTrail ??= new float[matrices.Length][];
             float[] lost = unitRingLost[group];
             if (lost == null || lost.Length < matrices[group].Length)
+            {
                 Array.Resize(ref unitRingLost[group], matrices[group].Length);
-            unitRingLost[group][counts[group] - 1] = 1f - Mathf.Clamp01(health);
+                Array.Resize(ref unitRingTrail[group], matrices[group].Length);
+            }
+            int index = counts[group] - 1;
+            unitRingLost[group][index] = 1f - Mathf.Clamp01(health);
+            unitRingTrail[group][index] = Mathf.Clamp01(trail);
         }
 
         private void ReleaseOwnership()
@@ -153,12 +216,23 @@ namespace ElementalLegion.Client.Legion
                 if (Application.isPlaying) Destroy(constructionRangeOutline);
                 else DestroyImmediate(constructionRangeOutline);
             }
+            foreach (Mesh clipped in new[] { clippedRangeFill, clippedRangeOutline })
+            {
+                if (clipped == null) continue;
+                if (Application.isPlaying) Destroy(clipped);
+                else DestroyImmediate(clipped);
+            }
+            clippedRangeFill = clippedRangeOutline = null;
+            clippedRangeVertices = null;
+            clippedRangeUv = null;
+            clippedRangeKey = new Vector4(float.NaN, 0, 0, 0);
             unitOwnershipRing = null;
             constructionRangeFill = null;
             constructionRangeOutline = null;
             constructionFillProperties = constructionOutlineProperties = null;
             ownershipProperties = null;
             unitRingLost = null;
+            unitRingTrail = null;
         }
 
         private int AddOwnership(int owner, int kind, Matrix4x4 matrix)
@@ -192,7 +266,9 @@ namespace ElementalLegion.Client.Legion
                 int count = Math.Min(draw.Length, limit - offset);
                 Array.Copy(matrices[group], offset, draw, 0, count);
                 Array.Copy(unitRingLost[group], offset, drawRingLost, 0, count);
+                Array.Copy(unitRingTrail[group], offset, drawRingTrail, 0, count);
                 properties.SetFloatArray(RingLost, drawRingLost);
+                properties.SetFloatArray(RingTrail, drawRingTrail);
                 Graphics.DrawMeshInstanced(unitOwnershipRing, 0, unitHealthRing, draw, count, properties,
                     UnityEngine.Rendering.ShadowCastingMode.Off, false, gameObject.layer, targetCamera);
 #if UNITY_EDITOR

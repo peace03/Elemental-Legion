@@ -317,7 +317,8 @@ namespace ElementalLegion.Client.Legion
                 float ground = GroundHeight(location.X, location.Y);
                 Quaternion groundRotation = GroundRotation(location.X, location.Y, footprint * .5f);
                 Vector3 position=new Vector3(location.X,ground + bodyHeight,location.Y);ElementArtProfile profile=profiles[unit.Element];
-                MotionState motion = unit.Ghost ? default : TrackMotion(unit, position, seconds, latestUnitTick);
+                float health = unit.Health / MaxHealthOf(unit);
+                MotionState motion = unit.Ghost ? default : TrackMotion(unit, position, seconds, latestUnitTick, health);
                 float attack = Pulse(seconds, motion.AttackAt, profile.AttackDuration);
                 float hit = Pulse(seconds, motion.HitAt, profile.AttackDuration);
                 Quaternion? terrainTilt = groundBodies ? groundRotation : (Quaternion?)null;
@@ -336,7 +337,8 @@ namespace ElementalLegion.Client.Legion
                     new Vector4(attack, hit, Mathf.Clamp01(motion.Velocity.magnitude * .18f), 0), trailLag: motion.TrailLag);
                 Matrix4x4 ownerRing = Matrix4x4.TRS(new Vector3(location.X, ground + .12f, location.Y),
                     groundRotation, Vector3.one * footprint);
-                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing), unit.Health / MaxHealthOf(unit));
+                AddUnitOwnership(unit.OwnerId, unit.Ghost, warp.TransformPose(ownerRing), health,
+                    unit.Ghost ? 0 : motion.HealthTrail - Mathf.Clamp01(health));
                 if (!unit.Ghost) AddRoleMarks(unit, new Vector3(location.X, ground, location.Y), groundRotation, footprint, warp, seconds);
                 if (!unit.Ghost && groundShadow != null)
                 {
