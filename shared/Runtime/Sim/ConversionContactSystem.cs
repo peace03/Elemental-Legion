@@ -9,6 +9,8 @@ namespace ElementalLegion.Shared.Sim
     /// 가져가며, 원래 주인도 회수할 수 있다. 먼저 닿은 플레이어의 인구가 상한(양성 예약 포함)에 차 있으면 그 원소는 사라지고
     /// 처치 핵 드롭과 같은 양(<see cref="GameRules.DropAmount"/>)의 원소핵이 그 플레이어에게 바로 들어간다(2026-12-10 오너 결정).
     /// 인구는 상한을 넘지 않는다. 제한 시간이 지나면 고정 중립이 된다.
+    /// 접촉으로 넘어간 원소는 같은 붕괴에서 나온 다른 전향 가능 원소를 가져가지 못한다. 그래서 원소마다 직접 닿아야
+    /// 그 원소만 넘어간다(2026-12-11 오너 피드백: 한 번 닿으면 이웃이 잇달아 넘어가 분대 전체가 넘어가던 연쇄를 막음).
     /// </summary>
     internal sealed class ConversionContactSystem
     {
@@ -42,6 +44,8 @@ namespace ElementalLegion.Shared.Sim
                     // 인구가 상한에 찬 플레이어도 먼저 닿으면 그 원소를 차지한다(원소 대신 핵을 받는다).
                     if (owner.GhostEndTick != 0 || owner.BaseDestroyed) continue;
                     if (SquadSystem.DamageSquad(candidate) == 0) continue;
+                    // 같은 붕괴에서 접촉으로 넘어간 원소는 이웃을 잇달아 가져가지 못한다.
+                    if (candidate.ContactBatchEndTick == unit.DormantEndTick && candidate.ContactBatchFrom == unit.DormantFrom) continue;
                     float distance = Vector2.DistanceSquared(candidate.Position, unit.Position);
                     if (distance > radiusSquared) continue;
                     if (distance < best || distance == best && toucher != null &&
@@ -87,6 +91,8 @@ namespace ElementalLegion.Shared.Sim
         {
             bool rescued = unit.DormantFrom == taker.Id;
             byte squad = SquadSystem.DamageSquad(toucher);
+            unit.ContactBatchEndTick = unit.DormantEndTick;
+            unit.ContactBatchFrom = unit.DormantFrom;
             unit.Dormant = false;
             unit.DormantEndTick = 0;
             unit.DormantFrom = -1;

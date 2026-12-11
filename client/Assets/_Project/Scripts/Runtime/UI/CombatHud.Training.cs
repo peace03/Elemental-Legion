@@ -28,6 +28,13 @@ namespace ElementalLegion.Client.UI
         private const byte GarrisonTrainingDestination = 4;
         private byte trainingDestination = GarrisonTrainingDestination;
         private ElementGroup trainingGroup;
+        [SerializeField, Range(.2f, 1f), Tooltip("지금 양성할 수 없는 원소 칸(잠김·로스터 밖·핵 부족·인구 상한 등)의 밝기(불투명도)입니다. 그림은 채도도 낮춥니다.")]
+        private float unavailableTrainingAlpha = .45f;
+        private CanvasGroup[] trainingAvailability;
+        private Image[] trainingIcons;
+        private bool[] trainingAvailable;
+        private static Material desaturatedUi;
+        private static Material DesaturatedUi => desaturatedUi != null ? desaturatedUi : desaturatedUi = Resources.Load<Material>("UI/Desaturated");
         private int OrderQuantity => useElementalHudFrame ? 1 : trainingQuantity;
         private byte OrderDestination => useElementalHudFrame ? GarrisonTrainingDestination : trainingDestination;
 
@@ -50,6 +57,9 @@ namespace ElementalLegion.Client.UI
             int[] nextCell = new int[trainingTabs.Length];
             trainingPrices = new (TMP_Text Label, RectTransform Icon, long DisplayedCost)[train.Length];
             trainingPortraits = new Sprite[train.Length];
+            trainingAvailability = new CanvasGroup[train.Length];
+            trainingIcons = new Image[train.Length];
+            trainingAvailable = new bool[train.Length];
             if (useElementalHudFrame) tacticalTrainingEmblems = new Sprite[train.Length];
             for (int index = 0; index < train.Length; index++)
             {
@@ -66,7 +76,9 @@ namespace ElementalLegion.Client.UI
                     tacticalTrainingEmblems[index] = fallback;
                 }
                 Sprite portrait = trainingPortraits[index] = BattlePortraits.Element(element.Id) ?? fallback;
-                ui.Icon(button.transform, "Element icon", portrait, 26, 0, 26, 24);
+                trainingIcons[index] = ui.Icon(button.transform, "Element icon", portrait, 26, 0, 26, 24);
+                if (!button.TryGetComponent(out trainingAvailability[index]))
+                    trainingAvailability[index] = button.gameObject.AddComponent<CanvasGroup>();
                 ObservatoryUi.Place(labels[index].rectTransform, Vector2.up, new Vector2(0, -24), new Vector2(78, 20));
                 labels[index].alignment = TextAlignmentOptions.Center;
                 labels[index].fontSize = 13;
@@ -211,6 +223,7 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < trainingPrices.Length; index++)
             {
                 if (rules.Elements[index].Group != trainingGroup) continue;
+                ShowTrainingAvailability(index, TryGetTraining(index, out _, out _, out string reason) && reason == null);
                 ref var price = ref trainingPrices[index];
                 // 다음 1기가 들어갈 양성소의 할인 단계를 따른다. Shift를 누르면 양성소마다 1기씩 넣는 합계다.
                 OrderPrice(frame, index, out long cost, out _);
@@ -229,6 +242,20 @@ namespace ElementalLegion.Client.UI
                 labelRect.sizeDelta = new Vector2(labelWidth, labelRect.sizeDelta.y);
             }
         }
+
+        /// <summary>
+        /// 지금 바로 양성할 수 있는 원소 칸은 원래 밝기로, 그렇지 않은 칸(로스터 밖·미해금·핵 부족·인구 상한)은
+        /// 칸 전체를 어둡게 하고 그림의 채도를 낮춘다. 판정은 서버가 다시 하며 칸은 계속 눌러 이유를 볼 수 있다.
+        /// </summary>
+        private void ShowTrainingAvailability(int index, bool available)
+        {
+            if (trainingAvailable != null) trainingAvailable[index] = available;
+            if (trainingAvailability?[index] != null) trainingAvailability[index].alpha = available ? 1 : unavailableTrainingAlpha;
+            if (trainingIcons?[index] != null) trainingIcons[index].material = available ? null : DesaturatedUi;
+        }
+
+        /// <summary>마지막 갱신에서 그 원소 칸을 밝게(양성 가능) 보였는지.</summary>
+        internal bool TrainingChoiceLooksAvailable(int index) => trainingAvailable == null || trainingAvailable[index];
 
         private void SetTrainingButtonAccent(Button button, bool selected)
         {

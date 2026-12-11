@@ -226,7 +226,8 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < train.Length; index++)
             {
                 if (!train[index].TryGetComponent(out CanvasGroup group)) group = train[index].gameObject.AddComponent<CanvasGroup>();
-                group.alpha = dim ? .45f : 1;
+                // 양성소 부족으로 흐리게 하는 것과 칸마다 양성할 수 없어 흐리게 하는 것(ShowTrainingAvailability)을 함께 지킨다.
+                group.alpha = dim || !TrainingChoiceLooksAvailable(index) ? unavailableTrainingAlpha : 1;
             }
             for (int index = 0; index < trainingTabs.Length; index++)
             {

@@ -443,20 +443,28 @@ namespace ElementalLegion.Client.Tests
             var keys = (TMP_Text[])typeof(ClientSettingsScreen).GetField("keyLabels", Hidden).GetValue(screen);
             Assert.That(keys.Length, Is.EqualTo(ControlBindings.Count));
 
+            // 가장자리 이동 속도는 플레이어 설정이 아니다(2026-12-11 피드백). 설정 화면에 없고, 저장값이 있어도 카메라 기본 속도를 쓴다.
+            Assert.That(holder.GetComponentsInChildren<UnityEngine.UI.Slider>(true).Any(item => item.name == "Edge scroll speed"), Is.False);
+            Assert.That(holder.GetComponentsInChildren<TMP_Text>(true).Any(label => label.text == "가장자리 이동 속도"), Is.False);
+            // 진형 방식은 설정 화면이 아니라 전장의 진형 전환 키로 바꾼다.
+            Assert.That(holder.GetComponentsInChildren<TMP_Dropdown>(true).Any(item => item.name == "Formation mode"), Is.False);
+            Assert.That(holder.GetComponentsInChildren<TMP_Text>(true).Any(label => label.text == "분대 진형 전환"), Is.True);
+        }
+
+        [Test]
+        public void IgnoresASavedEdgeScrollValue()
+        {
             const string saved = "ElementalLegion.EdgeScroll";
             bool existed = PlayerPrefs.HasKey(saved);
             float original = PlayerPrefs.GetFloat(saved);
             try
             {
-                var slider = holder.GetComponentsInChildren<UnityEngine.UI.Slider>(true).Single(item => item.name == "Edge scroll speed");
-                Assert.That(slider.minValue, Is.EqualTo(0));
-                Assert.That(slider.maxValue, Is.EqualTo(2));
-                slider.value = 1.54f;
-                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(1.5f).Within(.001f));
-                PlayerPrefs.SetFloat(saved, 9);
-                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(2));
-                PlayerPrefs.DeleteKey(saved);
-                Assert.That(new ClientPreferences().EdgeScroll, Is.EqualTo(1));
+                PlayerPrefs.SetFloat(saved, 0);
+                var bootstrap = root.GetComponent<ClientBootstrap>();
+                var camera = root.GetComponentInChildren<ElementalLegion.Client.Camera.LegionCamera>(true);
+                bootstrap.ApplyPreferences(new ClientPreferences(), new ControlBindings());
+                Assert.That(camera.EdgeScrollScale, Is.EqualTo(1));
+                Assert.That(typeof(ClientPreferences).GetField("EdgeScroll", Hidden), Is.Null);
             }
             finally
             {
@@ -466,8 +474,9 @@ namespace ElementalLegion.Client.Tests
             }
         }
 
+        /// <summary>진형 전환 키(기본 F): 앞뒤 ↔ 바깥안을 바꾸고 저장하며, 바뀐 진형 이름을 전장 상단에 잠깐 띄운다.</summary>
         [Test]
-        public void FormationModeIsChosenInControlSettingsDefaultsToFrontBackAndIsSaved()
+        public void FormationKeyTogglesTheModeSavesItAndAnnouncesTheNewFormation()
         {
             const string saved = "ElementalLegion.Formation";
             bool existed = PlayerPrefs.HasKey(saved);
@@ -475,29 +484,22 @@ namespace ElementalLegion.Client.Tests
             try
             {
                 PlayerPrefs.DeleteKey(saved);
-                Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.FrontBack));
-                var holder = new GameObject("Formation settings");
-                holder.transform.SetParent(root.transform, false);
-                holder.SetActive(false);
-                var screen = holder.AddComponent<ClientSettingsScreen>();
                 var preferences = new ClientPreferences();
-                int applied = 0;
-                var ui = new ObservatoryUi(AssetDatabase.LoadAssetAtPath<TMP_FontAsset>("Assets/_Project/Settings/UI/LegionUiSDF.asset"));
-                screen.Build(ui, preferences, new ControlBindings(), () => applied++, () => { }, _ => { });
-                var dropdown = holder.GetComponentsInChildren<TMP_Dropdown>(true).Single(item => item.name == "Formation mode");
-                Assert.That(dropdown.value, Is.EqualTo((int)FormationMode.FrontBack));
-                Assert.That(dropdown.options.Select(option => option.text), Is.EqualTo(ClientSettingsScreen.FormationNames));
-                dropdown.value = (int)FormationMode.OuterInner;
+                Assert.That(preferences.Formation, Is.EqualTo(FormationMode.FrontBack));
+                var bootstrap = root.GetComponent<ClientBootstrap>();
+                bootstrap.ApplyPreferences(preferences, new ControlBindings());
+                MethodInfo toggle = typeof(ClientBootstrap).GetMethod("ToggleFormation", Hidden);
+                toggle.Invoke(bootstrap, null);
+                Assert.That(typeof(ClientBootstrap).GetField("preferredFormation", Hidden).GetValue(bootstrap), Is.EqualTo(FormationMode.OuterInner));
                 Assert.That(preferences.Formation, Is.EqualTo(FormationMode.OuterInner));
-                Assert.That(applied, Is.EqualTo(1));
                 Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.OuterInner));
-                // 알 수 없는 값은 기본값으로 읽는다.
+                Assert.That(Field<string>("commandAlertMessage"), Does.Contain(ClientPreferences.FormationName(FormationMode.OuterInner)));
+                toggle.Invoke(bootstrap, null);
+                Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.FrontBack));
+                Assert.That(Field<string>("commandAlertMessage"), Does.Contain(ClientPreferences.FormationName(FormationMode.FrontBack)));
+                // 알 수 없는 저장값은 기본값으로 읽는다.
                 PlayerPrefs.SetInt(saved, 7);
                 Assert.That(new ClientPreferences().Formation, Is.EqualTo(FormationMode.FrontBack));
-                // 진형 줄이 키 목록·하단 버튼과 겹치지 않는다.
-                var row = (RectTransform)dropdown.transform;
-                Assert.That(-row.anchoredPosition.y, Is.GreaterThanOrEqualTo(48 + 10 * 33 + 32));
-                Assert.That(-row.anchoredPosition.y + row.sizeDelta.y, Is.LessThanOrEqualTo(451));
             }
             finally
             {

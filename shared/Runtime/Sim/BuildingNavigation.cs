@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace ElementalLegion.Shared.Sim
@@ -10,13 +11,47 @@ namespace ElementalLegion.Shared.Sim
         private const float Clearance = 0.001f;
         private const float TerrainRouteClearance = 0.01f;
 
+        /// <summary>경로 탐색이 검사할 건물 묶음이다. 목록이 없으면 월드의 모든 건물·지형이다.</summary>
+        private readonly struct Obstacles
+        {
+            private readonly WorldState world;
+            private readonly List<BuildingState> nearby;
+            internal Obstacles(WorldState world, List<BuildingState> nearby) { this.world = world; this.nearby = nearby; }
+            internal int Count => nearby?.Count ?? world.ObstacleCount;
+            internal BuildingState At(int index) => nearby != null ? nearby[index] : world.ObstacleAt(index);
+        }
+
         internal static Vector2 Next(WorldState world, Vector2 start, Vector2 goal, Vector2 guardOrigin, float guardRadius,
             out Vector2 following, PlayerState observer = null)
+            => Next(world, new Obstacles(world, null), start, goal, guardOrigin, guardRadius, out following, observer);
+
+        /// <summary>
+        /// 원소 하나의 짧은 우회 경로용이다. 시작·목표를 잇는 선분 주변(<paramref name="margin"/>m)의 건물만 모아 탐색해
+        /// 간선마다 월드의 모든 건물을 훑지 않는다. 범위 밖 건물에 걸리면 이동 충돌이 막고 다음 탐색에서 다시 고른다.
+        /// </summary>
+        internal static Vector2 NextNearby(WorldState world, List<BuildingState> buffer, Vector2 start, Vector2 goal, float margin,
+            Vector2 guardOrigin, float guardRadius)
+        {
+            buffer.Clear();
+            Vector2 middle = (start + goal) * 0.5f;
+            float reach = Vector2.Distance(start, goal) * 0.5f + margin;
+            for (int index = 0; index < world.ObstacleCount; index++)
+            {
+                BuildingState building = world.ObstacleAt(index);
+                if (!building.BlocksMovement) continue;
+                float limit = reach + building.Radius;
+                if (Vector2.DistanceSquared(middle, building.Position) < limit * limit) buffer.Add(building);
+            }
+            return Next(world, new Obstacles(world, buffer), start, goal, guardOrigin, guardRadius, out _, null);
+        }
+
+        private static Vector2 Next(WorldState world, Obstacles set, Vector2 start, Vector2 goal, Vector2 guardOrigin, float guardRadius,
+            out Vector2 following, PlayerState observer)
         {
             following = goal;
             // 건물 내부를 지정한 명령은 기존 충돌 처리로 표면까지 접근한 뒤 멈춘다.
-            if (!Legal(world, goal, guardOrigin, guardRadius, observer)) return goal;
-            if (Blocking(world, start, goal, observer) == null) return goal;
+            if (!Legal(world, set, goal, guardOrigin, guardRadius, observer)) return goal;
+            if (Blocking(set, start, goal, observer) == null) return goal;
             Span<Vector2> nodes = stackalloc Vector2[MaxNodes];
             Span<float> costs = stackalloc float[MaxNodes];
             Span<int> previous = stackalloc int[MaxNodes];
@@ -51,7 +86,7 @@ namespace ElementalLegion.Shared.Sim
                 {
                     if (closed[next] != 0) continue;
                     budget--;
-                    BuildingState blocking = Blocking(world, nodes[current], nodes[next], observer);
+                    BuildingState blocking = Blocking(set, nodes[current], nodes[next], observer);
                     if (blocking != null)
                     {
                         bool known = false;
@@ -64,7 +99,7 @@ namespace ElementalLegion.Shared.Sim
                         {
                             float angle = i * (2 * MathF.PI / Sides);
                             Vector2 point = blocking.Position + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
-                            if (Legal(world, point, guardOrigin, guardRadius, observer)) nodes[count++] = point;
+                            if (Legal(world, set, point, guardOrigin, guardRadius, observer)) nodes[count++] = point;
                         }
                         continue;
                     }
@@ -83,7 +118,8 @@ namespace ElementalLegion.Shared.Sim
         internal static Vector2 ResolveCenter(WorldState world, Vector2 center, PlayerState owner, float guardRadius, bool observedOnly = true)
         {
             PlayerState observer = observedOnly ? owner : null;
-            if (Legal(world, center, owner.BasePosition, guardRadius, observer)) return center;
+            var all = new Obstacles(world, null);
+            if (Legal(world, all, center, owner.BasePosition, guardRadius, observer)) return center;
             Vector2 closest = center; float best = float.PositiveInfinity;
             // 건물 안의 중심을 가까운 합법 경계로 옮긴다. 목적지와 분대 소속은 바꾸지 않는다.
             for (int index = 0; index < world.ObstacleCount; index++)
@@ -101,31 +137,31 @@ namespace ElementalLegion.Shared.Sim
                     Vector2 point = Vector2.Clamp(building.Position + direction * (building.Radius + Clearance), Vector2.Zero, new Vector2(world.Rules.MapSize));
                     if (guardRadius > 0) point = SquadSystem.ClampGuardPosition(world, owner, point);
                     float distance = Vector2.DistanceSquared(center, point);
-                    if (distance < best && Legal(world, point, owner.BasePosition, guardRadius, observer))
+                    if (distance < best && Legal(world, all, point, owner.BasePosition, guardRadius, observer))
                     { closest = point; best = distance; }
                 }
             }
             return closest;
         }
 
-        private static bool Legal(WorldState world, Vector2 point, Vector2 guardOrigin, float guardRadius, PlayerState observer)
+        private static bool Legal(WorldState world, Obstacles set, Vector2 point, Vector2 guardOrigin, float guardRadius, PlayerState observer)
         {
             if (point.X < 0 || point.Y < 0 || point.X > world.Rules.MapSize || point.Y > world.Rules.MapSize ||
                 guardRadius > 0 && Vector2.DistanceSquared(point, guardOrigin) > guardRadius * guardRadius + Clearance) return false;
-            for (int index = 0; index < world.ObstacleCount; index++)
+            for (int index = 0; index < set.Count; index++)
             {
-                BuildingState building = world.ObstacleAt(index);
+                BuildingState building = set.At(index);
                 if (BlocksFor(building, observer) && Vector2.DistanceSquared(point, building.Position) < building.Radius * building.Radius) return false;
             }
             return true;
         }
 
-        private static BuildingState Blocking(WorldState world, Vector2 start, Vector2 end, PlayerState observer)
+        private static BuildingState Blocking(Obstacles set, Vector2 start, Vector2 end, PlayerState observer)
         {
             float fraction = 1; BuildingState obstacle = null;
-            for (int index = 0; index < world.ObstacleCount; index++)
+            for (int index = 0; index < set.Count; index++)
             {
-                BuildingState building = world.ObstacleAt(index);
+                BuildingState building = set.At(index);
                 if (!BlocksFor(building, observer)) continue;
                 float radius = building.Radius;
                 // 큰 지형에서는 접선 부근에서 틱마다 좌표를 반올림하므로 경로가 직선과 우회를 반복하지 않게 여유를 둔다.

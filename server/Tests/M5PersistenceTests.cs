@@ -219,6 +219,8 @@ public sealed class M5PersistenceTests
             Assert.Equal(original.Metrics.NeutralUnits, restored.Metrics.NeutralUnits);
             Assert.True(reloaded.TryResumeGhost(1));
             Assert.True(restored.TryResumeGhost(1));
+            // 수비대 원소가 진형 칸으로 빠르게 돌아가며 칸 옆에 떨어진 핵을 주울 수 있으므로, 마지막 틱이 아니라 진행 중에 떨어진 핵이 있었는지 본다.
+            int mostDropped = 0;
             for (int tick = 0; tick < 8; tick++)
             {
                 reloaded.Step();
@@ -226,8 +228,9 @@ public sealed class M5PersistenceTests
                 Assert.Equal(reloaded.GetView(1).Cores.ToArray(), restored.GetView(1).Cores.ToArray());
                 Assert.Equal(reloaded.Metrics.DroppedCores, restored.Metrics.DroppedCores);
                 if (tick == 0) Assert.NotEmpty(restored.GetView(1).Cores);
+                mostDropped = Math.Max(mostDropped, restored.Metrics.DroppedCores);
             }
-            Assert.True(restored.Metrics.DroppedCores > 0);
+            Assert.True(mostDropped > 0);
         }
         finally
         {

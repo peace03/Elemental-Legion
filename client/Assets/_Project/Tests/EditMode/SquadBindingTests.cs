@@ -205,22 +205,55 @@ namespace ElementalLegion.Client.Tests
             Assert.That(new[] { ControlBindings.Rally, ControlBindings.Menu, ControlBindings.Dashboard,
                 ControlBindings.Squad1, ControlBindings.Squad2, ControlBindings.Squad3, ControlBindings.Squad4,
                 ControlBindings.AllField, ControlBindings.BaseFocus, ControlBindings.Recall, ControlBindings.Evacuation,
-                ControlBindings.Training, ControlBindings.Construction, ControlBindings.Split, ControlBindings.Count },
-                Is.EqualTo(new[] { 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 }));
+                ControlBindings.Training, ControlBindings.Construction, ControlBindings.Split, ControlBindings.Formation, ControlBindings.Count },
+                Is.EqualTo(new[] { 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 }));
             var controls = new ControlBindings();
             Assert.That(Enumerable.Range(0, ControlBindings.Count).Select(slot => controls[slot]), Is.EqualTo(new[]
             {
                 Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow,
                 Key.G, Key.Escape, Key.Tab, Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-                Key.Q, Key.E, Key.Space
+                Key.Q, Key.E, Key.Space, Key.F
             }));
+        }
+
+        /// <summary>
+        /// 판 3 이전 저장(22칸)에는 진형 전환 칸이 없다. 판 1 저장은 분열이 F라 복원 때 진형 전환이 기능 키를 받지만,
+        /// 분열을 스페이스바로 옮겨 F가 비면 진형 전환에 F를 준다. F를 다른 조작에 쓰고 있으면 그대로 둔다.
+        /// </summary>
+        [Test]
+        public void FormationToggleTakesTheFreedFKeyFromOlderSaves()
+        {
+            var defaults = new ControlBindings();
+            string versionOne = string.Join(",", Enumerable.Range(0, ControlBindings.Formation)
+                .Select(slot => slot == ControlBindings.Split ? Key.F : defaults[slot]));
+            var controls = new ControlBindings();
+            Assert.That(controls.Restore(versionOne), Is.True);
+            Assert.That(controls[ControlBindings.Formation], Is.Not.EqualTo(Key.F));
+            controls.MigrateSplitDefault();
+            controls.MigrateFormationDefault();
+            Assert.That(controls[ControlBindings.Split], Is.EqualTo(Key.Space));
+            Assert.That(controls[ControlBindings.Formation], Is.EqualTo(Key.F));
+
+            string versionTwo = string.Join(",", Enumerable.Range(0, ControlBindings.Formation).Select(slot => defaults[slot]));
+            var current = new ControlBindings();
+            Assert.That(current.Restore(versionTwo), Is.True);
+            Assert.That(current[ControlBindings.Formation], Is.EqualTo(Key.F));
+
+            string taken = string.Join(",", Enumerable.Range(0, ControlBindings.Formation)
+                .Select(slot => slot == ControlBindings.BaseFocus ? Key.F : defaults[slot]));
+            var other = new ControlBindings();
+            Assert.That(other.Restore(taken), Is.True);
+            other.MigrateFormationDefault();
+            Assert.That(other[ControlBindings.BaseFocus], Is.EqualTo(Key.F));
+            Assert.That(other[ControlBindings.Formation], Is.Not.EqualTo(Key.F));
+            Assert.That(Enumerable.Range(0, ControlBindings.Count).Select(slot => other[slot]).Distinct().Count(), Is.EqualTo(ControlBindings.Count));
         }
 
         [Test]
         public void PreviousSplitDefaultFMovesToSpaceOnlyWhenSpaceIsFree()
         {
             var controls = new ControlBindings();
-            string old = string.Join(",", Enumerable.Range(0, ControlBindings.Count)
+            string old = string.Join(",", Enumerable.Range(0, ControlBindings.Formation)
                 .Select(slot => slot == ControlBindings.Split ? Key.F : controls[slot]));
             Assert.That(controls.Restore(old), Is.True);
             Assert.That(controls[ControlBindings.Split], Is.EqualTo(Key.F));
@@ -228,7 +261,7 @@ namespace ElementalLegion.Client.Tests
             Assert.That(controls[ControlBindings.Split], Is.EqualTo(Key.Space));
 
             // 스페이스바를 다른 조작에 쓰고 있으면 F를 유지한다.
-            string taken = string.Join(",", Enumerable.Range(0, ControlBindings.Count)
+            string taken = string.Join(",", Enumerable.Range(0, ControlBindings.Formation)
                 .Select(slot => slot == ControlBindings.Split ? Key.F : slot == ControlBindings.BaseFocus ? Key.Space : controls[slot]));
             var other = new ControlBindings();
             Assert.That(other.Restore(taken), Is.True);
@@ -374,6 +407,7 @@ namespace ElementalLegion.Client.Tests
                 Assert.That(captions, Does.Contain("기지 전체 양자 철수"));
                 Assert.That(captions, Does.Contain("양성 창 열기·닫기"));
                 Assert.That(captions, Does.Contain("건설 창 열기·닫기"));
+                Assert.That(captions, Does.Contain("분대 진형 전환"));
                 var training = buttons[ControlBindings.Training];
                 var construction = buttons[ControlBindings.Construction];
                 Assert.That(training.GetComponentInChildren<TMP_Text>(true).text, Is.EqualTo(controls.Label(ControlBindings.Training)));

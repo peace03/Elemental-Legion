@@ -19,7 +19,7 @@ namespace ElementalLegion.Client.UI
             "보조 위", "보조 아래", "보조 왼쪽", "보조 오른쪽", "4분대 → 1분대 집결", "게임 메뉴", "현황 (누르고 있기)",
             "분대 1 선택·이동", "분대 2 선택·이동", "분대 3 선택·이동", "분대 4 선택·이동",
             "야전 병력 전체 선택", "본진으로 화면 이동", "선택 병력 귀환", "기지 전체 양자 철수",
-            "양성 창 열기·닫기", "건설 창 열기·닫기", "분열 (커서 방향)"
+            "양성 창 열기·닫기", "건설 창 열기·닫기", "분열 (커서 방향)", "분대 진형 전환"
         };
         private const string ShortcutHint = "분대 키를 눌렀다 떼면 선택합니다. 출발 분대 키를 누른 채 목적 분대 키를 누르면 병력을 보냅니다.";
         private ObservatoryUi ui;
@@ -211,6 +211,10 @@ namespace ElementalLegion.Client.UI
             return dropdown;
         }
 
+        // 키 칸은 12줄이라 한 줄 간격을 32로 두고, 안내 문구와 하단 버튼을 그 아래에 놓는다.
+        private const int KeyRowTop = 48, KeyRowPitch = 32, KeyRowHeight = 30, KeyRows = 12;
+        private const int StatusTop = KeyRowTop + KeyRows * KeyRowPitch, FooterTop = StatusTop + 28;
+
         private void BuildBindings()
         {
             bindings = Section(page, "Keyboard bindings", Menu ? 250 : 202, Menu ? 108 : 112, 508);
@@ -219,71 +223,35 @@ namespace ElementalLegion.Client.UI
             for (int index = 0; index < ControlBindings.Count; index++)
             {
                 int slot = index;
-                // 양성과 건설은 같은 줄에 배치하고, 분열은 그 앞의 빈 칸을 쓴다.
-                int cell = index == ControlBindings.Split ? ControlBindings.Training : index < ControlBindings.Training ? index : index + 1;
-                int column = cell < ControlBindings.Rally ? cell / 4 : (cell - ControlBindings.Rally) % 2;
-                int row = cell < ControlBindings.Rally ? cell % 4 : 4 + (cell - ControlBindings.Rally) / 2;
+                int column, row;
+                KeyCell(index, out column, out row);
                 int x = 22 + column * 445;
-                int y = 48 + row * 33;
-                ui.Label(bindings, KeyNames[index], KeyNames[index], 17, x, y, 193, 32);
-                keyLabels[index] = ui.Button(bindings, "", x + 195, y, 218, 32,
+                int y = KeyRowTop + row * KeyRowPitch;
+                ui.Label(bindings, KeyNames[index], KeyNames[index], 17, x, y, 193, KeyRowHeight);
+                keyLabels[index] = ui.Button(bindings, "", x + 195, y, 218, KeyRowHeight,
                     () => Capture(slot)).GetComponentInChildren<TMP_Text>();
             }
-            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, 412, 430, 27, ObservatoryUi.Gold);
-            BuildFormation();
-            ui.Button(bindings, "입력 취소", 22, 451, 154, 42, EndCapture);
-            ui.Button(bindings, "기본값 복원", 185, 451, 173, 42, () =>
+            keyStatus = ui.Label(bindings, "Keyboard status", ShortcutHint, 16, 22, StatusTop, 874, 26, ObservatoryUi.Gold);
+            ui.Button(bindings, "입력 취소", 22, FooterTop, 154, 40, EndCapture);
+            ui.Button(bindings, "기본값 복원", 185, FooterTop, 173, 40, () =>
             {
                 EndCapture();
                 controls.Reset();
                 SaveControls("기본 조작 키를 복원했습니다.");
             });
-            BuildEdgeScroll();
         }
 
-        /// <summary>분대 진형 방식 선택. 바꾸면 바로 저장하고 전장에 적용한다.</summary>
-        internal static readonly string[] FormationNames = { "앞뒤 배치 · 전열 앞, 지원 뒤", "바깥안 배치 · 전열 바깥, 지원 안쪽" };
-
-        private void BuildFormation()
+        /// <summary>
+        /// 키 칸의 열과 줄. 이동 8칸은 두 열 네 줄, 나머지는 두 칸씩 한 줄이다.
+        /// 양성과 건설은 같은 줄에 두고, 분열은 그 앞의 빈 칸, 진형 전환은 마지막 줄 왼쪽을 쓴다.
+        /// </summary>
+        internal static void KeyCell(int index, out int column, out int row)
         {
-            ui.Label(bindings, "Formation label", "분대 진형", 17, 467, 412, 120, 39);
-            var dropdown = ui.Dropdown(bindings, FormationNames, (int)preferences.Formation, 590, 412, 306);
-            dropdown.name = "Formation mode";
-            if (Menu && dropdown.targetGraphic is LegionUiFrame frame)
-            {
-                frame.color = MenuUiArt.Raised;
-                frame.Style(7, 1, MenuUiArt.Rule);
-                dropdown.captionText.color = MenuUiArt.Text;
-            }
-            dropdown.onValueChanged.AddListener(value =>
-            {
-                preferences.Formation = value == (int)FormationMode.OuterInner ? FormationMode.OuterInner : FormationMode.FrontBack;
-                applyPreferences();
-                preferences.Save();
-            });
-        }
-
-        private void BuildEdgeScroll()
-        {
-            ui.Label(bindings, "Edge scroll label", "가장자리 이동 속도", 17, 384, 451, 180, 42);
-            var slider = ui.Slider(bindings, 0, 570, Menu ? 461 : 460, 240);
-            slider.name = "Edge scroll speed";
-            slider.maxValue = ClientPreferences.MaxEdgeScroll;
-            slider.SetValueWithoutNotify(preferences.EdgeScroll);
-            if (Menu) StyleVolumeSlider(slider);
-            var level = ui.Label(bindings, "Edge scroll value", "", 17, 822, 451, 74, 42);
-            level.alignment = TextAlignmentOptions.Center;
-            void ShowLevel(float value) => level.text = value <= 0 ? "끔" : $"{value:0.0}×";
-            ShowLevel(preferences.EdgeScroll);
-            slider.onValueChanged.AddListener(value =>
-            {
-                // 0.1 단위로 맞춘다.
-                preferences.EdgeScroll = Mathf.Round(value * 10) / 10;
-                slider.SetValueWithoutNotify(preferences.EdgeScroll);
-                ShowLevel(preferences.EdgeScroll);
-                applyPreferences();
-                preferences.Save();
-            });
+            int cell = index == ControlBindings.Split ? ControlBindings.Training
+                : index == ControlBindings.Formation ? ControlBindings.Construction + 2
+                : index < ControlBindings.Training ? index : index + 1;
+            column = cell < ControlBindings.Rally ? cell / 4 : (cell - ControlBindings.Rally) % 2;
+            row = cell < ControlBindings.Rally ? cell % 4 : 4 + (cell - ControlBindings.Rally) / 2;
         }
 
         private void SwitchTab(int selected)

@@ -63,7 +63,12 @@ public sealed class WorldCoreTests
 
         world.Step();
 
-        Assert.Equal(rules.LegionSpeed * multiplier * (float)rules.DeltaTime, Vector2.Distance(start, member.Position), 4);
+        // 2026-12-11 피드백: 진형 칸은 거리에 비례해 빠르게 따라가고(상한 follow.speedMultiplier, 원소마다 ±speedVariance),
+        // 따라잡기 거리 밖에서는 적어도 따라잡기 속도를 낸다.
+        float moved = Vector2.Distance(start, member.Position);
+        float unitStep = rules.LegionSpeed * (float)rules.DeltaTime;
+        Assert.InRange(moved, unitStep * multiplier - 0.0001f, unitStep * rules.FollowSpeedMultiplier * (1 + rules.FollowSpeedVariance) + 0.0001f);
+        Assert.True(moved > unitStep, "멀리 떨어진 원소는 분대 속도보다 빨리 칸으로 돌아온다.");
     }
 
     [Fact]
@@ -264,7 +269,9 @@ public sealed class WorldCoreTests
         // 4번 분대 대장도 집결 대상이므로 걸어올 원소 1기만 보낸다.
         if (garrison) world.TryEnqueue(1, SimCommand.Rally(1, 1, 1));
 
-        float step = rules.LegionSpeed * (garrison ? rules.RallySpeedMultiplier : rules.CatchUpSpeedMultiplier) * (float)rules.DeltaTime;
+        // 일반 원소는 진형 칸 추종 상한(원소마다 ±speedVariance)까지 빨라질 수 있다.
+        float step = rules.LegionSpeed * (garrison ? rules.RallySpeedMultiplier
+            : Math.Max(rules.CatchUpSpeedMultiplier, rules.FollowSpeedMultiplier * (1 + rules.FollowSpeedVariance))) * (float)rules.DeltaTime;
         for (int tick = 0; tick < rules.TickRate * 8; tick++)
         {
             world.Step();

@@ -40,6 +40,10 @@ namespace ElementalLegion.Shared.Sim
         internal int NextBuildingId = 1, NextAreaId = 1;
         internal long Tick;
         internal int GhostCount;
+        // 이번 틱에 남은 원소 우회 경로 탐색 횟수다. 틱마다 이동 단계가 다시 채운다(저장하지 않음).
+        internal int UnitRouteBudget;
+        // 원소 우회 경로가 쓰는 주변 건물 임시 목록이다.
+        internal readonly List<BuildingState> NavigationObstacles = new List<BuildingState>();
         internal int ReservedUnitSlots { get; private set; }
         internal int AvailableUnitSlots => Net.Protocol.MaxUnits - Units.Count - ReservedUnitSlots;
 
@@ -248,6 +252,12 @@ namespace ElementalLegion.Shared.Sim
         internal float MoveStep;
         internal BuildingState Detour;
         internal int DetourSide;
+        // 건물에 막혀 경로 탐색으로 찾은 다음 경유점과 그 경유점을 따르는 마지막 틱(이 틱 전까지 유효)이다.
+        // 순간 이동·전향처럼 MovementRevision이 바뀌면 버린다.
+        internal Vector2 Guide;
+        internal long GuideUntilTick;
+        internal uint GuideRevision;
+        internal bool HasGuide(long tick) => GuideUntilTick > tick && GuideRevision == MovementRevision;
         internal float Health, Shield, SpeedMultiplier = 1, RangeMultiplier = 1;
         // 대장은 원소 기본 체력의 배율만큼 최대 체력이 늘어난다. 그 외에는 원소 기본 체력이다.
         internal float MaxHealth;
@@ -257,6 +267,10 @@ namespace ElementalLegion.Shared.Sim
         internal bool Dormant;
         internal long DormantEndTick;
         internal int DormantFrom = -1;
+        // 접촉 전향으로 넘어온 원소가 속했던 전향 가능 묶음(같은 붕괴: 이전 주인·중립화 틱)이다.
+        // 그 묶음이 남아 있는 동안 이 원소는 같은 묶음의 원소를 접촉으로 가져가지 못한다(연쇄 전향 방지, 2026-12-11 오너 피드백).
+        internal long ContactBatchEndTick;
+        internal int ContactBatchFrom = -1;
         // 양성소에서 나와 아직 분대에 배치되지 않은 원소다. 분열 무장 조건에 쓴다.
         internal bool FromForge;
         // 분열 돌진(직진)과 도착 뒤 자유 교전의 종료 틱, 방향과 교전 기준점이다.

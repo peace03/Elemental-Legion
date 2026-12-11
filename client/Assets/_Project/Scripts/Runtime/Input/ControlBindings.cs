@@ -8,21 +8,24 @@ namespace ElementalLegion.Client.Input
     public sealed class ControlBindings
     {
         private const string Preference = "ElementalLegion.Controls";
-        /// <summary>저장된 키 배치의 기본값 판. 2부터 분열 기본 키가 F에서 스페이스바로 바뀌었다.</summary>
+        /// <summary>
+        /// 저장된 키 배치의 기본값 판. 2부터 분열 기본 키가 F에서 스페이스바로 바뀌었고,
+        /// 3부터 비게 된 F를 분대 진형 전환에 쓴다.
+        /// </summary>
         private const string VersionPreference = "ElementalLegion.Controls.Version";
-        private const int CurrentVersion = 2;
+        private const int CurrentVersion = 3;
         private static readonly Key[] Defaults =
         {
             Key.W, Key.S, Key.A, Key.D, Key.UpArrow, Key.DownArrow,
             Key.LeftArrow, Key.RightArrow, Key.G, Key.Escape, Key.Tab,
             Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.B, Key.R, Key.T,
-            Key.Q, Key.E, Key.Space
+            Key.Q, Key.E, Key.Space, Key.F
         };
         private readonly Key[] keys = (Key[])Defaults.Clone();
         public const int Rally = 8, Menu = 9, Dashboard = 10;
         public const int Squad1 = 11, Squad2 = 12, Squad3 = 13, Squad4 = 14,
             AllField = 15, BaseFocus = 16, Recall = 17, Evacuation = 18;
-        public const int Training = 19, Construction = 20, Split = 21, Count = 22;
+        public const int Training = 19, Construction = 20, Split = 21, Formation = 22, Count = 23;
         internal int Revision { get; private set; }
 
         public Key this[int slot] => keys[slot];
@@ -33,9 +36,22 @@ namespace ElementalLegion.Client.Input
         public static ControlBindings Load()
         {
             var result = new ControlBindings();
-            if (result.Restore(PlayerPrefs.GetString(Preference)) && PlayerPrefs.GetInt(VersionPreference, 1) < CurrentVersion)
-                result.MigrateSplitDefault();
+            if (!result.Restore(PlayerPrefs.GetString(Preference))) return result;
+            int version = PlayerPrefs.GetInt(VersionPreference, 1);
+            if (version < 2) result.MigrateSplitDefault();
+            if (version < 3) result.MigrateFormationDefault();
             return result;
+        }
+
+        /// <summary>
+        /// 판 3 이전 저장에는 진형 전환 칸이 없어 복원 때 F가 분열(판 1)에 묶여 있으면 기능 키를 받는다.
+        /// 분열을 옮긴 뒤 F가 비어 있으면 진형 전환에 F를 준다.
+        /// </summary>
+        internal void MigrateFormationDefault()
+        {
+            if (keys[Formation] == Key.F || Array.IndexOf(keys, Key.F) >= 0) return;
+            keys[Formation] = Key.F;
+            Revision++;
         }
 
         /// <summary>
@@ -69,7 +85,8 @@ namespace ElementalLegion.Client.Input
         public bool Restore(string serialized)
         {
             string[] values = serialized?.Split(',');
-            if (values == null || (values.Length != Count && values.Length != Split && values.Length != Training && values.Length != Evacuation &&
+            if (values == null || (values.Length != Count && values.Length != Formation && values.Length != Split &&
+                values.Length != Training && values.Length != Evacuation &&
                 values.Length != Dashboard && values.Length != Squad1)) return false;
             var restored = new Key[Count];
             for (int index = 0; index < values.Length; index++)

@@ -2,12 +2,19 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.Numerics;
+using ElementalLegion.Shared.Data;
 
 namespace ElementalLegion.Shared.Sim
 {
     /// <summary>군단 중심 충돌과 개별 유닛의 진형 이동·건물 우회를 처리한다.</summary>
     internal static class MovementSystem
     {
+        // 건물에 막힌 원소의 우회 경로(경유점) 계산 한도와 유지 시간이다. 경로 탐색은 막힌 원소만,
+        // 틱당 정해진 수까지 하고, 찾은 경유점은 잠시 유지해 매 틱 다시 찾지 않는다(성능, 2026-12-11 피드백).
+        internal const int UnitRoutesPerTick = 8;
+        // 원소 우회 경로가 살펴보는 범위: 시작·목표 선분에서 이만큼(m) 안의 건물만 쓴다.
+        private const float RouteMargin = 8;
+        internal const int GuideTicks = 20;
         internal static void MoveLegions(WorldState world)
         {
             float baseDistance = world.Rules.LegionSpeed * (float)world.Rules.DeltaTime;
@@ -110,6 +117,8 @@ namespace ElementalLegion.Shared.Sim
             float catchUpDistanceSquared = Square(world.Rules.CatchUpDistance);
             float slotSpacingSquared = Square(world.Rules.SlotSpacing);
             float stepSquared = Square(step);
+            float followResponse = world.Rules.FollowResponse * deltaTime;
+            world.UnitRouteBudget = UnitRoutesPerTick;
             foreach (PlayerState player in world.Players)
             {
                 foreach (SquadState squad in player.Squads) squad.Units.Clear();
@@ -139,6 +148,10 @@ namespace ElementalLegion.Shared.Sim
                     }
                     Vector2 right = new Vector2(squad.Heading.Y, -squad.Heading.X);
                     bool canPursue = squad.Order == SquadOrderKind.Hold && player.RecallSquad != squad.Id;
+                    // 분대가 움직이는 동안에는 원소가 분대 속도보다 느려지지 않고, 멈추면 자리 근처에서 천천히 멈춘다.
+                    bool squadMoving = squad.Direction != Vector2.Zero;
+                    float followFloor = squadMoving ? playerStep : playerStep * world.Rules.FollowSettleMinimum;
+                    float followCap = playerStep * world.Rules.FollowSpeedMultiplier;
                     float splitStep = playerStep * world.Rules.SplitSpeedMultiplier;
                     foreach (UnitState unit in squad.Units)
                     {
@@ -208,14 +221,25 @@ namespace ElementalLegion.Shared.Sim
                             Vector2 leash = destination - unit.Home;
                             if (leash.LengthSquared() > Square(world.Rules.LeashDistance)) destination = unit.Home + Vector2.Normalize(leash) * world.Rules.LeashDistance;
                         }
-                        else if (unit.CatchingUp || Vector2.DistanceSquared(unit.Position, squad.Position) >= catchUpDistanceSquared)
+                        else
                         {
-                            // 진형 안의 원소는 그대로 두고, 복귀를 시작하면 기본 이동 한 번으로 슬롯에 닿을 때까지 속도를 유지한다.
-                            float remaining = unit.CatchingUp ? playerStepSquared : slotSpacingSquared;
-                            unit.CatchingUp = Vector2.DistanceSquared(unit.Position, destination) > remaining;
-                            if (unit.CatchingUp) unit.MoveStep = playerCatchUpStep;
+                            // 자리 추종(2026-12-11 피드백): 자리가 멀수록 빠르게(최대 분대 속도×배율) 다가가고 가까우면 늦춘다.
+                            // 원소마다 속도와 흔들림 위상을 ID로 고정해 달리 하므로 딱딱한 배치 대신 무리처럼 움직인다.
+                            // 흔들림은 이동 목표에만 더하고 추격·이탈 기준인 Home은 그대로 둔다.
+                            if (squadMoving) destination += right * Sway(world, unit);
+                            float factor = FollowFactor(world.Rules, unit);
+                            // 이동 중에는 분대 걸음에 남은 거리 비례 걸음을 더해 처진 거리가 점점 줄어든다(정상 상태에서 자리와 일치).
+                            float follow = (squadMoving ? playerStep : 0) + Vector2.Distance(unit.Position, destination) * followResponse * factor;
+                            unit.MoveStep = Math.Min(followCap * factor, Math.Max(followFloor, follow));
+                            if (unit.CatchingUp || Vector2.DistanceSquared(unit.Position, squad.Position) >= catchUpDistanceSquared)
+                            {
+                                // 멀리 떨어진 원소는 복귀를 시작하면 기본 이동 한 번으로 슬롯에 닿을 때까지 따라잡기 속도 이상을 유지한다.
+                                float remaining = unit.CatchingUp ? playerStepSquared : slotSpacingSquared;
+                                unit.CatchingUp = Vector2.DistanceSquared(unit.Position, destination) > remaining;
+                                if (unit.CatchingUp) unit.MoveStep = Math.Max(unit.MoveStep, playerCatchUpStep);
+                            }
                         }
-                        MoveTowards(world, unit, destination);
+                        MoveTowards(world, unit, pursuing ? destination : Route(world, unit, destination));
                     }
                 }
             }
@@ -232,7 +256,7 @@ namespace ElementalLegion.Shared.Sim
                 unit.Home = unit.Position;
                 if (player.GhostEndTick != 0) continue;
                 unit.MoveStep = rallyStep * world.Rules.MoveSpeedMultiplier(player.MoveSpeedRank);
-                MoveTowards(world, unit, player.Squads[unit.DestinationSquadId - 1].Position);
+                MoveTowards(world, unit, Route(world, unit, player.Squads[unit.DestinationSquadId - 1].Position));
             }
             foreach (PlayerState player in world.Players)
                 if (player.GhostEndTick == 0)
@@ -247,6 +271,83 @@ namespace ElementalLegion.Shared.Sim
                             unit.Position = MovePoint(world, unit.MoveStart, SquadSystem.ClampGuardPosition(world, player, unit.Position));
                     }
                 }
+        }
+
+        /// <summary>
+        /// 분대를 따라가는 원소의 이번 틱 이동 목표다. 직선이 건물에 막혀 있으면(직전 틱에 건물에 걸림) 건물 둘레를 잇는
+        /// 경로 탐색(<see cref="BuildingNavigation.Next"/>)으로 첫 경유점을 구해 그쪽으로 간다. 좁은 틈도 경로에 들어가므로
+        /// 벽을 따라 엉뚱한 쪽으로 미끄러지지 않고 틈을 지나 분대를 따라온다. 경유점은 닿거나 목표가 바로 보이거나
+        /// <see cref="GuideTicks"/>가 지나면 버린다. 탐색은 막혔고 목표가 슬롯 간격보다 먼 원소만, 틱당
+        /// <see cref="UnitRoutesPerTick"/>번까지 한다(넘치면 이번 틱은 기존 접선 우회).
+        /// </summary>
+        private static Vector2 Route(WorldState world, UnitState unit, Vector2 destination)
+        {
+            float step = unit.MoveStep;
+            if (unit.HasGuide(world.Tick))
+            {
+                bool reached = Vector2.DistanceSquared(unit.Position, unit.Guide) <= Square(step);
+                if (!reached && !Blocked(world, unit.Position, destination)) { unit.GuideUntilTick = 0; return destination; }
+                if (!reached) return unit.Guide;
+                unit.GuideUntilTick = 0;
+                unit.Detour = null;
+                // 경유점에 닿았으면 이번 틱에 다음 경유점을 찾는다(접선 우회로 엇나가지 않게).
+            }
+            else if (unit.Detour == null) return destination;
+            if (Vector2.DistanceSquared(unit.Position, destination) <= Square(world.Rules.SlotSpacing) || world.UnitRouteBudget <= 0) return destination;
+            world.UnitRouteBudget--;
+            bool guard = unit.SquadId == 4 && !unit.IsReinforcing;
+            PlayerState owner = world.PlayerById[unit.OwnerId];
+            Vector2 waypoint = BuildingNavigation.NextNearby(world, world.NavigationObstacles, unit.Position, destination,
+                RouteMargin, owner.BasePosition, guard ? world.Rules.GarrisonRadius : 0);
+            if (waypoint == destination || waypoint == unit.Position) return destination;
+            unit.Guide = waypoint;
+            unit.GuideUntilTick = world.Tick + GuideTicks;
+            unit.GuideRevision = unit.MovementRevision;
+            unit.Detour = null;
+            return waypoint;
+        }
+
+        private static bool Blocked(WorldState world, Vector2 start, Vector2 end)
+        {
+            Vector2 delta = end - start;
+            if (delta == Vector2.Zero) return false;
+            for (int index = 0; index < world.ObstacleCount; index++)
+            {
+                BuildingState building = world.ObstacleAt(index);
+                if (building.BlocksMovement && CircleCollision.Limit(start, delta, building.Position, building.Radius) < 1) return true;
+            }
+            return false;
+        }
+
+        /// <summary>원소마다 고정된 추종 속도 배율(1 ± 편차)이다. 같은 원소는 매 틱 같은 값이다.</summary>
+        internal static float FollowFactor(GameRules rules, UnitState unit)
+            => 1 + rules.FollowSpeedVariance * (2 * Noise(unit.Id, 0x9E3779B9u) - 1);
+
+        /// <summary>
+        /// 분대 이동 중 원소의 좌우 흔들림(m, 오른쪽이 +)이다. 원소마다 주기(기본 주기의 0.85~1.15배)와 위상이 다르다.
+        /// 서버·클라이언트 런타임이 달라도 같은 값이 나오도록 삼각함수 대신 정수 틱과 곱셈만 쓰는 사인 근사를 쓴다.
+        /// </summary>
+        internal static float Sway(WorldState world, UnitState unit)
+        {
+            float amplitude = world.Rules.FollowSwayAmplitude;
+            if (amplitude <= 0) return 0;
+            float period = world.Rules.FollowSwayPeriodSeconds * world.Rules.TickRate * (0.85f + 0.3f * Noise(unit.Id, 0x85EBCA6Bu));
+            long periodTicks = Math.Max(2, (long)period);
+            long phase = (long)(Noise(unit.Id, 0xC2B2AE35u) * periodTicks);
+            float position = (float)((world.Tick + phase) % periodTicks) / periodTicks;
+            // 사인 근사: 반 주기마다 포물선 16p(0.5 − p).
+            float wave = position < 0.5f ? 16 * position * (0.5f - position) : -16 * (position - 0.5f) * (1 - position);
+            return amplitude * wave;
+        }
+
+        /// <summary>원소 ID에서 0~1 값을 고르게 뽑는 정수 해시다.</summary>
+        private static float Noise(int id, uint salt)
+        {
+            uint hash = unchecked((uint)id * 2654435761u ^ salt);
+            hash ^= hash >> 15; hash = unchecked(hash * 2246822519u);
+            hash ^= hash >> 13; hash = unchecked(hash * 3266489917u);
+            hash ^= hash >> 16;
+            return (hash & 0xFFFFFF) / 16777215f;
         }
 
         private static void MoveNeutral(WorldState world, UnitState unit, float step, float leashSquared)
