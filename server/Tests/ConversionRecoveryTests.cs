@@ -191,9 +191,9 @@ public sealed class ConversionRecoveryTests
         var setup = new WorldSetup();
         setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(100, 120), new Vector2(100), 1, 100, true));
         setup.Players.Add(new PlayerSpawn(2, "water", new Vector2(700), new Vector2(720)));
-        // 1번은 4분대 대장(중심 고정), 2번이 막타를 치는 4분대 원소다.
+        // 1번은 4분대 대장(중심 고정), 2번이 막타를 치는 4분대 원소다. 2번은 근접(불)이라 사거리 안 적 대장을 먼저 친다.
         setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100, 140), garrison: true));
-        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(100), garrison: true));
+        setup.Units.Add(new UnitSpawn(1, "fire", new Vector2(100), garrison: true));
         setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(101, 100), health: 1));
         var world = new SimulationWorld(ReactionEconomyTests.CertainConversion(), setup, 1);
         Set(Unit(world, 2), "Position", new Vector2(100)); world.Step();

@@ -96,8 +96,10 @@ namespace ElementalLegion.Shared.Sim
                 float range = definition.Range * unit.RangeMultiplier;
                 bool playerUnit = unit.OwnerId >= 0;
                 bool heal = HealsAllies(unit, definition);
-                // 사거리 안에 적 대장이 있으면 대장을 먼저 친다. 회복 원소는 아군을 고르므로 제외한다.
-                UnitState captain = heal ? null : world.Grid.FindNearest(unit, range, 0, false, captainOnly: true);
+                // 근접 원소만 사거리 안 적 대장을 먼저 친다. 원거리·중거리 원소는 일반 규칙(가까운 적)을 따른다.
+                // 회복 원소는 아군을 고르므로 제외한다.
+                UnitState captain = heal || definition.Role != UnitRole.Melee ? null
+                    : world.Grid.FindNearest(unit, range, 0, false, captainOnly: true);
                 if (!playerUnit && unit.EcologyNeutral)
                 {
                     if (unit.NeutralReturning) continue;

@@ -300,7 +300,7 @@ namespace ElementalLegion.Client.UI
             if (IsOpen)
             {
                 if (!observation.SpatialReady) { CancelPlacement(); return (CombatCursorIcon.Default, uiTarget); }
-                visuals.RenderConstructionRange(observation.BasePosition, rules.BuildRadius);
+                visuals.RenderConstructionRange(observation.BasePosition, rules.BuildRadius, rules.MapSize);
                 BuildingKind? hover = null;
                 if (!selected.HasValue && uiTarget != null && uiTarget.IsChildOf(panel))
                     for (int index = 0; index < Kinds.Length; index++)

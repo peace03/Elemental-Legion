@@ -101,6 +101,8 @@ namespace ElementalLegion.Shared.Sim
                 else stationary.Add(building);
             }
             if (!livingCore) return false;
+            // 새 자리에서도 건설 범위 전체가 지도 안에 들어오게 한다. 가장자리에 붙으면 범위 일부가 지도 밖이라 지을 수 없다.
+            Include(Vector2.Zero, world.Rules.BuildRadius, ref minimum, ref maximum);
 
             var layout = player.RecallArrivalSlots;
             foreach (Vector2 slot in layout) Include(slot - origin, unitRadius, ref minimum, ref maximum);

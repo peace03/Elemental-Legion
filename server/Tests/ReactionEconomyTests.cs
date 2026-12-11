@@ -125,7 +125,8 @@ public sealed class ReactionEconomyTests
         Assert.Equal(CombatTests.Find(world, 3).MaxHealth - (7.2f * water + 14.4f * lightning), CombatTests.Find(world, 3).Health, 3);
         Assert.Equal(CombatTests.Find(world, 4).MaxHealth - 4.8f * lightning, CombatTests.Find(world, 4).Health, 3);
         Assert.Equal(1, world.Metrics.Reactions[(int)ReactionKind.Electrocute]);
-        for (int i = 0; i < 17; i++) world.Step();
+        // 원거리 원소는 대장을 우선하지 않으므로 다가온 일반 원소로 표적이 옮겨 가도 젖음·감전이 다시 일어난다.
+        for (int i = 0; i < 3 * 20; i++) world.Step();
         Assert.True(world.Metrics.Reactions[(int)ReactionKind.Electrocute] >= 2);
     }
 

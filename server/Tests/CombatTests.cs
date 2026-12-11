@@ -32,9 +32,9 @@ public sealed class CombatTests
     [Fact]
     public void NearestTargetUsesIdForEqualDistances()
     {
-        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "water", 50), Unit(2, "earth", 52, 49), Unit(2, "earth", 52, 51)), 1);
+        // 분대 진형으로 움직이지 않는 중립 둘을 같은 거리에 둔다. 같은 거리면 ID가 작은 쪽을 친다.
+        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "water", 50), Unit(-1, "water", 52, 49), Unit(-1, "water", 52, 51)), 1);
         world.Step();
-        // 같은 거리면 ID가 작은 쪽(여기서는 대장)을 친다.
         Assert.True(Find(world, 2).Health < Find(world, 2).MaxHealth);
         Assert.Equal(Find(world, 3).MaxHealth, Find(world, 3).Health);
     }

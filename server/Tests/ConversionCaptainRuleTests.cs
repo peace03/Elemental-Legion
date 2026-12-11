@@ -98,16 +98,19 @@ public sealed class ConversionCaptainRuleTests
         Assert.True(earth.WasNeutral);
     }
 
-    [Fact]
-    public void AutoAttackPrefersAnEnemyCaptainInRangeOverANearerMember()
+    [Theory]
+    // 근접(불)만 사거리 안 대장을 먼저 친다. 원거리(물)는 더 가까운 일반 원소를 친다.
+    [InlineData("fire", 51.9f, 2)]
+    [InlineData("water", 54f, 3)]
+    public void OnlyMeleeAutoAttackPrefersAnEnemyCaptainInRangeOverANearerMember(string attacker, float captainX, int expectedTarget)
     {
         var rules = GameRulesTests.Rules();
         var setup = new WorldSetup();
-        setup.Players.Add(new PlayerSpawn(1, "water", new Vector2(300), new Vector2(50)));
-        setup.Players.Add(new PlayerSpawn(2, "earth", new Vector2(600), new Vector2(54, 50)));
-        setup.Units.Add(new UnitSpawn(1, "water", new Vector2(50)));
-        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(54, 50)));
-        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(51.5f, 50)));
+        setup.Players.Add(new PlayerSpawn(1, attacker, new Vector2(300), new Vector2(50)));
+        setup.Players.Add(new PlayerSpawn(2, "earth", new Vector2(600), new Vector2(captainX, 50)));
+        setup.Units.Add(new UnitSpawn(1, attacker, new Vector2(50)));
+        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(captainX, 50)));
+        setup.Units.Add(new UnitSpawn(2, "earth", new Vector2(51.2f, 50)));
         var world = new SimulationWorld(rules, setup, 1);
         WorldView view = world.GetView(1);
         SimEvent? attack = null;
@@ -118,7 +121,7 @@ public sealed class ConversionCaptainRuleTests
                 if (item.Kind == SimEventKind.Attack && item.SourceId == 1) { attack = item; break; }
         }
         Assert.NotNull(attack);
-        Assert.Equal(2, attack.Value.TargetId);
+        Assert.Equal(expectedTarget, attack.Value.TargetId);
     }
 
     [Fact]

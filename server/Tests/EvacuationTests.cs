@@ -167,6 +167,25 @@ public sealed class EvacuationTests
     }
 
     [Fact]
+    public void EvacuationKeepsTheWholeBuildRangeInsideTheMap()
+    {
+        // 철수 목적지가 지도 가장자리에 붙으면 건설 범위 일부가 지도 밖이 되어 지을 수 없다.
+        GameRules rules = GameRulesTests.Rules().ForRoom(2);
+        for (int seed = 1; seed <= 24; seed++)
+        {
+            var (world, state, owner, _) = Create(rules, seed: seed);
+            Assert.Equal(CommandAdmission.Accepted, world.TryEnqueue(owner.Id, SimCommand.Evacuate(1)));
+            world.Step();
+            long due = world.GetView(owner.Id).Evacuation.EndTick;
+            while (state.Tick < due) world.Step();
+            Assert.True(world.GetView(owner.Id).Evacuation.Used);
+            Vector2 position = owner.BasePosition;
+            Assert.InRange(position.X, rules.BuildRadius, rules.MapSize - rules.BuildRadius);
+            Assert.InRange(position.Y, rules.BuildRadius, rules.MapSize - rules.BuildRadius);
+        }
+    }
+
+    [Fact]
     public void NoLegalRandomDestinationRejectsOnceWithoutMovingOrSpending()
     {
         GameDataDocument data = GameRulesTests.Data();
@@ -376,7 +395,7 @@ public sealed class EvacuationTests
         Assert.Equal(1, world.GetView(2).BattleWins);
     }
 
-    private static (SimulationWorld World, WorldState State, PlayerState Owner, BuildingState Core) Create(GameRules rules, bool mainLayout = true)
+    private static (SimulationWorld World, WorldState State, PlayerState Owner, BuildingState Core) Create(GameRules rules, bool mainLayout = true, int seed = 1)
     {
         var layout = WorldMapLayout.Create(rules);
         var setup = new WorldSetup { MapLayoutVersion = mainLayout ? WorldMapLayout.CurrentVersion : (byte)0 };
@@ -387,7 +406,7 @@ public sealed class EvacuationTests
                 baseLevel: 4, cores: 173, natureForge: index == 0, energyForge: index == 0));
             setup.Units.Add(new UnitSpawn(index + 1, index == 0 ? "water" : "fire", start.LegionPosition));
         }
-        var world = new SimulationWorld(rules, setup, 1);
+        var world = new SimulationWorld(rules, setup, seed);
         var state = (WorldState)typeof(SimulationWorld).GetField("state", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(world)!;
         return (world, state, state.PlayerById[1], state.Buildings.Single(building => building.OwnerId == 1 && building.Kind == BuildingKind.Base));
     }

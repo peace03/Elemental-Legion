@@ -227,6 +227,21 @@ public sealed class MainWorldMapTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void EverySettlementSiteKeepsItsWholeBuildRangeInsideTheMap()
+    {
+        // 본진 건설 범위가 지도 밖으로 나가면 범위 안을 눌러도 지을 수 없으므로 입장 자리는 범위 전체를 지도 안에 둔다.
+        GameRules world = GameRulesTests.Rules();
+        var all = new List<GameRules> { world };
+        for (int players = 2; players <= world.MaxPlayers; players++) all.Add(world.ForRoom(players));
+        foreach (GameRules rules in all)
+            foreach (SettlementSite site in WorldMapLayout.Create(rules).SettlementSites)
+            {
+                Assert.InRange(site.Position.X, rules.BuildRadius, rules.MapSize - rules.BuildRadius);
+                Assert.InRange(site.Position.Y, rules.BuildRadius, rules.MapSize - rules.BuildRadius);
+            }
+    }
+
+    [Fact]
     public void CombatCoreDropsKeepTheirPositionNextToAMapCore()
     {
         GameRules rules = GameRulesTests.Rules().ForRoom(2);
