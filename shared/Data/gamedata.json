@@ -48,6 +48,7 @@
       "legion.formation.minimumSeparation",
       "legion.formation.catchUpDistance",
       "legion.formation.catchUpSpeedMultiplier",
+      "legion.formation.follow",
       "construction.buildRadius",
       "construction.gridSize",
       "buildings.collector.buildSeconds",
@@ -148,6 +149,15 @@
       "minimumSeparation": 1.35,
       "catchUpDistance": 8.0,
       "catchUpSpeedMultiplier": 1.6,
+      "follow": {
+        "_comment": "자리(슬롯)를 벗어난 원소가 분대를 따라가는 방식. 자리까지 거리×response(1/초)의 속도로 다가가되 분대 이동 중에는 분대 속도 이상(멈춘 분대에서는 분대 속도×settleMinimum 이상), 최대 분대 속도×speedMultiplier다. 원소마다 속도를 ±speedVariance만큼 달리 하고(ID로 고정), 이동 중에는 좌우로 swayAmplitude(m)만큼 swayPeriodSeconds 주기로 흔들린다. 시험값(2026-12-11 플레이테스트 피드백).",
+        "speedMultiplier": 2.2,
+        "speedVariance": 0.15,
+        "response": 5.0,
+        "settleMinimum": 0.35,
+        "swayAmplitude": 0.2,
+        "swayPeriodSeconds": 1.8
+      },
       "traits": {
         "durability": 1.0,
         "range": 1.0,

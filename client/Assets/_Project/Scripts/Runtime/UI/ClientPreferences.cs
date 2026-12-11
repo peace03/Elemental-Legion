@@ -13,14 +13,18 @@ namespace ElementalLegion.Client.UI
         internal static readonly int[] FrameLimits = { 60, 120, 144, -1 };
         internal readonly float[] Volume = { 0.7f, 0.7f, 0.5f, 0.7f, 0.7f };
         internal readonly bool[] Muted = new bool[5];
-        internal const float MaxEdgeScroll = 2f;
-        /// <summary>화면 가장자리 스크롤 속도 배율. 0은 끔.</summary>
-        internal float EdgeScroll = 1f;
         /// <summary>
         /// 대장 중심 원형 진형에서 원소를 놓는 방식. 기본은 앞뒤(전열 앞·지원 뒤)다.
-        /// 조작 설정에서 바꾸면 즉시 저장하고, 전장에 들어갈 때와 바꿀 때 서버에 보낸다.
+        /// 전장에서 진형 전환 키(기본 F)로 바꾸면 즉시 저장하고, 전장에 들어갈 때와 바꿀 때 서버에 보낸다.
         /// </summary>
         internal FormationMode Formation = FormationMode.FrontBack;
+
+        /// <summary>진형 전환 때 화면에 잠깐 띄우는 이름이다.</summary>
+        internal static string FormationName(FormationMode mode) => mode == FormationMode.OuterInner
+            ? "바깥안 배치 · 전열 바깥, 지원 안쪽" : "앞뒤 배치 · 전열 앞, 지원 뒤";
+
+        internal static FormationMode NextFormation(FormationMode mode) =>
+            mode == FormationMode.OuterInner ? FormationMode.FrontBack : FormationMode.OuterInner;
         internal DisplayOptions Display;
         internal string Nickname { get; private set; } = LoadNickname();
 
@@ -67,8 +71,8 @@ namespace ElementalLegion.Client.UI
                 if (!float.IsNaN(value) && !float.IsInfinity(value)) Volume[index] = Mathf.Clamp01(value);
                 Muted[index] = PlayerPrefs.GetInt(Prefix + "Muted" + index, Muted[fallback] ? 1 : 0) == 1;
             }
-            float edgeScroll = PlayerPrefs.GetFloat(Prefix + "EdgeScroll", EdgeScroll);
-            if (!float.IsNaN(edgeScroll)) EdgeScroll = Mathf.Clamp(edgeScroll, 0, MaxEdgeScroll);
+            // 예전 설정 화면의 "EdgeScroll"(가장자리 이동 속도 배율)은 플레이어가 조절하는 값이 아니게 되어 읽지 않는다.
+            // 저장된 값이 있어도 카메라 인스펙터의 기본 속도를 쓴다.
             int formation = PlayerPrefs.GetInt(Prefix + "Formation", (int)FormationMode.FrontBack);
             Formation = formation == (int)FormationMode.OuterInner ? FormationMode.OuterInner : FormationMode.FrontBack;
             Vector2Int resolution = new Vector2Int(PlayerPrefs.GetInt(Prefix + "Width"), PlayerPrefs.GetInt(Prefix + "Height"));
@@ -117,7 +121,6 @@ namespace ElementalLegion.Client.UI
                 PlayerPrefs.SetFloat(Prefix + "Volume" + index, Volume[index]);
                 PlayerPrefs.SetInt(Prefix + "Muted" + index, Muted[index] ? 1 : 0);
             }
-            PlayerPrefs.SetFloat(Prefix + "EdgeScroll", EdgeScroll);
             PlayerPrefs.SetInt(Prefix + "Formation", (int)Formation);
             PlayerPrefs.SetInt(Prefix + "Width", Display.Resolution.x);
             PlayerPrefs.SetInt(Prefix + "Height", Display.Resolution.y);

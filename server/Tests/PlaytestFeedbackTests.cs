@@ -226,8 +226,12 @@ public sealed class PlaytestFeedbackTests
         return (world, RuleTestSupport.State(world));
     }
 
+    /// <summary>
+    /// 일반 원소도 접촉으로 가져간다. 2026-12-11 오너 피드백: 닿은 원소만 넘어가며, 넘어간 원소가 이웃(같은 붕괴의 전향 가능 원소)을
+    /// 잇달아 가져가지 않는다(예전에는 이 검사가 연쇄로 이웃까지 넘어가는 것을 고정했다).
+    /// </summary>
     [Fact]
-    public void AnOrdinaryUnitTouchingAConvertibleUnitTakesItAndTheClusterFollows()
+    public void AnOrdinaryUnitTouchingAConvertibleUnitTakesOnlyThatUnit()
     {
         var (world, state) = DormantCluster(0);
         Kill(world, 1);
@@ -236,11 +240,13 @@ public sealed class PlaytestFeedbackTests
         // 처치한 쪽의 일반 원소(대장이 아님)가 접촉 반경 안으로 들어온다.
         UnitState toucher = state.UnitById[5];
         Assert.False(toucher.Captain);
-        // 한 틱 이동(자기 자리로 돌아가는 걸음)을 거쳐도 2m 안에 남도록 0.5m 옆에 둔다.
-        toucher.Position = state.UnitById[3].Position + new Vector2(0.5f, 0);
-        world.Step(); world.Step();
+        // 3번(얼음)의 바깥쪽 0.7m에 둔다(한 틱 걸음 뒤에도 2m 안). 2번(불)과는 접촉 반경보다 멀다.
+        Vector2 outward = Vector2.Normalize(state.UnitById[3].Position - state.UnitById[2].Position);
+        toucher.Position = state.UnitById[3].Position + outward * 0.7f;
+        Assert.True(Vector2.Distance(toucher.Position, state.UnitById[2].Position) > state.Rules.ConversionContactRadius);
+        for (int tick = 0; tick < 10; tick++) world.Step();
         Assert.Equal(2, state.UnitById[3].OwnerId);
-        Assert.Equal(2, state.UnitById[2].OwnerId);
+        Assert.True(state.UnitById[2].Dormant);
     }
 
     /// <summary>

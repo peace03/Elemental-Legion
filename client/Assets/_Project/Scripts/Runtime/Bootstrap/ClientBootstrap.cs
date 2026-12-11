@@ -53,6 +53,8 @@ namespace ElementalLegion.Client.Bootstrap
         private readonly LegionPose?[] squadPoses = new LegionPose?[4];
         private bool baseFocus;
         private FormationMode preferredFormation;
+        // 진형 전환 키로 바꾼 방식을 저장할 이 PC의 설정이다. 설정 화면을 거치지 않는다.
+        private ClientPreferences formationPreferences;
         private FormationMode? sentFormation;
         private ulong sequence;
         private double accumulator, serverReceipt, latestServerTick;
@@ -161,7 +163,7 @@ namespace ElementalLegion.Client.Bootstrap
         internal void ApplyPreferences(ClientPreferences preferences, ControlBindings controls)
         {
             input.Apply(controls);
-            legionCamera.EdgeScrollScale = preferences.EdgeScroll;
+            formationPreferences = preferences;
             preferredFormation = preferences.Formation;
             preferences.ApplyAudio(audioPool);
             ApplyBattleMusicPreferences(preferences);
@@ -441,6 +443,7 @@ namespace ElementalLegion.Client.Bootstrap
             if (input.Controls.Pressed(ControlBindings.Recall)) Recall();
             if (input.Controls.Pressed(ControlBindings.Evacuation)) Evacuate();
             if (input.Controls.Pressed(ControlBindings.Split)) Split();
+            if (input.Controls.Pressed(ControlBindings.Formation)) ToggleFormation();
             hud.HandleManagementShortcuts();
         }
 
@@ -511,6 +514,24 @@ namespace ElementalLegion.Client.Bootstrap
             if (connection?.State != ConnectionState.Connected || connection.IsMigrating || sentFormation == preferredFormation) return;
             connection.SendFormation(++sequence, preferredFormation);
             sentFormation = preferredFormation;
+        }
+
+        /// <summary>
+        /// 진형 전환 키(기본 F): 앞뒤 ↔ 바깥안을 바꾸고 이 PC 설정에 저장한 뒤 서버에 보낸다. 바뀐 진형 이름을 화면 위에 잠깐 띄운다.
+        /// 판정은 서버가 하며(<see cref="FormationPlanner"/>), 클라이언트는 방식 값만 보낸다.
+        /// </summary>
+        private void ToggleFormation()
+        {
+            if (GameplayInputBlocked) return;
+            preferredFormation = ClientPreferences.NextFormation(preferredFormation);
+            if (formationPreferences != null)
+            {
+                formationPreferences.Formation = preferredFormation;
+                formationPreferences.Save();
+            }
+            SyncFormation();
+            hud.ShowRuleAlert("분대 진형 · " + ClientPreferences.FormationName(preferredFormation));
+            if (audioPool != null) audioPool.PlayUi("squad_selected");
         }
 
         private void FocusBase()

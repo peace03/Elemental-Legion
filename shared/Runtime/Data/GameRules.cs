@@ -170,6 +170,17 @@ namespace ElementalLegion.Shared.Data
         public float MinimumSeparation { get; }
         public float CatchUpDistance { get; }
         public float CatchUpSpeedMultiplier { get; }
+        /// <summary>자리를 벗어난 원소의 최대 추종 속도 배율(분대 이동속도 기준). legion.formation.follow.speedMultiplier.</summary>
+        public float FollowSpeedMultiplier { get; }
+        /// <summary>원소마다 추종 속도를 달리 하는 폭(±비율). ID로 고정한다.</summary>
+        public float FollowSpeedVariance { get; }
+        /// <summary>자리까지 남은 거리에 곱하는 접근 속도(1/초). 가까울수록 느려져 자연스럽게 멈춘다.</summary>
+        public float FollowResponse { get; }
+        /// <summary>멈춘 분대에서 자리로 다가가는 최소 속도(분대 이동속도 대비 비율)다.</summary>
+        public float FollowSettleMinimum { get; }
+        /// <summary>분대 이동 중 원소가 좌우로 흔들리는 폭(m)과 주기(초)다.</summary>
+        public float FollowSwayAmplitude { get; }
+        public float FollowSwayPeriodSeconds { get; }
         /// <summary>
         /// 원형 진형에서 원소를 앞(바깥)·뒤(안쪽)에 놓는 성향 가중치다. legion.formation.traits.
         /// 내구(체력×방어)는 앞으로, 사거리는 뒤로 민다. 치유는 뒤로, 아군 오라는 가운데 쪽으로, 적 오라·흡혈은 앞으로 민다.
@@ -342,6 +353,16 @@ namespace ElementalLegion.Shared.Data
             CatchUpSpeedMultiplier = Positive(root, "legion.formation.catchUpSpeedMultiplier");
             if (CatchUpSpeedMultiplier <= 1 || float.IsInfinity(LegionSpeed * CatchUpSpeedMultiplier))
                 throw Invalid("legion.formation.catchUpSpeedMultiplier", "1보다 크고 적용 속도가 유한해야 합니다.");
+            FollowSpeedMultiplier = Positive(root, "legion.formation.follow.speedMultiplier");
+            if (FollowSpeedMultiplier < 1 || FollowSpeedMultiplier > 10)
+                throw Invalid("legion.formation.follow.speedMultiplier", "1~10이어야 합니다.");
+            FollowSpeedVariance = NonNegative(root, "legion.formation.follow.speedVariance", 0.5f);
+            FollowResponse = Positive(root, "legion.formation.follow.response");
+            if (FollowResponse > TickRate) throw Invalid("legion.formation.follow.response", "틱 속도 이하여야 합니다.");
+            FollowSettleMinimum = Positive(root, "legion.formation.follow.settleMinimum");
+            if (FollowSettleMinimum > 1) throw Invalid("legion.formation.follow.settleMinimum", "0보다 크고 1 이하여야 합니다.");
+            FollowSwayAmplitude = NonNegative(root, "legion.formation.follow.swayAmplitude", SlotSpacing * 0.5f);
+            FollowSwayPeriodSeconds = Positive(root, "legion.formation.follow.swayPeriodSeconds");
             FormationDurabilityWeight = NonNegative(root, "legion.formation.traits.durability", 10);
             FormationRangeWeight = NonNegative(root, "legion.formation.traits.range", 10);
             FormationHealerPull = NonNegative(root, "legion.formation.traits.healer", 10);

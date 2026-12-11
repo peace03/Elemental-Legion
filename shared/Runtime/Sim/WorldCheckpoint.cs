@@ -115,6 +115,8 @@ namespace ElementalLegion.Shared.Sim
                     EcologyNeutral = unit.EcologyNeutral, NeutralReturning = unit.NeutralReturning, CatchingUp = unit.CatchingUp,
                     Target = unit.Target?.Id ?? 0, BuildingTarget = unit.BuildingTarget?.Id ?? 0,
                     Detour = unit.Detour?.Id ?? 0, DetourSide = unit.DetourSide,
+                    GuideUntilTick = unit.HasGuide(world.Tick) ? unit.GuideUntilTick : 0,
+                    Guide = unit.HasGuide(world.Tick) ? unit.Guide : Vector2.Zero,
                     Statuses = statuses, LastHitTimes = (double[])unit.LastHitTimes.Clone(),
                     LastHitOwners = (int[])unit.LastHitOwners.Clone(),
                     KillerOwner = unit.KillerOwner, KillerSource = unit.KillerSource, KillerElement = unit.KillerElement,
@@ -124,6 +126,9 @@ namespace ElementalLegion.Shared.Sim
                     LastHitSquads = (byte[])unit.LastHitSquads.Clone(),
                     Captain = unit.Captain, Dormant = unit.Dormant, DormantEndTick = unit.DormantEndTick,
                     DormantFrom = unit.Dormant ? unit.DormantFrom : (int?)null, FromForge = unit.FromForge,
+                    // 접촉 전향 묶음은 그 묶음이 아직 남아 있을 때만 의미가 있다.
+                    ContactBatchEndTick = unit.ContactBatchEndTick > world.Tick ? unit.ContactBatchEndTick : 0,
+                    ContactBatchFrom = unit.ContactBatchEndTick > world.Tick ? unit.ContactBatchFrom : (int?)null,
                     DashEndTick = unit.DashEndTick, EngageEndTick = unit.EngageEndTick, DashDirection = unit.DashDirection, EngageAnchor = unit.EngageAnchor
                 };
             }
@@ -462,6 +467,8 @@ namespace ElementalLegion.Shared.Sim
                     (!saved.Captain || saved.Owner >= 0 && !saved.IsReinforcing && saved.SquadId >= 1 && saved.SquadId <= 4 && !saved.Dormant) &&
                     (saved.Dormant ? saved.Owner == -1 && saved.DormantFrom >= 0 && saved.DormantEndTick > Tick && saved.DormantEndTick <= Tick + rules.DormantTicks
                         : saved.DormantEndTick == 0 && saved.DormantFrom == null) &&
+                    (saved.ContactBatchEndTick == 0 ? saved.ContactBatchFrom == null
+                        : saved.ContactBatchFrom >= 0 && saved.ContactBatchEndTick > Tick && saved.ContactBatchEndTick <= Tick + rules.DormantTicks) &&
                     saved.DashEndTick >= 0 && saved.EngageEndTick >= saved.DashEndTick &&
                     saved.EngageEndTick <= Tick + rules.SplitDashTicks + rules.SplitEngageTicks &&
                     (saved.EngageEndTick == 0 || saved.Owner >= 0 && !saved.Captain) &&
@@ -473,6 +480,8 @@ namespace ElementalLegion.Shared.Sim
                     Finite(saved.AttackRemaining) && Finite(saved.ShieldRemaining) &&
                     saved.Target >= 0 && saved.Target < NextId && saved.BuildingTarget >= 0 && saved.BuildingTarget < NextBuildingId &&
                     (saved.Detour >= 0 || LayoutVersion == 1 && saved.Detour >= -2) && saved.Detour < NextBuildingId && saved.DetourSide >= -1 && saved.DetourSide <= 1 &&
+                    (saved.GuideUntilTick == 0 ? saved.Guide == Vector2.Zero
+                        : saved.Owner >= 0 && saved.GuideUntilTick > Tick && saved.GuideUntilTick <= Tick + MovementSystem.GuideTicks && Inside(rules, saved.Guide)) &&
                     saved.KillerOwner >= -1 && saved.KillerSource >= 0 && saved.KillerSource < (saved.KillerTower ? NextBuildingId : NextId) &&
                     Element(rules, saved.KillerElement), "유닛");
                 var unit = new UnitState(saved.Id, saved.Owner, saved.Element, saved.Position, saved.Health, saved.Converted,
@@ -490,8 +499,10 @@ namespace ElementalLegion.Shared.Sim
                     IsSquadTransfer = saved.IsSquadTransfer,
                     MaxHealth = rules.Elements[saved.Element].Hp * (saved.Captain ? rules.CaptainHealthMultiplier : 1),
                     Captain = saved.Captain, Dormant = saved.Dormant, DormantEndTick = saved.DormantEndTick, DormantFrom = saved.DormantFrom ?? -1,
+                    ContactBatchEndTick = saved.ContactBatchEndTick, ContactBatchFrom = saved.ContactBatchFrom ?? -1,
                     FromForge = saved.FromForge, DashEndTick = saved.DashEndTick, EngageEndTick = saved.EngageEndTick,
-                    DashDirection = saved.DashDirection, EngageAnchor = saved.EngageAnchor
+                    DashDirection = saved.DashDirection, EngageAnchor = saved.EngageAnchor,
+                    Guide = saved.Guide, GuideUntilTick = saved.GuideUntilTick, GuideRevision = saved.MovementRevision
                 };
                 Check(saved.Statuses != null && saved.Statuses.Length == unit.Statuses.Length &&
                     saved.LastHitTimes != null && saved.LastHitTimes.Length == unit.LastHitTimes.Length &&
@@ -843,7 +854,13 @@ namespace ElementalLegion.Shared.Sim
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Captain, Dormant, FromForge;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long DormantEndTick, DashEndTick, EngageEndTick;
             [JsonProperty(Required = Required.Default, NullValueHandling = NullValueHandling.Ignore)] public int? DormantFrom;
+            // 접촉 전향으로 넘어온 원소의 전향 가능 묶음(남아 있을 때만 기록)이다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long ContactBatchEndTick;
+            [JsonProperty(Required = Required.Default, NullValueHandling = NullValueHandling.Ignore)] public int? ContactBatchFrom;
             [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public Vector2 DashDirection, EngageAnchor;
+            // 건물 우회 경유점(남아 있을 때만 기록)이다.
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public Vector2 Guide;
+            [JsonProperty(Required = Required.DisallowNull, DefaultValueHandling = DefaultValueHandling.Ignore)] public long GuideUntilTick;
             public uint MovementRevision;
             public byte[] LastHitSquads;
             public StatusData[] Statuses;

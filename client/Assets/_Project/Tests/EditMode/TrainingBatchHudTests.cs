@@ -178,6 +178,48 @@ namespace ElementalLegion.Client.Tests
             AssertPrices(ElementGroup.Energy);
         }
 
+        /// <summary>
+        /// 2026-12-11 피드백: 지금 양성할 수 있는 원소는 밝게, 로스터 밖·핵 부족처럼 양성할 수 없는 원소는 칸을 어둡게 하고
+        /// 그림의 채도를 낮춘다. 상태가 바뀌면 다시 밝아진다.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TrainingChoicesThatCannotBeTrainedNowAreDimmedAndDesaturated(bool tactical)
+        {
+            if (tactical)
+            {
+                Object.DestroyImmediate(root);
+                BuildHud(tactical: true);
+            }
+            Button[] buttons = Field<Button[]>("train");
+            int main = frame.MainElement;
+            int other = rules.ElementIndex("fire");
+            float Alpha(int element) => buttons[element].GetComponent<CanvasGroup>().alpha;
+            Image[] icons = Field<Image[]>("trainingIcons");
+            Material Icon(int element) => icons[element].material;
+
+            // 로스터에는 주력 원소만 있다.
+            Set("Roster", 1UL << main);
+            hud.Apply(frame);
+            Assert.That(Alpha(main), Is.EqualTo(1));
+            Assert.That(Icon(main).shader.name, Is.Not.EqualTo("Elemental Legion/UI/Desaturate"));
+            Assert.That(Alpha(other), Is.LessThan(1));
+            Assert.That(Icon(other).shader.name, Is.EqualTo("Elemental Legion/UI/Desaturate"));
+
+            // 핵이 모자라면 주력 원소도 어두워진다.
+            Set("CoreBalance", 0L);
+            hud.Apply(frame);
+            Assert.That(Alpha(main), Is.LessThan(1));
+
+            // 다시 양성할 수 있게 되면 밝아지고 원래 재질로 돌아온다.
+            Set("CoreBalance", 999L);
+            Set("Roster", (1UL << rules.Elements.Count) - 1);
+            hud.Apply(frame);
+            Assert.That(Alpha(main), Is.EqualTo(1));
+            Assert.That(Alpha(other), Is.EqualTo(1));
+            Assert.That(Icon(other).shader.name, Is.Not.EqualTo("Elemental Legion/UI/Desaturate"));
+        }
+
         [Test]
         public void UnavailableTacticalTrainingFeedbackExpiresAndReappearsOnEveryClick()
         {

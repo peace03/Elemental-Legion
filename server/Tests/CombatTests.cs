@@ -138,7 +138,8 @@ public sealed class CombatTests
     public void AuraBonusesAreRemovedAfterSourceDiesOrChangesOwner()
     {
         // 오라 원천이 대장이면 대장 사망으로 분대 전체가 전향 가능이 되므로, 사거리 밖에 별도 대장을 먼저 둔다.
-        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "earth", 44, 45), Unit(1, "crystal", 50, hp: 1), Unit(1, "wind", 50, 51), Unit(2, "water", 54)), 1);
+        // 원소는 진형 칸으로 빠르게 따라가므로, 물이 수정을 가장 가까운 적으로 고르도록 바람은 조금 떨어뜨려 둔다.
+        var world = new SimulationWorld(GameRulesTests.Rules(), Battle(Unit(1, "earth", 44, 45), Unit(1, "crystal", 50, hp: 1), Unit(1, "wind", 49, 52), Unit(2, "water", 54)), 1);
         world.Step();
         Assert.Equal(1.1f, Find(world, 3).AttackSpeedMultiplier, 3);
         world.Step();

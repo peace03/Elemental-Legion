@@ -242,9 +242,10 @@ public sealed class ReactionEconomyTests
     public void ConversionRestoresHealthKeepsElementAndActsOnNextTick()
     {
         // 2번 진영 대장은 물의 사거리(6) 밖에 둔다. 사거리 안 적 대장이 있으면 그쪽을 먼저 노리기 때문이다.
-        // 2번 진영 생명은 원형 진형 칸으로 물러나므로, 한 틱 물러나도 전향한 흙의 사거리(1.5) 안에 남도록 가깝게 둔다.
+        // 2번 진영 생명은 원형 진형 칸(동쪽)으로 빠르게 물러나므로, 흙의 서쪽 위에서 출발해 다음 틱에 흙 옆을 지나가게 둔다.
+        // 그래야 전향한 흙의 사거리(1.5) 안에 남는다.
         var world = new SimulationWorld(CertainConversion(), CombatTests.Battle(CombatTests.Unit(1, "water", 50), CombatTests.Unit(-1, "earth", 51, hp: 1),
-            CombatTests.Unit(2, "life", 57.5f), CombatTests.Unit(2, "life", 51.6f)), 1);
+            CombatTests.Unit(2, "life", 57.5f), CombatTests.Unit(2, "life", 50.5f, 51.2f)), 1);
         world.Step();
         var converted = CombatTests.Find(world, 2);
         Assert.Equal(1, converted.OwnerId);
