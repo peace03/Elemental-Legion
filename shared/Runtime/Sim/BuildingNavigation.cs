@@ -25,11 +25,23 @@ namespace ElementalLegion.Shared.Sim
             out Vector2 following, PlayerState observer = null)
             => Next(world, new Obstacles(world, null), start, goal, guardOrigin, guardRadius, out following, observer);
 
+        /// <summary>원소 우회 경로가 필요한지 미리 본 결과다.</summary>
+        internal enum NearbyRoute : byte
+        {
+            /// <summary>목표까지 직선이 열려 있다. 탐색하지 않는다.</summary>
+            Clear,
+            /// <summary>목표가 건물 안·맵 밖·수비 반경 밖이라 찾을 경로가 없다.</summary>
+            Unreachable,
+            /// <summary>직선이 막혀 탐색해야 한다.</summary>
+            Search,
+        }
+
         /// <summary>
-        /// 원소 하나의 짧은 우회 경로용이다. 시작·목표를 잇는 선분 주변(<paramref name="margin"/>m)의 건물만 모아 탐색해
-        /// 간선마다 월드의 모든 건물을 훑지 않는다. 범위 밖 건물에 걸리면 이동 충돌이 막고 다음 탐색에서 다시 고른다.
+        /// 원소 하나의 짧은 우회 경로용이다. 시작·목표를 잇는 선분 주변(<paramref name="margin"/>m)의 건물만
+        /// <paramref name="buffer"/>에 모으고, 그 건물들로 탐색이 필요한지 판정한다. 범위 밖 건물에 걸리면 이동 충돌이 막고
+        /// 다음 탐색에서 다시 고른다. 탐색 예산은 <see cref="NearbyRoute.Search"/>일 때만 쓴다.
         /// </summary>
-        internal static Vector2 NextNearby(WorldState world, List<BuildingState> buffer, Vector2 start, Vector2 goal, float margin,
+        internal static NearbyRoute PrepareNearby(WorldState world, List<BuildingState> buffer, Vector2 start, Vector2 goal, float margin,
             Vector2 guardOrigin, float guardRadius)
         {
             buffer.Clear();
@@ -42,8 +54,15 @@ namespace ElementalLegion.Shared.Sim
                 float limit = reach + building.Radius;
                 if (Vector2.DistanceSquared(middle, building.Position) < limit * limit) buffer.Add(building);
             }
-            return Next(world, new Obstacles(world, buffer), start, goal, guardOrigin, guardRadius, out _, null);
+            var set = new Obstacles(world, buffer);
+            if (!Legal(world, set, goal, guardOrigin, guardRadius, null)) return NearbyRoute.Unreachable;
+            return Blocking(set, start, goal, null) == null ? NearbyRoute.Clear : NearbyRoute.Search;
         }
+
+        /// <summary><see cref="PrepareNearby"/>가 모은 건물로 다음 경유점을 찾는다. 길이 없으면 목표를 그대로 돌려준다.</summary>
+        internal static Vector2 NextNearby(WorldState world, List<BuildingState> buffer, Vector2 start, Vector2 goal,
+            Vector2 guardOrigin, float guardRadius)
+            => Next(world, new Obstacles(world, buffer), start, goal, guardOrigin, guardRadius, out _, null);
 
         private static Vector2 Next(WorldState world, Obstacles set, Vector2 start, Vector2 goal, Vector2 guardOrigin, float guardRadius,
             out Vector2 following, PlayerState observer)

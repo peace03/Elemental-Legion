@@ -22,6 +22,8 @@ namespace ElementalLegion.Shared.Sim
             SquadState squad = player.Squads[squadId - 1];
             unit.SquadId = squadId; unit.DestinationSquadId = 0; unit.IsReinforcing = false; unit.IsSquadTransfer = false;
             unit.Garrison = squadId == 4; unit.CatchingUp = false; unit.Detour = null; unit.DetourSide = 0;
+            // 승격하면 분대 중심으로 고정되므로 원소로서 따르던 경유점을 버린다.
+            unit.ClearRoute();
             unit.DashEndTick = unit.EngageEndTick = 0;
             SetCaptainHealth(world, unit, true);
             squad.CaptainId = unit.Id;
@@ -193,6 +195,8 @@ namespace ElementalLegion.Shared.Sim
             unit.ImpactTick = unit.ImpactIndex = -1;
             unit.CatchingUp = unit.NeutralReturning = false;
             unit.Detour = null; unit.DetourSide = 0;
+            unit.ClearRoute();
+            unit.ClearContactBatch();
             unit.DashEndTick = unit.EngageEndTick = 0;
             unit.FromForge = false;
             unit.TrainingAttackBonus = 0;
